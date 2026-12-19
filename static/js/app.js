@@ -11,12 +11,57 @@
     try { storage = window[name] || null; } catch (_) {}
     return {
       getItem(key) { try { return storage?.getItem(key) ?? null; } catch (_) { return null; } },
-      setItem(key, value) { try { storage?.setItem(key, String(value)); } catch (_) {} },
+      setItem(key, value) { try { storage.setItem(key, String(value)); return true; } catch (_) { return false; } },
       removeItem(key) { try { storage?.removeItem(key); } catch (_) {} }
     };
   };
   const localStore = createSafeStorage('localStorage');
   const sessionStore = createSafeStorage('sessionStorage');
+  // Scrims are sibling nodes. Keep the opening order even when a dialog is
+  // nested over a sheet or appears earlier than its parent in the template.
+  const layers = [];
+  let titleSequence = 0;
+  const activeLayer = () => layers[layers.length - 1];
+  const syncLayers = () => {
+    const background = document.querySelector('#app > .app-root');
+    if (background) background.inert = !!layers.length;
+    for (const entry of layers) entry.el.inert = entry !== activeLayer();
+  };
+  const dialogLayer = {
+    mounted(el) {
+      const panel = el.querySelector('[role="dialog"]');
+      const title = panel.querySelector('h3,h2,.modal-title');
+      if (title && !panel.hasAttribute('aria-label')) {
+        if (!title.id) title.id = 'layer-title-' + (++titleSequence);
+        panel.setAttribute('aria-labelledby', title.id);
+      }
+      panel.tabIndex = -1;
+      layers.push({ el, panel, opener: document.activeElement });
+      syncLayers();
+      (panel.querySelector('.palette-input') || panel).focus({ preventScroll:true });
+    },
+    unmounted(el) {
+      const idx = layers.findIndex(item => item.el === el);
+      if (idx < 0) return;
+      const [entry] = layers.splice(idx, 1);
+      syncLayers();
+      if (idx !== layers.length) return;
+      const target = entry.opener?.isConnected && !entry.opener.closest('[inert]')
+        ? entry.opener : activeLayer()?.panel;
+      target?.focus({ preventScroll:true });
+    }
+  };
+  function containTab(event, panel) {
+    const items = Array.from(panel.querySelectorAll(
+      'button, a[href], input, select, textarea, summary, [tabindex]'
+    )).filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+    const first = items[0], last = items[items.length - 1];
+    const focus = document.activeElement;
+    if (!first || !panel.contains(focus) || focus === panel || focus === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      ((event.shiftKey ? last : first) || panel).focus();
+    }
+  }
   const fallbackLogView = {
     safeMessage: (msg) => String(msg || ''),
     create() {
@@ -193,9 +238,17 @@
 
   const app = createApp({
     setup() {
-      const themeMode = ref(localStore.getItem('ecs_theme') || 'system');
+      const savedMode = localStore.getItem('ecs_theme');
+      const themeMode = ref(['light','dark'].includes(savedMode) ? savedMode : 'system');
       const uiStyle = ref(ThemeEngine ? ThemeEngine.normalizeStyle(localStore.getItem('ecs_ui_style') || 'classic') : 'classic');
       const styleMenuOpen = ref(false);
+      watch(styleMenuOpen, open => {
+        if (open) nextTick(() => {
+          const selected = document.querySelector('.style-popover .style-option.active');
+          selected?.focus({ preventScroll:true });
+          selected?.scrollIntoView({block:'nearest'});
+        });
+      });
       const themeList = ThemeEngine ? ThemeEngine.THEMES : [];
       const currentThemeMeta = computed(() => (ThemeEngine ? ThemeEngine.getThemeMeta(uiStyle.value) : { id: 'classic', name: '经典暖系', short: '经典', swatches: ['#FFF8F1', '#FFB36B', '#AC461E', '#157055'], logo: 'static/img/umaru-avatar.webp' }));
       const colorSchemeMedia = window.matchMedia?.('(prefers-color-scheme: dark)') || null;
@@ -203,7 +256,9 @@
       const isDark = computed(() => themeMode.value === 'dark' || (themeMode.value === 'system' && systemDark.value));
 
       const applyTheme = () => {
-        document.documentElement.setAttribute('data-theme', isDark.value ? 'dark' : 'light');
+        const scheme = isDark.value ? 'dark' : 'light';
+        document.documentElement.style.colorScheme = scheme;
+        document.documentElement.setAttribute('data-theme', scheme);
         document.documentElement.setAttribute('data-style', uiStyle.value);
       };
       applyTheme();
@@ -212,26 +267,21 @@
           themeMode.value = mode;
           localStore.setItem('ecs_theme', mode);
           applyTheme();
-          nextTick(() => {
-            renderDashboardCharts();
-            renderDrawerChart();
-          });
+          return nextTick();
         };
         if (ThemeEngine?.runThemeTransition) ThemeEngine.runThemeTransition(commit, ev);
         else commit();
       };
       const setUiStyle = (style, ev) => {
         const next = ThemeEngine ? ThemeEngine.normalizeStyle(style) : 'classic';
+        if (styleMenuOpen.value) document.querySelector('.style-trigger')?.focus({ preventScroll:true });
         styleMenuOpen.value = false;
         if (uiStyle.value === next) return;
         const commit = () => {
           uiStyle.value = next;
           localStore.setItem('ecs_ui_style', next);
           applyTheme();
-          nextTick(() => {
-            renderDashboardCharts();
-            renderDrawerChart();
-          });
+          return nextTick();
         };
         if (ThemeEngine?.runThemeTransition) ThemeEngine.runThemeTransition(commit, ev);
         else commit();
@@ -404,7 +454,26 @@
       const systemLastRun = ref('');
       const syncInterval = ref(600);
       const syncingAll = ref(false);
-      const versionInfo = reactive({ version: 'dev', commit: 'dev', build_date: '' });
+      const versionInfo = reactive({
+        version: 'dev',
+        commit: 'dev',
+        build_date: '',
+        deployment: null,
+        release: null,
+        checking: false
+      });
+      const releaseModal = reactive({ open: false, selectedMode: '' });
+      const dismissedReleaseVer = ref(localStore.getItem('ecs_dismissed_release') || '');
+      const hasNewContainerRelease = computed(() => !!(versionInfo.release?.updateAvailable && !versionInfo.release?.localDev));
+      const showReleaseBanner = computed(() => {
+        if (!hasNewContainerRelease.value) return false;
+        const key = versionInfo.release?.latestVersion || versionInfo.release?.latestDigest || 'latest';
+        return dismissedReleaseVer.value !== key;
+      });
+      const activeUpgradeOption = computed(() => {
+        const cmds = versionInfo.deployment?.commands || [];
+        return cmds.find((c) => c.mode === releaseModal.selectedMode) || cmds[0] || null;
+      });
 
       // Charts state
       const overviewCharts = reactive({ history_24h: [], history_30d: [], account_bars: [] });
@@ -415,7 +484,7 @@
       const {nav, issue, logos, logo, bandwidth} = window.ECSDashboard;
       const previousLogo = localStore.getItem('ecs_logo_style');
       const logoChoice = ref(logos.some(l=>l.id===previousLogo) ? previousLogo : 'umaru');
-      const reducedMedia=window.matchMedia('(prefers-reduced-motion: reduce)');
+      const reducedMedia=window.matchMedia?.('(prefers-reduced-motion: reduce)') || { matches: false };
       const reduce=ref(reducedMedia.matches);
       const reducedChanged=e=>{reduce.value=e.matches};
       const allowMotion=computed(()=>motion.value&&!reduce.value);
@@ -498,7 +567,10 @@
           });
           const image=new Image();image.src=src;
           await image.decode();
-          localStore.setItem('ecs_local_logo_gif',src);
+          if (!localStore.setItem('ecs_local_logo_gif',src)) {
+            notifyToast('无法保存 GIF，请检查浏览器存储权限和剩余空间','error');
+            return;
+          }
           localGif.value=src;useGif(true);
           notifyToast(allowMotion.value?'本机 GIF 已启用':'GIF 已保存，减少动效时显示静态头像','success');
         }catch(error){notifyToast(error.name==='QuotaExceededError'?'浏览器空间不足，请使用较小的 GIF':error.message,'error')}
@@ -631,7 +703,7 @@
         if (!list.length) {
           worstGrade = config.value.dry_run ? 'dry_run' : 'guarded';
         }
-        const ageSec = newestTs > 0 ? Math.max(0, Math.floor((nowTick.value || Date.now()) / 1000) - newestTs) : null;
+        const ageSec = newestTs > 0 ? Math.max(0, nowTick.value - newestTs) : null;
         const ageText = ageSec == null ? '' : (ageSec < 60 ? `${ageSec} 秒前` : ageSec < 3600 ? `${Math.floor(ageSec / 60)} 分钟前` : `${(ageSec / 3600).toFixed(1)} 小时前`);
         return { dominantSource, probeOnline, running, throttled, worstGrade, note, maxBwMbps, minBurstBurnMin, ageText };
       });
@@ -902,7 +974,7 @@
       const hasActiveInstanceFilters = computed(() =>
         !!(instanceSearch.value || instanceFilter.value !== 'all' || instanceOwnerFilter.value !== 'all' || instanceAccountFilter.value !== 'all' || instanceTagFilter.value || poolKey.value)
       );
-      const instanceViewMode = ref(localStore.getItem('ecs_inst_view') || 'table');
+      const instanceViewMode = ref(localStore.getItem('ecs_inst_view') === 'cards' ? 'cards' : 'table');
       const setInstanceViewMode = (mode) => {
         instanceViewMode.value = mode === 'cards' ? 'cards' : 'table';
         localStore.setItem('ecs_inst_view', instanceViewMode.value);
@@ -1283,13 +1355,61 @@
         } catch (e) {readError.value='读取失败，请重试。'+e.message;throw e}
       };
 
-      const fetchVersionInfo = async () => {
+      const fetchVersionInfo = async (opts = {}) => {
+        if (opts.refresh) versionInfo.checking = true;
         try {
-          const res = await API.getJSON('version_info');
+          const query = opts.refresh ? { refresh: '1' } : (opts.remote ? { remote: '1' } : {});
+          const res = await API.getJSON('version_info', query);
           versionInfo.version = res.version || 'dev';
           versionInfo.commit = res.commit || 'dev';
           versionInfo.build_date = res.build_date || '';
-        } catch (e) {readError.value='读取失败，请重试。'+e.message;throw e}
+          if (res.deployment) {
+            versionInfo.deployment = res.deployment;
+            if (!releaseModal.selectedMode && res.deployment.commands?.length) {
+              releaseModal.selectedMode = res.deployment.commands[0].mode;
+            }
+          }
+          if (res.release) versionInfo.release = res.release;
+          return res;
+        } catch (e) {
+          if (!opts.silent) {
+            readError.value = '读取失败，请重试。' + e.message;
+            throw e;
+          }
+          return null;
+        } finally {
+          if (opts.refresh) versionInfo.checking = false;
+        }
+      };
+      const refreshReleaseNow = async () => {
+        const res = await fetchVersionInfo({ refresh: true, silent: true });
+        if (!res) { notifyToast('版本检测请求失败，请稍后重试', 'error'); return; }
+        const rel = res.release || {};
+        if (rel.error) { notifyToast(rel.error, 'warning', 4000); return; }
+        if (rel.updateAvailable && !rel.localDev) {
+          dismissedReleaseVer.value = '';
+          localStore.removeItem('ecs_dismissed_release');
+          notifyToast(`发现新版本容器 ${rel.latestVersion || 'latest'}`, 'success', 4000);
+        } else if (rel.localDev) {
+          notifyToast(`当前为本地开发构建，最新容器镜像为 ${rel.latestVersion || 'latest'}`, 'info', 3500);
+        } else {
+          notifyToast(`当前已是最新容器镜像（${rel.currentVersion || versionInfo.version}）`, 'success', 3000);
+        }
+      };
+      const onReleaseRedDotClick = (openExternal = true) => {
+        if (!releaseModal.selectedMode && versionInfo.deployment?.commands?.length) {
+          releaseModal.selectedMode = versionInfo.deployment.commands[0].mode;
+        }
+        releaseModal.open = true;
+        if (openExternal) {
+          const targetUrl = versionInfo.release?.containerPageUrl || versionInfo.deployment?.containerPageUrl || 'https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs';
+          try { window.open(targetUrl, '_blank', 'noopener,noreferrer'); } catch (_) {}
+        }
+      };
+      const dismissReleaseBanner = () => {
+        const key = versionInfo.release?.latestVersion || versionInfo.release?.latestDigest || 'latest';
+        dismissedReleaseVer.value = key;
+        localStore.setItem('ecs_dismissed_release', key);
       };
 
       let pollTimer=null, refreshing=false, lastConfigRead=0;
@@ -1323,7 +1443,7 @@
           logController.start();
         }
         nextTick(() => renderDashboardCharts());
-        await Promise.allSettled([fetchVersionInfo(),fetchSpotTemplates()]);
+        await Promise.allSettled([fetchVersionInfo({ remote: true, silent: true }),fetchSpotTemplates()]);
         stopPolling();
         pollTimer=setInterval(()=>{if(!document.hidden)reloadView(false)},30000);
       };
@@ -4795,6 +4915,7 @@
 
       const closeAllModals = () => {
         bwModal.open = false;
+        releaseModal.open = false;
         probeModal.open = false;
         sgModal.open = false;
         opsModal.open = false;
@@ -4870,18 +4991,14 @@
         }
       });
       watch(drawerChartRange, () => nextTick(() => renderDrawerChart()));
-      watch(isDark, () => nextTick(() => {
+      watch([isDark, uiStyle, allowMotion], () => nextTick(() => {
         renderDashboardCharts();
         renderDrawerChart();
       }));
 
       const handleMediaTheme = (e) => {
         systemDark.value = e.matches;
-        applyTheme();
-        nextTick(() => {
-          renderDashboardCharts();
-          renderDrawerChart();
-        });
+        if (themeMode.value === 'system') applyTheme();
       };
 
       const handleVisibility = () => {
@@ -4892,9 +5009,14 @@
       };
 
       const handleGlobalKeydown = (e) => {
+        if (e.defaultPrevented || e.isComposing) return;
+        const layer = activeLayer();
+        if (e.key === 'Tab' && layer) return containTab(e, layer.panel);
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
           if (loggedIn.value) {
             e.preventDefault();
+            if (layer && !layer.el.classList.contains('palette-scrim')) return;
+            styleMenuOpen.value = false;
             if(privacy.value){
               if(!window.confirm('快捷搜索会显示账号和 IP，退出打码模式？'))return;
               togglePrivacy();
@@ -4904,19 +5026,19 @@
           return;
         }
         if (e.key === 'Escape') {
+          if (layer) {
+            e.preventDefault();
+            if (createModal.busy && layer.el.classList.contains('create-scrim')) return;
+            // Use the same close path as an outside click, including cleanup.
+            layer.el.click();
+            return;
+          }
           menuAccount.value=-1;
           openMenuId.value = null;
-          if (styleMenuOpen.value) { styleMenuOpen.value = false; return; }
-          if (paletteOpen.value) { closePalette(); return; }
-          if (confirmDialog.open) { resolveConfirm(false); return; }
-          if(tasks.open){tasks.open=false;return}
-          if (billingModal.open) { closeBillingDetails(); return; }
-          for(const modal of [labelModal,batchLabelModal,accountLabelModal,bwModal,probeModal,sgModal,opsModal,caModal,batchAudit,budgetSim,keepaliveModal,spotModal,rotationModal,wizardModal,accountModal]){
-            if(modal.open){modal.open=false;return}
+          if (styleMenuOpen.value) {
+            styleMenuOpen.value = false;
+            document.querySelector('.style-trigger')?.focus({ preventScroll:true });
           }
-          if(eipModal.open){closeEipModal();return}
-          if(createModal.open){if(!createModal.busy)closeCreateModal();return}
-          if (drawerOpen.value) { closeInstanceDrawer(); }
         }
       };
 
@@ -4994,7 +5116,6 @@
         clockTickTimer = setInterval(() => { if (!document.hidden) nowTick.value = Math.floor(Date.now() / 1000); }, 15000);
         reducedMedia.addEventListener?.("change",reducedChanged);
         applyTheme();
-        ThemeEngine?.bindInteractiveFX?.();
         colorSchemeMedia?.addEventListener?.('change', handleMediaTheme);
         document.addEventListener('visibilitychange', handleVisibility);
         document.addEventListener('keydown', handleGlobalKeydown);
@@ -5044,6 +5165,7 @@
         confirmDialog, resolveConfirm,
         // core data
         config, settingsDirty, instances, filteredInstances, allInstanceTags, accountFilterOptions, systemLastRun, syncInterval, syncingAll, versionInfo,
+        releaseModal, hasNewContainerRelease, showReleaseBanner, activeUpgradeOption, refreshReleaseNow, onReleaseRedDotClick, dismissReleaseBanner,
         scopeInstances,runningCount, stoppedCount, spotCount, onlineProbeCount, configuredProbeCount, softBreakerCount,
         billingSummary, instanceSearch, instanceFilter, instanceOwnerFilter, instanceAccountFilter, instanceTagFilter, instanceGroupByAccount, toggleGroupByAccount, jumpToAccountInstances, clearInstanceFilters, hasActiveInstanceFilters, instanceViewMode, setInstanceViewMode, canDragInstances, draggingInstId, onInstanceDragStart, onInstanceDrop, busyIds, openMenuId, toggleActionMenu, closeActionMenu,
         drawerOpen, drawerInst, drawerChartRange, drawerChartEl, drawerHistoryLoading, openInstanceDrawer, closeInstanceDrawer,
@@ -5077,7 +5199,7 @@
         WIZARD_SCENARIOS, wizardModal, wizardSelectableInstances, resolvedWizardCurrency, openRotationWizard, selectWizardScenario, toggleWizardMember, runWizardPreflight, wizardCoverageEstimate, wizardNextStep, copyBssRamPolicy, submitRotationWizard,
         refreshingBilling, refreshAllBilling, orphanAudit, scanOrphanResources, cleanupOrphanItem,
         accountModal, openAccountModal, isWeekdaySelected, toggleWeekday, runAccountPermissionTest, saveAccountModal, deleteAccountGroup, syncAccountGroup, restoreScheduleBlock,
-        billingModal, billingModalAcc, openBillingDetails, billingGroupedDays, describeBillingItem,
+        billingModal, billingModalAcc, openBillingDetails, closeBillingDetails, billingGroupedDays, describeBillingItem,
         // settings & keys & sessions & passkeys & backup
         savingSettings, saveSystemSettings, testingChannel, testNotification, insertWebhookVar, onWebhookPresetChange,
         newKeyForm, createAPIKey, revokeAPIKey, revokeSession, revokeOtherSessions,
@@ -5096,7 +5218,9 @@
   });
 
   app.component('sticker',window.ECSSticker);
+  app.directive('layer', dialogLayer);
   if (window.ECSThemes?.NavIconComponent) {
+    app.component('theme-scene', window.ECSThemes.Scene);
     app.component('theme-nav-icon', window.ECSThemes.NavIconComponent);
   }
   app.component('mosaic',{

@@ -14,6 +14,7 @@ if git -C "$SCRIPT_DIR" rev-parse --verify HEAD >/dev/null 2>&1; then
     export ECS_BUILD_DATE="$(git -C "$SCRIPT_DIR" show -s --format=%cI HEAD)"
 fi
 export ECS_IMAGE="${ECS_IMAGE:-ghcr.io/clawpai/cdt-ecs:latest}"
+export ECS_DEPLOY_MODE="${ECS_DEPLOY_MODE:-deploy-script}"
 
 usage() {
     cat <<'EOF'

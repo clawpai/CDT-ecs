@@ -56,6 +56,14 @@ type Server struct {
 	assetCache     map[string]cachedAsset
 	previews       map[string]map[string]any
 	trustedProxies []*net.IPNet
+
+	releaseMu               sync.Mutex
+	releaseCache            *ReleaseStatus
+	releaseCacheAt          time.Time
+	releaseForceAt          time.Time
+	ReleaseGHCRBaseURL      string
+	ReleaseGitHubAPIBaseURL string
+	ReleaseHTTPClient       *http.Client
 }
 
 type cachedAsset struct {
@@ -827,7 +835,7 @@ func (s *Server) authenticatedAction(w http.ResponseWriter, r *http.Request, act
 	case "passkey_register_start":
 		s.passkeyRegisterStart(w, r)
 	case "version_info":
-		s.versionInfo(w)
+		s.versionInfo(w, r)
 	case "get_overview_charts":
 		s.overviewCharts(w, r.URL.Query().Get("groupKey"))
 	case "get_probe":

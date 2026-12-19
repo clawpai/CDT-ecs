@@ -22,6 +22,7 @@ services:
       ECS_COOKIE_SECURE: ${ECS_COOKIE_SECURE:-0}
       ECS_TRUSTED_PROXIES: ${ECS_TRUSTED_PROXIES:-}
       ECS_MONITOR_INTERVAL: ${ECS_MONITOR_INTERVAL:-60}
+      ECS_DEPLOY_MODE: ${ECS_DEPLOY_MODE:-docker-compose}
     security_opt:
       - no-new-privileges=true
 

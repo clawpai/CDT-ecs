@@ -7,10 +7,10 @@
   <link id="app-favicon-ico" rel="icon" href="/favicon.ico" sizes="any">
   <link id="app-favicon" rel="icon" type="image/webp" href="static/img/umaru-avatar.webp">
   <link id="app-touch-icon" rel="apple-touch-icon" href="static/img/umaru-avatar.webp">
-  <script src="static/js/boot-init.js?v=__ASSET_VERSION__"></script>
+  <script src="static/js/boot-init.js?v=__ASSET_VERSION__-art2"></script>
   <link rel="stylesheet" href="static/css/app.css?v=__ASSET_VERSION__-cost8">
   <link rel="stylesheet" href="static/css/layout.css?v=__ASSET_VERSION__">
-  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes13">
+  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes13-art2">
 </head>
 <body>
 <div id="app" v-cloak :class="{'no-motion':!allowMotion}">
@@ -38,34 +38,35 @@
   </div>
 
   <div v-else-if="booting && !hadAuthHint" class="boot-quiet" aria-live="polite">
-    <div class="boot-quiet-dot" aria-label="正在加载"></div>
+    <div class="boot-quiet-dot" role="status" aria-label="正在加载"></div>
   </div>
 
   <div v-else-if="!booting && (!initialized || !loggedIn)" class="auth-stage">
     <div class="auth-showcase">
+      <theme-scene :theme="uiStyle"></theme-scene>
       <div class="login-logo"><img :src="displayedLogo" alt=""><strong>{{showBrand}}</strong></div>
 
       <div class="auth-form-pane">
         <template v-if="!initialized">
           <h2 style="margin:0 0 6px;font-size:20px;font-weight:750">首次部署初始化</h2>
           <p class="text-sm text-muted" style="margin:0 0 20px">验证初始化口令并创建管理员访问密码</p>
-          <div v-if="loginError" class="notice notice-cutoff" style="margin-bottom:14px">{{ loginError }}</div>
+          <div v-if="loginError" role="alert" class="notice notice-cutoff" style="margin-bottom:14px">{{ loginError }}</div>
           <form class="stack" @submit.prevent="submitSetup">
             <div class="field">
-              <label class="field-label">初始化口令 (ECS_SETUP_TOKEN)</label>
-              <input class="input mono" type="password" v-model="setupForm.setup_token" placeholder="容器日志或环境变量中查看" required>
+              <label class="field-label" for="auth-setup_token">初始化口令 (ECS_SETUP_TOKEN)</label>
+              <input id="auth-setup_token" name="auth-setup_token" class="input mono" type="password" v-model="setupForm.setup_token" placeholder="容器日志或环境变量中查看" required>
             </div>
             <div class="field">
-              <label class="field-label">管理员密码 (6 至 72 字符)</label>
-              <input class="input" type="password" v-model="setupForm.admin_password" placeholder="请设置强密码" required>
+              <label class="field-label" for="auth-admin_password">管理员密码 (6 至 72 字符)</label>
+              <input id="auth-admin_password" name="auth-admin_password" autocomplete="new-password" class="input" type="password" v-model="setupForm.admin_password" placeholder="请设置强密码" required>
             </div>
             <div class="field">
-              <label class="field-label">确认密码</label>
-              <input class="input" type="password" v-model="setupForm.confirm_password" placeholder="再次输入管理员密码" required>
+              <label class="field-label" for="auth-confirm_password">确认密码</label>
+              <input id="auth-confirm_password" name="auth-confirm_password" autocomplete="new-password" class="input" type="password" v-model="setupForm.confirm_password" placeholder="再次输入管理员密码" required>
             </div>
             <div class="field">
-              <label class="field-label">默认流量熔断阈值 (%)</label>
-              <input class="input mono" type="number" min="1" max="100" v-model.number="setupForm.traffic_threshold">
+              <label class="field-label" for="auth-threshold">默认流量熔断阈值 (%)</label>
+              <input id="auth-threshold" class="input mono" type="number" min="1" max="100" v-model.number="setupForm.traffic_threshold">
             </div>
             <button class="btn btn-primary" type="submit" :disabled="loginBusy" style="width:100%;padding:11px"><sticker name="security"></sticker>
               {{ loginBusy ? '正在初始化...' : '完成初始化并进入' }}
@@ -76,11 +77,11 @@
         <template v-else>
           <h2 style="margin:0 0 6px;font-size:20px;font-weight:750">欢迎回来</h2>
           <p class="text-sm text-muted" style="margin:0 0 22px">请验证管理员身份以进入控制面板</p>
-          <div v-if="loginError" class="notice notice-cutoff" style="margin-bottom:14px">{{ loginError }}</div>
+          <div v-if="loginError" role="alert" class="notice notice-cutoff" style="margin-bottom:14px">{{ loginError }}</div>
           <form v-if="passwordLoginEnabled" class="stack" @submit.prevent="submitPasswordLogin">
             <div class="field">
-              <label class="field-label">管理员密码</label>
-              <input class="input" type="password" v-model="loginPassword" placeholder="请输入管理员密码" autocomplete="current-password" autofocus>
+              <label class="field-label" for="auth-loginPassword">管理员密码</label>
+              <input id="auth-loginPassword" name="auth-loginPassword" class="input" type="password" v-model="loginPassword" placeholder="请输入管理员密码" autocomplete="current-password" autofocus>
             </div>
             <button class="btn btn-primary" type="submit" :disabled="loginBusy" style="width:100%;padding:11px"><sticker name="security"></sticker>
               {{ loginBusy ? '正在验证...' : '登录控制台' }}
@@ -93,14 +94,14 @@
           </div>
           <div class="stack" style="gap:10px;margin-top:22px;padding-top:16px;border-top:1px solid var(--border)">
             <div class="row-between">
-              <span class="text-xs text-muted">界面风格（12 套）</span>
+              <span class="text-xs text-muted">界面风格</span>
               <button type="button" class="btn btn-xs" @click="cycleTheme"><sticker :name="themeMode==='system'?'system':isDark?'moon':'sun'"></sticker>
                 {{ themeMode === 'dark' ? '深色' : themeMode === 'light' ? '浅色' : '跟随系统' }}
               </button>
             </div>
             <div class="login-style-grid" role="group" aria-label="选择界面风格">
-              <button v-for="t in themeList" :key="'login-'+t.id" type="button" class="login-style-btn" :class="{ active: uiStyle === t.id }" @click="setUiStyle(t.id, $event)">
-                <i :style="{ background: t.swatches[2] }"></i>{{ t.short }}
+              <button v-for="t in themeList" :key="'login-'+t.id" type="button" class="login-style-btn" :aria-pressed="uiStyle === t.id" :title="t.name" :class="{ active: uiStyle === t.id }" @click="setUiStyle(t.id, $event)">
+                <img :src="t.logo" alt="" decoding="async">{{ t.short }}
               </button>
             </div>
           </div>
@@ -112,19 +113,19 @@
   <div v-else class="app-root" :class="{privacy}" @click.capture="protectClick">
     <header class="topbar">
       <div class="wrap top-row">
-        <button class="identity" @click="activeTab='dashboard'"><img :src="displayedLogo" alt=""><span>{{showBrand}}</span></button>
+        <button class="identity" :aria-label="showBrand" @click="activeTab='dashboard'"><img :src="displayedLogo" alt=""><span>{{showBrand}}</span></button>
         <nav class="primary" aria-label="主导航">
           <button v-for="item in nav" :key="item.id" :aria-current="item.id===activeTab?'page':null" @click="activeTab=item.id">
-            <span class="sticker nav-art" aria-hidden="true"><img v-if="uiStyle==='classic'" :src="'static/img/nav/'+item.id+'.svg'" alt="" draggable="false"><theme-nav-icon v-else :name="item.id" :theme="uiStyle"></theme-nav-icon></span>{{item.label}}<i class="unsaved" v-if="item.id==='settings' && settingsDirty"></i>
+            <span class="sticker nav-art" aria-hidden="true"><img v-if="uiStyle==='classic'" :src="'static/img/nav/'+item.id+'.svg'" alt="" draggable="false"><theme-nav-icon v-else :name="item.id" :theme="uiStyle"></theme-nav-icon></span>{{item.label}}<i class="unsaved" v-if="item.id==='settings' && (settingsDirty || hasNewContainerRelease)" :title="settingsDirty ? '有未保存的设置更改' : ('发现新版本容器镜像 ' + (versionInfo.release?.latestVersion || ''))"></i>
           </button>
         </nav>
         <div class="tools">
           <button v-if="instances.length || booting" class="tool safe-export" :class="{'tool-slot-hidden': booting || activeTab!=='dashboard'}" :tabindex="!booting && activeTab==='dashboard' ? 0 : -1" :aria-hidden="booting || activeTab!=='dashboard' ? 'true' : null" aria-label="导出脱敏图片" title="导出脱敏图片" @click="savePNG(false)"><sticker name="download"></sticker></button>
-          <button class="mask-switch" :aria-pressed="privacy" @click="togglePrivacy">
+          <button class="mask-switch" :aria-pressed="privacy" :title="privacy?'取消打码':'一键打码'" @click="togglePrivacy">
             <sticker :name="privacy?'reveal':'privacy'"></sticker>{{privacy?'取消打码':'一键打码'}}
           </button>
           <button class="tool" @click="openPalette" aria-label="快捷搜索" :title="'快捷搜索 '+shortcutKey"><sticker name="search"></sticker></button>
-          <div class="style-switcher-wrap" data-share-safe>
+          <div class="style-switcher-wrap" data-share-safe @focusout="$event.relatedTarget && !$event.currentTarget.contains($event.relatedTarget) && (styleMenuOpen = false)">
             <button type="button" class="tool style-trigger" data-share-safe aria-label="切换界面风格" aria-haspopup="dialog" :aria-expanded="styleMenuOpen" :title="'界面风格 · ' + currentThemeMeta.name" @click.stop="styleMenuOpen = !styleMenuOpen">
               <span class="style-trigger-dots" aria-hidden="true">
                 <i v-for="(sw, si) in currentThemeMeta.swatches" :key="si" :style="{ background: sw }"></i>
@@ -134,10 +135,10 @@
             </button>
             <div v-if="styleMenuOpen" class="style-popover" role="dialog" aria-label="选择界面风格" data-share-safe @click.stop>
               <div class="style-popover-head">
-                <span>界面主题工坊（12 套独立风格）</span>
+                <span>界面风格</span>
                 <span>{{ currentThemeMeta.name }}</span>
               </div>
-              <div class="style-popover-list">
+              <div class="style-popover-list" role="group" aria-label="主题">
                 <button v-for="t in themeList" :key="'top-'+t.id" type="button" class="style-option" :class="{ active: uiStyle === t.id }" :aria-pressed="uiStyle === t.id" data-share-safe @click="setUiStyle(t.id, $event)">
                   <img class="style-option-thumb" :src="t.logo" alt="" draggable="false">
                   <span class="style-option-meta">
@@ -153,9 +154,9 @@
               </div>
               <div class="style-popover-foot">
                 <div class="seg-group">
-                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'light' }" data-share-safe @click="setTheme('light', $event)"><sticker name="sun"></sticker>浅色</button>
-                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'dark' }" data-share-safe @click="setTheme('dark', $event)"><sticker name="moon"></sticker>深色</button>
-                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'system' }" data-share-safe @click="setTheme('system', $event)"><sticker name="system"></sticker>系统</button>
+                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'light' }" :aria-pressed="themeMode === 'light'" data-share-safe @click="setTheme('light', $event)"><sticker name="sun"></sticker>浅色</button>
+                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'dark' }" :aria-pressed="themeMode === 'dark'" data-share-safe @click="setTheme('dark', $event)"><sticker name="moon"></sticker>深色</button>
+                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'system' }" :aria-pressed="themeMode === 'system'" data-share-safe @click="setTheme('system', $event)"><sticker name="system"></sticker>系统</button>
                 </div>
               </div>
             </div>
@@ -188,19 +189,41 @@
           <button class="btn" :disabled="syncingAll" @click="syncAllInstances" title="同步实例清单"><sticker name="sync"></sticker>{{syncingAll?'同步中':'同步实例'}}</button>
           <button v-if="config.Accounts.length" class="btn btn-primary" @click="openCreateModal"><sticker name="add"></sticker>创建实例</button>
         </div>
-        <button v-if="activeTab==='settings'" class="btn" data-share-safe @click="activeTab='about'"><sticker name="help"></sticker>版本信息</button>
+        <button v-if="activeTab==='settings'" class="btn" data-share-safe @click="activeTab='about'">
+          <sticker name="help"></sticker>版本信息
+          <span v-if="hasNewContainerRelease" class="tag tag-cutoff" style="margin-left:4px;padding:1px 7px;font-size:11px"><i class="beacon"></i>有新版本</span>
+        </button>
         <button v-if="activeTab==='about'" class="btn" data-share-safe @click="activeTab='settings'"><sticker name="back"></sticker>返回设置</button>
       </div>
       <div v-if="readError" role="alert" class="notice notice-cutoff"><span class="read-failure">{{privacy?'更新失败，当前数据可能过期':readError}}</span><button class="btn" data-share-safe @click="reloadView"><sticker name="sync"></sticker>重新加载</button></div>
+      <div v-if="showReleaseBanner && !privacy && activeTab !== 'about'" class="notice notice-signal" role="status" aria-live="polite" style="gap:10px">
+        <div class="row" style="gap:10px;flex-wrap:wrap;min-width:0;flex:1">
+          <button type="button" class="tag tag-cutoff" style="border:0;cursor:pointer" :title="'点击前往 GitHub 容器页并查看 ' + (versionInfo.deployment?.label || '容器') + ' 升级命令'" @click="onReleaseRedDotClick(true)">
+            <i class="beacon"></i>发现新版本容器 {{ versionInfo.release?.latestVersion || 'latest' }} ↗
+          </button>
+          <span class="text-sm" style="min-width:0">
+            当前 <code class="mono">{{ versionInfo.version }}</code>
+            <template v-if="versionInfo.release?.summary"> · {{ versionInfo.release.summary }}</template>
+          </span>
+        </div>
+        <div class="row" style="gap:6px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-xs" @click="onReleaseRedDotClick(false)">查看升级命令</button>
+          <button v-if="activeUpgradeOption" type="button" class="btn btn-xs" @click="copyText(activeUpgradeOption.command, '已复制 ' + activeUpgradeOption.title + ' 命令')"><sticker name="copy"></sticker>复制命令</button>
+          <a class="btn btn-xs" style="text-decoration:none;color:inherit" :href="versionInfo.release?.containerPageUrl || 'https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs'" target="_blank" rel="noopener noreferrer">GitHub 容器页 ↗</a>
+          <button type="button" class="btn btn-ghost btn-xs" aria-label="暂不提醒" @click="dismissReleaseBanner">暂不提醒</button>
+        </div>
+      </div>
       <div class="notice notice-warn" v-if="config.dry_run">自动控制模拟中 · 自动保护暂停，手动操作仍生效</div>
       <template v-if="activeTab==='dashboard'">
         <section v-if="initialDataLoaded && !config.Accounts.length && !instances.length && !readError" class="bento-card empty-box welcome">
+          <theme-scene :theme="uiStyle"></theme-scene>
           <h2>连接第一个阿里云账号</h2><p>添加账号后就可以查看每台实例的出站流量。</p>
           <button class="btn btn-primary" @click="activeTab='accounts';openAccountModal()" ><sticker name="add"></sticker>添加账号</button>
         </section>
         <template v-else>
           <div class="summary-pair" :class="{'no-billing':!billingSummary.enabled}">
             <section class="bento-card monthly">
+              <theme-scene :theme="uiStyle"></theme-scene>
               <div class="usage-title">
                 <h1>{{multiPool?'本月流量合计':'本月流量'}}</h1>
                 <select v-if="pools.length>1" class="select pool-picker" aria-label="选择流量池" data-share-safe v-model="poolIndex">
@@ -231,7 +254,7 @@
                 <h2><sticker name="trend"></sticker>出站趋势</h2>
                 <div class="seg-group"><button v-for="(label,k) in {'24h':'24 小时','7d':'7 天','30d':'30 天'}" class="seg-btn" :class="{active:dashboardChartRange===k}" :aria-pressed="dashboardChartRange===k" data-share-safe @click="dashboardChartRange=k">{{label}}</button></div>
               </div>
-              <div v-show="trendPoints.length" ref="trendChartEl" class="chart-stage"></div>
+              <div v-show="trendPoints.length" ref="trendChartEl" class="chart-stage" role="img" :aria-label="'出站趋势，'+trendPoints.length+' 个采样点'"></div>
               <div v-if="!trendPoints.length" class="empty-box chart-stage">还没有历史采样</div>
             </section>
           <div class="bento-card snapshot" :class="{compact:!billingSummary.enabled}">
@@ -288,9 +311,9 @@
                 <option value="failover">主备与时长</option>
               </select>
               <button v-if="activeTab==='instances'" type="button" class="btn btn-sm" :class="{'btn-primary':instanceGroupByAccount}" data-share-safe :aria-pressed="instanceGroupByAccount" @click="toggleGroupByAccount" title="按阿里云账号分组展示实例"><sticker name="accounts"></sticker>按账号分组</button>
-              <div v-if="activeTab==='instances'" class="seg-group" aria-label="视图切换">
-                <button type="button" class="seg-btn" :class="{active:instanceViewMode==='table'}" data-share-safe @click="setInstanceViewMode('table')">列表</button>
-                <button type="button" class="seg-btn" :class="{active:instanceViewMode==='cards'}" data-share-safe @click="setInstanceViewMode('cards')">卡片</button>
+              <div v-if="activeTab==='instances'" class="seg-group" role="group" aria-label="视图切换">
+                <button type="button" class="seg-btn" :class="{active:instanceViewMode==='table'}" :aria-pressed="instanceViewMode==='table'" data-share-safe @click="setInstanceViewMode('table')">列表</button>
+                <button type="button" class="seg-btn" :class="{active:instanceViewMode==='cards'}" :aria-pressed="instanceViewMode==='cards'" data-share-safe @click="setInstanceViewMode('cards')">卡片</button>
               </div>
               <button v-if="activeTab==='instances'" class="btn btn-sm" @click="exportSSHConfig(false)" title="导出当前筛选实例为标准 SSH Config"><sticker name="download"></sticker>导 SSH</button>
               <button v-if="activeTab==='instances'" class="btn btn-sm" @click="showTasks"><sticker name="logs"></sticker>创建记录</button>
@@ -348,7 +371,7 @@
                 <article v-for="(i,index) in grp.items" :key="'gcard-'+i.id" class="inst-card" :style="i.colorTag ? {borderLeftWidth:'3px',borderLeftColor:colorTagHex(i.colorTag)} : null">
                   <div class="row-between">
                     <div class="row" style="gap:6px;min-width:0;flex:1">
-                      <input type="checkbox" :checked="selectedInstanceIds.includes(i.id)" @change="toggleSelectInstance(i.id)" aria-label="勾选实例">
+                      <input type="checkbox" :checked="selectedInstanceIds.includes(i.id)" @change="toggleSelectInstance(i.id)" :aria-label="privacy ? '勾选实例 '+(index+1) : '勾选实例 '+instDisplayName(i)">
                       <i v-if="i.colorTag" class="color-dot" :style="{background:colorTagHex(i.colorTag)}" :title="privacy?null:colorTagLabel(i.colorTag)"></i>
                       <div style="min-width:0;flex:1">
                         <button class="name" data-share-safe @click="openInstanceDrawer(i)" style="font-weight:700">
@@ -410,7 +433,7 @@
                 </div>
                 <div class="fleet-row" role="row" v-for="(i,index) in grp.items" :key="'gtbl-'+i.id" :style="i.colorTag ? {boxShadow:'inset 3px 0 0 '+colorTagHex(i.colorTag)} : null">
                   <div class="server-cell" role="cell">
-                    <input type="checkbox" :checked="selectedInstanceIds.includes(i.id)" @change="toggleSelectInstance(i.id)" aria-label="勾选实例">
+                    <input type="checkbox" :checked="selectedInstanceIds.includes(i.id)" @change="toggleSelectInstance(i.id)" :aria-label="privacy ? '勾选实例 '+(index+1) : '勾选实例 '+instDisplayName(i)">
                     <span class="ordinal">{{String(index+1).padStart(2,'0')}}</span>
                     <div class="server-cell-main">
                       <div class="server-title-row">
@@ -473,7 +496,7 @@
             <article v-for="(i,index) in visibleInstances" :key="'card-'+i.id" class="inst-card" :class="{dragging:draggingInstId===i.id}" :style="i.colorTag ? {borderLeftWidth:'3px',borderLeftColor:colorTagHex(i.colorTag)} : null" :draggable="canDragInstances" @dragstart="onInstanceDragStart(i)" @dragover.prevent @drop="onInstanceDrop(i)">
               <div class="row-between">
                 <div class="row" style="gap:6px;min-width:0;flex:1">
-                  <input type="checkbox" :checked="selectedInstanceIds.includes(i.id)" @change="toggleSelectInstance(i.id)" aria-label="勾选实例">
+                  <input type="checkbox" :checked="selectedInstanceIds.includes(i.id)" @change="toggleSelectInstance(i.id)" :aria-label="privacy ? '勾选实例 '+(index+1) : '勾选实例 '+instDisplayName(i)">
                   <span v-if="canDragInstances" class="drag-grip" title="拖拽调整排序">⋮⋮</span>
                   <i v-if="i.colorTag" class="color-dot" :style="{background:colorTagHex(i.colorTag)}" :title="privacy?null:colorTagLabel(i.colorTag)"></i>
                   <div style="min-width:0;flex:1">
@@ -547,7 +570,7 @@
             </div>
             <div class="fleet-row" :class="{dragging:draggingInstId===i.id}" role="row" v-for="(i,index) in visibleInstances" :key="i.id" :style="i.colorTag ? {boxShadow:'inset 3px 0 0 '+colorTagHex(i.colorTag)} : null" :draggable="activeTab==='instances' && canDragInstances" @dragstart="activeTab==='instances' && onInstanceDragStart(i)" @dragover.prevent @drop="activeTab==='instances' && onInstanceDrop(i)">
               <div class="server-cell" role="cell">
-                <input v-if="activeTab==='instances'" type="checkbox" :checked="selectedInstanceIds.includes(i.id)" @change="toggleSelectInstance(i.id)" aria-label="勾选实例">
+                <input v-if="activeTab==='instances'" type="checkbox" :checked="selectedInstanceIds.includes(i.id)" @change="toggleSelectInstance(i.id)" :aria-label="privacy ? '勾选实例 '+(index+1) : '勾选实例 '+instDisplayName(i)">
                 <span v-if="activeTab==='instances' && canDragInstances" class="drag-grip" title="拖拽调整顺序">⋮⋮</span>
                 <span class="ordinal">{{String(index+1).padStart(2,'0')}}</span>
                 <div class="server-cell-main">
@@ -642,11 +665,11 @@
       <template v-if="activeTab === 'rotation'">
         <div class="filter-wrap" style="margin-bottom:12px">
           <div class="seg-group" style="flex-wrap:wrap">
-            <button type="button" class="seg-btn" :class="{active:rotationSubView==='all'}" data-share-safe @click="rotationSubView='all'">全部模块</button>
-            <button type="button" class="seg-btn" :class="{active:rotationSubView==='groups'}" data-share-safe @click="rotationSubView='groups'">联合换班与均衡 ({{rotationGroups.length}})</button>
-            <button type="button" class="seg-btn" :class="{active:rotationSubView==='keepalive'}" data-share-safe @click="rotationSubView='keepalive'">单机保活 ({{keepaliveRules.length}})</button>
-            <button type="button" class="seg-btn" :class="{active:rotationSubView==='dns'}" data-share-safe @click="rotationSubView='dns'">DNS 域名绑定 ({{dnsRecords.length}})</button>
-            <button type="button" class="seg-btn" :class="{active:rotationSubView==='spot'}" data-share-safe @click="rotationSubView='spot'">抢占式模板 ({{spotTemplates.length}})</button>
+            <button type="button" class="seg-btn" :class="{active:rotationSubView==='all'}" :aria-pressed="rotationSubView==='all'" data-share-safe @click="rotationSubView='all'">全部模块</button>
+            <button type="button" class="seg-btn" :class="{active:rotationSubView==='groups'}" :aria-pressed="rotationSubView==='groups'" data-share-safe @click="rotationSubView='groups'">联合换班与均衡 ({{rotationGroups.length}})</button>
+            <button type="button" class="seg-btn" :class="{active:rotationSubView==='keepalive'}" :aria-pressed="rotationSubView==='keepalive'" data-share-safe @click="rotationSubView='keepalive'">单机保活 ({{keepaliveRules.length}})</button>
+            <button type="button" class="seg-btn" :class="{active:rotationSubView==='dns'}" :aria-pressed="rotationSubView==='dns'" data-share-safe @click="rotationSubView='dns'">DNS 域名绑定 ({{dnsRecords.length}})</button>
+            <button type="button" class="seg-btn" :class="{active:rotationSubView==='spot'}" :aria-pressed="rotationSubView==='spot'" data-share-safe @click="rotationSubView='spot'">抢占式模板 ({{spotTemplates.length}})</button>
           </div>
         </div>
 
@@ -1218,14 +1241,14 @@
 
       <template v-if="activeTab === 'settings'">
         <div class="row-between bento-enter settings-bar">
-          <div class="settings-pill-bar">
-            <button class="settings-pill" :class="{ active: settingsSubTab === 'protection' }" @click="settingsSubTab = 'protection'"><sticker name="protect"></sticker>流量保护</button>
-            <button class="settings-pill" :class="{ active: settingsSubTab === 'automation' }" @click="settingsSubTab = 'automation'"><sticker name="automation"></sticker>采集与费用</button>
-            <button class="settings-pill" :class="{ active: settingsSubTab === 'ddns' }" @click="settingsSubTab = 'ddns'"><sticker name="ddns"></sticker>域名解析</button>
-            <button class="settings-pill" :class="{ active: settingsSubTab === 'notify' }" @click="settingsSubTab = 'notify'"><sticker name="notify"></sticker>消息通知</button>
-            <button class="settings-pill" :class="{ active: settingsSubTab === 'apikeys' }" @click="settingsSubTab = 'apikeys'"><sticker name="apikeys"></sticker>API 密钥</button>
-            <button class="settings-pill" :class="{ active: settingsSubTab === 'security' }" @click="settingsSubTab = 'security'"><sticker name="security"></sticker>安全与会话</button>
-            <button class="settings-pill" :class="{ active: settingsSubTab === 'brand' }" @click="settingsSubTab = 'brand'"><sticker name="brand"></sticker>外观与备份</button>
+          <div class="settings-pill-bar" role="group" aria-label="设置分类">
+            <button class="settings-pill" :class="{ active: settingsSubTab === 'protection' }" :aria-pressed="settingsSubTab === 'protection'" @click="settingsSubTab = 'protection'"><sticker name="protect"></sticker>流量保护</button>
+            <button class="settings-pill" :class="{ active: settingsSubTab === 'automation' }" :aria-pressed="settingsSubTab === 'automation'" @click="settingsSubTab = 'automation'"><sticker name="automation"></sticker>采集与费用</button>
+            <button class="settings-pill" :class="{ active: settingsSubTab === 'ddns' }" :aria-pressed="settingsSubTab === 'ddns'" @click="settingsSubTab = 'ddns'"><sticker name="ddns"></sticker>域名解析</button>
+            <button class="settings-pill" :class="{ active: settingsSubTab === 'notify' }" :aria-pressed="settingsSubTab === 'notify'" @click="settingsSubTab = 'notify'"><sticker name="notify"></sticker>消息通知</button>
+            <button class="settings-pill" :class="{ active: settingsSubTab === 'apikeys' }" :aria-pressed="settingsSubTab === 'apikeys'" @click="settingsSubTab = 'apikeys'"><sticker name="apikeys"></sticker>API 密钥</button>
+            <button class="settings-pill" :class="{ active: settingsSubTab === 'security' }" :aria-pressed="settingsSubTab === 'security'" @click="settingsSubTab = 'security'"><sticker name="security"></sticker>安全与会话</button>
+            <button class="settings-pill" :class="{ active: settingsSubTab === 'brand' }" :aria-pressed="settingsSubTab === 'brand'" @click="settingsSubTab = 'brand'"><sticker name="brand"></sticker>外观与备份</button>
           </div>
           <button class="btn btn-primary btn-sm settings-save-btn" :class="{ 'slot-hidden': settingsSubTab === 'apikeys' }" :tabindex="settingsSubTab === 'apikeys' ? -1 : 0" :aria-hidden="settingsSubTab === 'apikeys' ? 'true' : null" :disabled="savingSettings || !settingsDirty || settingsSubTab === 'apikeys'" @click="saveSystemSettings"><sticker name="save"></sticker>
             {{ savingSettings ? '保存中...' : (settingsDirty ? '保存更改' : '已保存') }}
@@ -1699,8 +1722,8 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
           <div class="bento-card span-12">
             <div class="card-head bordered">
               <div>
-                <h2 class="card-title"><sticker name="palette"></sticker>多主题视觉工坊（12 套独立风格）</h2>
-                <p class="card-sub">十二套完全独立的界面语言、专属压缩徽标、定制矢量图标库与 GPU 动态光效，点击即刻无刷新切换（右上角亦可随时快速切换）</p>
+                <h2 class="card-title"><sticker name="palette"></sticker>界面主题</h2>
+                <p class="card-sub">选择后立即生效。也可以从顶栏切换主题。</p>
               </div>
               <span class="tag tag-signal">{{ currentThemeMeta.name }} · {{ themeText }}</span>
             </div>
@@ -1708,18 +1731,14 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
               <div class="theme-studio-grid" role="group" aria-label="选择界面主题风格">
                 <button v-for="t in themeList" :key="'studio-'+t.id" type="button" class="theme-studio-card" :class="{ active: uiStyle === t.id }" :aria-pressed="uiStyle === t.id" data-share-safe @click="setUiStyle(t.id, $event)">
                   <div class="theme-studio-banner">
-                    <img class="studio-hero" :src="t.hero" alt="" draggable="false">
-                    <img class="studio-logo" :src="t.logo" alt="" draggable="false">
+                    <img class="studio-hero" decoding="async" loading="lazy" :src="t.hero" alt="" draggable="false">
+                    <span class="studio-check" v-if="uiStyle === t.id" aria-hidden="true"><sticker name="save"></sticker></span>
                   </div>
                   <div class="theme-studio-top">
                     <strong>{{ t.name }}</strong>
                     <span class="style-swatches" aria-hidden="true">
                       <i v-for="(sw, si) in t.swatches" :key="si" :style="{ background: sw }"></i>
                     </span>
-                  </div>
-                  <div class="row-between">
-                    <span class="style-option-badge">{{ t.tag }}</span>
-                    <span v-if="uiStyle === t.id" class="tag tag-live" style="padding:1px 7px;font-size:11px">当前使用</span>
                   </div>
                   <div class="theme-studio-desc">{{ t.desc }}</div>
                 </button>
@@ -1734,9 +1753,9 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
               <div class="field">
                 <label class="field-label">主题模式</label>
                 <div class="seg-group">
-                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'dark' }" data-share-safe @click="setTheme('dark', $event)"><sticker name="moon"></sticker>深色</button>
-                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'light' }" data-share-safe @click="setTheme('light', $event)"><sticker name="sun"></sticker>浅色</button>
-                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'system' }" data-share-safe @click="setTheme('system', $event)"><sticker name="system"></sticker>跟随系统</button>
+                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'dark' }" :aria-pressed="themeMode === 'dark'" data-share-safe @click="setTheme('dark', $event)"><sticker name="moon"></sticker>深色</button>
+                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'light' }" :aria-pressed="themeMode === 'light'" data-share-safe @click="setTheme('light', $event)"><sticker name="sun"></sticker>浅色</button>
+                  <button type="button" class="seg-btn" :class="{ active: themeMode === 'system' }" :aria-pressed="themeMode === 'system'" data-share-safe @click="setTheme('system', $event)"><sticker name="system"></sticker>跟随系统</button>
                 </div>
               </div>
               <div class="field"><div class="field-label">小埋头像 <small>全局生效 · 适用于全部 12 套主题与网站图标 (ICO)</small></div>
@@ -1878,19 +1897,75 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
       <template v-if="activeTab === 'about'">
         <div class="bento-card bento-enter">
           <div class="card-head bordered">
-            <div><h2 class="card-title">控制台版本</h2><p class="card-sub">单容器零特权部署架构，无独立更新器与 docker.sock 权限，升级时保留现有数据卷</p></div>
+            <div>
+              <h2 class="card-title">控制台版本与容器更新检测</h2>
+              <p class="card-sub">单容器零特权部署架构（无独立更新器与 docker.sock 权限），仅只读检测 GHCR 官方新镜像并提供对应部署方式的无损升级命令</p>
+            </div>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <button class="btn btn-sm" :disabled="versionInfo.checking" @click="refreshReleaseNow"><sticker name="sync"></sticker>{{ versionInfo.checking ? '检测中...' : '立即检测镜像更新' }}</button>
+              <a class="btn btn-primary btn-sm" style="text-decoration:none" :href="versionInfo.release?.containerPageUrl || 'https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs'" target="_blank" rel="noopener noreferrer">GitHub 容器镜像页 ↗</a>
+            </div>
           </div>
           <div class="card-body stack">
+            <div v-if="hasNewContainerRelease" class="notice notice-signal">
+              <div class="stack" style="gap:4px">
+                <div class="row" style="gap:8px;flex-wrap:wrap">
+                  <button type="button" class="tag tag-cutoff" style="border:0;cursor:pointer" @click="onReleaseRedDotClick(true)"><i class="beacon"></i>发现新版本容器 {{ versionInfo.release?.latestVersion || 'latest' }} ↗</button>
+                  <span v-if="versionInfo.release?.publishedAt" class="text-xs text-muted">发布于 {{ formatTime(versionInfo.release.publishedAt) }}</span>
+                </div>
+                <div v-if="versionInfo.release?.summary" class="text-sm">{{ versionInfo.release.summary }}</div>
+              </div>
+              <a class="btn btn-primary btn-sm" style="text-decoration:none" :href="versionInfo.release?.containerPageUrl || 'https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs'" target="_blank" rel="noopener noreferrer">前往 GitHub 容器页 ↗</a>
+            </div>
+            <div v-else-if="versionInfo.release?.error" class="notice notice-warn">
+              <span>{{ versionInfo.release.error }}</span>
+            </div>
+            <div v-else-if="versionInfo.release?.checked" class="notice notice-live">
+              <span>
+                <template v-if="versionInfo.release.localDev">当前为本地开发构建（dev），GHCR 最新镜像为 <code class="mono">{{ versionInfo.release.latestVersion || 'latest' }}</code></template>
+                <template v-else>当前运行镜像已是最新版本（<code class="mono">{{ versionInfo.version }}</code>）</template>
+              </span>
+              <span v-if="versionInfo.release.checkedAt" class="text-xs text-muted">上次检测 {{ formatTime(versionInfo.release.checkedAt) }}</span>
+            </div>
+
             <div class="form-grid-3">
-              <div class="sub-glass"><div class="text-xs text-muted">镜像版本</div><div class="fw-700 mono" style="font-size:18px;margin-top:4px">{{ versionInfo.version }}</div></div>
+              <div class="sub-glass"><div class="text-xs text-muted">当前运行版本</div><div class="fw-700 mono" style="font-size:18px;margin-top:4px">{{ versionInfo.version }}</div></div>
               <div class="sub-glass"><div class="text-xs text-muted">构建提交</div><div class="fw-700 mono" style="font-size:18px;margin-top:4px">{{ (versionInfo.commit || '').slice(0, 10) }}</div></div>
               <div class="sub-glass"><div class="text-xs text-muted">构建时间</div><div class="fw-700 mono" style="font-size:15px;margin-top:4px">{{ versionInfo.build_date || '--' }}</div></div>
             </div>
-            <div>
-              <div class="row-between" style="margin-bottom:6px"><strong class="text-sm">公共镜像升级命令</strong><button class="btn btn-xs" @click="copyText('docker compose pull && docker compose up -d', '升级命令已复制')"><sticker name="copy"></sticker>复制</button></div>
-              <small class="warn">当前定制版本需使用本项目的发布包。拉取公共镜像会覆盖本地改动。</small><div class="code-block">cd /root/ecs-controller
-docker compose pull && docker compose up -d</div>
+
+            <div v-if="versionInfo.deployment" class="sub-glass stack" style="gap:10px">
+              <div class="row-between" style="flex-wrap:wrap;gap:8px">
+                <div class="row" style="gap:8px;flex-wrap:wrap">
+                  <strong class="text-sm">已自动识别当前部署方式：</strong>
+                  <span class="tag tag-signal">{{ versionInfo.deployment.label }}</span>
+                  <span v-if="versionInfo.deployment.inContainer && versionInfo.deployment.dataMounted" class="tag tag-live">
+                    数据卷已持久化{{ versionInfo.deployment.volumeName ? (' · ' + versionInfo.deployment.volumeName) : '' }}
+                  </span>
+                  <span v-else-if="versionInfo.deployment.inContainer && versionInfo.deployment.dataMountType === 'ephemeral'" class="tag tag-cutoff">未检测到持久化卷挂载</span>
+                </div>
+                <span class="text-xs text-muted mono">{{ versionInfo.deployment.image }}</span>
+              </div>
+              <div class="text-xs text-muted">{{ versionInfo.deployment.evidence }}</div>
+              <div v-if="versionInfo.deployment.inContainer && versionInfo.deployment.dataMountType === 'ephemeral'" class="notice notice-cutoff text-xs">
+                检测到数据目录位于容器临时层，直接删除容器将导致账号与配置丢失！升级前请务必先前往「设置 → 外观与备份」导出加密备份，并在重建时挂载持久化数据卷至 /var/lib/ecs-controller。
+              </div>
+
+              <div class="filter-wrap" style="gap:6px" role="tablist" aria-label="切换部署方式查看对应升级命令">
+                <button v-for="opt in (versionInfo.deployment.commands || [])" :key="'abt-cmd-'+opt.mode" type="button" class="btn btn-xs" :class="{'btn-primary': activeUpgradeOption?.mode === opt.mode}" @click="releaseModal.selectedMode = opt.mode">
+                  {{ opt.title }}<template v-if="opt.recommended">（当前推荐）</template>
+                </button>
+              </div>
+              <template v-if="activeUpgradeOption">
+                <div class="row-between" style="gap:8px">
+                  <strong class="text-sm">{{ activeUpgradeOption.title }}</strong>
+                  <button class="btn btn-primary btn-xs" @click="copyText(activeUpgradeOption.command, '升级命令已复制')"><sticker name="copy"></sticker>复制完整升级命令</button>
+                </div>
+                <div class="code-block" style="white-space:pre-wrap">{{ activeUpgradeOption.command }}</div>
+                <div class="text-xs text-muted">{{ activeUpgradeOption.note }}</div>
+              </template>
             </div>
+
             <div>
               <div class="row-between" style="margin-bottom:6px"><strong class="text-sm">重置管理员密码</strong><button class="btn btn-xs" @click="copyText('docker exec -it -u ecs-controller ecs-controller ecs-controller reset-password', '重置命令已复制')"><sticker name="copy"></sticker>复制</button></div>
               <div class="code-block">docker exec -it -u ecs-controller ecs-controller ecs-controller reset-password</div>
@@ -1908,7 +1983,7 @@ docker compose pull && docker compose up -d</div>
       </button>
     </nav>
   </div>
-  <div v-if="!privacy && tasks.open" class="modal-scrim" @click.self="tasks.open=false"><div role="dialog" aria-modal="true" class="modal-box lg">
+  <div v-if="!privacy && tasks.open" v-layer class="modal-scrim" @click.self="tasks.open=false"><div role="dialog" aria-modal="true" class="modal-box lg">
     <div class="modal-head"><h3>最近创建任务</h3><button class="btn" @click="tasks.open=false"><sticker name="back"></sticker>关闭</button></div>
     <div class="modal-body"><div class="empty-box" v-if="!tasks.items.length">暂无创建任务</div>
       <button class="row-between sub-glass task" v-for="t in tasks.items" @click="resumeTask(t)"><sticker name="logs"></sticker>
@@ -1918,8 +1993,8 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div></div>
 
-  <div v-if="drawerOpen && drawerInst" class="drawer-scrim" @click.self="closeInstanceDrawer">
-    <aside class="drawer-panel" aria-label="实例详情与运维操作" @click.capture="protectClick">
+  <div v-if="drawerOpen && drawerInst" v-layer class="drawer-scrim" @click.self="closeInstanceDrawer">
+    <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="实例详情与运维操作" @click.capture="protectClick">
       <div class="drawer-head">
         <div style="min-width:0;flex:1">
           <div class="row" style="gap:6px">
@@ -2106,8 +2181,8 @@ docker compose pull && docker compose up -d</div>
           <div class="row-between" style="margin-bottom:8px">
             <span class="fw-600 text-sm">流量趋势曲线</span>
             <div class="seg-group">
-              <button class="seg-btn" :class="{ active: drawerChartRange === '24h' }" data-share-safe @click="drawerChartRange = '24h'">24h</button>
-              <button class="seg-btn" :class="{ active: drawerChartRange === '30d' }" data-share-safe @click="drawerChartRange = '30d'">30 天</button>
+              <button class="seg-btn" :class="{ active: drawerChartRange === '24h' }" :aria-pressed="drawerChartRange === '24h'" data-share-safe @click="drawerChartRange = '24h'">24h</button>
+              <button class="seg-btn" :class="{ active: drawerChartRange === '30d' }" :aria-pressed="drawerChartRange === '30d'" data-share-safe @click="drawerChartRange = '30d'">30 天</button>
             </div>
           </div>
           <div v-if="drawerHistoryLoading" class="empty-box" style="padding:50px 0">加载历史趋势中...</div>
@@ -2147,11 +2222,11 @@ docker compose pull && docker compose up -d</div>
   </div>
 
   <template v-if="!privacy">
-  <div v-if="paletteOpen" class="palette-scrim" @click.self="closePalette">
-    <div class="palette-box" role="dialog" aria-label="快捷命令面板">
+  <div v-if="paletteOpen" v-layer class="palette-scrim" @click.self="closePalette">
+    <div class="palette-box" role="dialog" aria-modal="true" aria-label="快捷命令面板">
       <div class="palette-input-row">
         <sticker name="search"></sticker>
-        <input ref="paletteInputEl" class="palette-input" v-model="paletteQuery" placeholder="搜索别名 / 原名 / 账号 / 标签 / IP、切换页面或执行操作...">
+        <input ref="paletteInputEl" class="palette-input" aria-label="搜索实例或命令" v-model="paletteQuery" placeholder="搜索别名 / 原名 / 账号 / 标签 / IP、切换页面或执行操作...">
         <span class="kbd-key">ESC</span>
       </div>
       <div class="palette-list">
@@ -2182,7 +2257,56 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="bwModal.open" class="modal-scrim" @click.self="bwModal.open = false">
+  <div v-if="releaseModal.open" v-layer class="modal-scrim" @click.self="releaseModal.open = false">
+    <div role="dialog" aria-modal="true" class="modal-box">
+      <div class="modal-head">
+        <div>
+          <h3 class="modal-title">发现新版本容器镜像</h3>
+          <div class="meta-inline">
+            <span>当前 <code class="mono">{{ versionInfo.version }}</code></span>
+            <span>→ 最新 <code class="mono">{{ versionInfo.release?.latestVersion || 'latest' }}</code></span>
+          </div>
+        </div>
+        <button class="btn btn-ghost btn-xs" @click="releaseModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button>
+      </div>
+      <div class="modal-body stack" style="gap:12px">
+        <div v-if="versionInfo.release?.summary" class="sub-glass text-sm">
+          <div class="text-xs text-muted" style="margin-bottom:4px">最新构建变更摘要<template v-if="versionInfo.release?.publishedAt"> · {{ formatTime(versionInfo.release.publishedAt) }}</template></div>
+          <div>{{ versionInfo.release.summary }}</div>
+        </div>
+        <div v-if="versionInfo.deployment" class="sub-glass stack" style="gap:8px">
+          <div class="row-between" style="flex-wrap:wrap;gap:6px">
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              <span class="text-xs text-muted">自动识别部署方式：</span>
+              <span class="tag tag-signal">{{ versionInfo.deployment.label }}</span>
+            </div>
+            <span v-if="versionInfo.deployment.inContainer && versionInfo.deployment.dataMounted" class="tag tag-live">数据卷安全持久化</span>
+            <span v-else-if="versionInfo.deployment.inContainer && versionInfo.deployment.dataMountType === 'ephemeral'" class="tag tag-cutoff">未挂载持久卷·先备份</span>
+          </div>
+          <div class="text-xs text-muted">{{ versionInfo.deployment.evidence }}</div>
+          <div class="filter-wrap" style="gap:6px">
+            <button v-for="opt in (versionInfo.deployment.commands || [])" :key="'rm-cmd-'+opt.mode" type="button" class="btn btn-xs" :class="{'btn-primary': activeUpgradeOption?.mode === opt.mode}" @click="releaseModal.selectedMode = opt.mode">
+              {{ opt.title }}<template v-if="opt.recommended">（当前推荐）</template>
+            </button>
+          </div>
+          <template v-if="activeUpgradeOption">
+            <div class="row-between" style="gap:8px">
+              <strong class="text-sm">{{ activeUpgradeOption.title }}</strong>
+              <button type="button" class="btn btn-primary btn-xs" @click="copyText(activeUpgradeOption.command, '升级命令已复制')"><sticker name="copy"></sticker>一键复制命令</button>
+            </div>
+            <div class="code-block" style="white-space:pre-wrap">{{ activeUpgradeOption.command }}</div>
+            <div class="text-xs text-muted">{{ activeUpgradeOption.note }}</div>
+          </template>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <a class="btn btn-primary" style="text-decoration:none" :href="versionInfo.release?.containerPageUrl || 'https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs'" target="_blank" rel="noopener noreferrer">打开 GitHub 容器页 ↗</a>
+        <button class="btn" @click="releaseModal.open = false"><sticker name="close"></sticker>关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div v-if="bwModal.open" v-layer class="modal-scrim" @click.self="bwModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box sm">
       <div class="modal-head"><h3 class="modal-title">{{ bwModal.batchIds.length ? ('批量调整公网带宽峰值 (' + bwModal.batchIds.length + ' 台)') : '调整公网带宽峰值' }}</h3><button class="btn btn-ghost btn-xs" @click="bwModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button></div>
       <div class="modal-body stack" style="gap:10px">
@@ -2213,7 +2337,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="probeModal.open" class="modal-scrim" @click.self="probeModal.open = false">
+  <div v-if="probeModal.open" v-layer class="modal-scrim" @click.self="probeModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box">
       <div class="modal-head">
         <div>
@@ -2275,7 +2399,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="createModal.open" class="modal-scrim" @click.self="closeCreateModal">
+  <div v-if="createModal.open" v-layer class="modal-scrim create-scrim" @click.self="!createModal.busy && closeCreateModal()">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head">
         <h3 class="modal-title">创建阿里云 ECS（步骤 {{ createModal.step }}/3 · {{ createModal.step === 1 ? '参数配置' : createModal.step === 2 ? '预检确认' : '执行与凭据' }}）</h3>
@@ -2381,7 +2505,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="spotModal.open" class="modal-scrim" @click.self="spotModal.open = false">
+  <div v-if="spotModal.open" v-layer class="modal-scrim" @click.self="spotModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box">
       <div class="modal-head"><h3 class="modal-title">抢占式自动重建模板</h3><button class="btn btn-ghost btn-xs" @click="spotModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button></div>
       <div class="modal-body form-grid">
@@ -2416,7 +2540,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="eipModal.open" class="modal-scrim" @click.self="closeEipModal">
+  <div v-if="eipModal.open" v-layer class="modal-scrim" @click.self="closeEipModal">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head">
         <div>
@@ -2527,7 +2651,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="keepaliveModal.open" class="modal-scrim" @click.self="keepaliveModal.open = false">
+  <div v-if="keepaliveModal.open" v-layer class="modal-scrim" @click.self="keepaliveModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box">
       <div class="modal-head"><h3 class="modal-title">单机保活与运行窗口设置</h3><button class="btn btn-ghost btn-xs" @click="keepaliveModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button></div>
       <div class="modal-body stack">
@@ -2582,7 +2706,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="rotationModal.open" class="modal-scrim" @click.self="rotationModal.open = false">
+  <div v-if="rotationModal.open" v-layer class="modal-scrim" @click.self="rotationModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head"><h3 class="modal-title">{{ rotationModal.form.id ? '编辑编排组' : '新建编排组' }}</h3><button class="btn btn-ghost btn-xs" @click="rotationModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button></div>
       <div class="modal-body stack">
@@ -2921,7 +3045,7 @@ docker compose pull && docker compose up -d</div>
   </div>
 
   <!-- 4-Step Smart One-Click Rotation Wizard (Zero-touch on existing groups) -->
-  <div v-if="wizardModal.open" class="modal-scrim" @click.self="wizardModal.open = false">
+  <div v-if="wizardModal.open" v-layer class="modal-scrim" @click.self="wizardModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head">
         <div>
@@ -3202,7 +3326,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="accountModal.open" class="modal-scrim" @click.self="accountModal.open = false">
+  <div v-if="accountModal.open" v-layer class="modal-scrim" @click.self="accountModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head"><h3 class="modal-title">{{ accountModal.editIndex >= 0 ? '编辑账号组' : '添加阿里云账号组' }}</h3><button class="btn btn-ghost btn-xs" @click="accountModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button></div>
       <div class="modal-body stack">
@@ -3304,7 +3428,7 @@ docker compose pull && docker compose up -d</div>
   </div>
 
   </template>
-  <div v-if="billingModal.open" class="modal-scrim bill-sheet" @click.self="billingModal.open = false">
+  <div v-if="billingModal.open" v-layer class="modal-scrim bill-sheet" @click.self="closeBillingDetails">
     <div role="dialog" aria-modal="true" class="modal-box lg" @click.capture="protectClick">
       <div class="modal-head">
         <div>
@@ -3318,7 +3442,7 @@ docker compose pull && docker compose up -d</div>
             <button data-share-safe class="seg-btn" :class="{ active: billingModal.days === 30 }" @click="openBillingDetails(billingModalAcc, 30)">近 30 天</button>
           </div>
           <button class="mask-switch" :aria-pressed="privacy" @click="togglePrivacy"><sticker :name="privacy?'reveal':'privacy'"></sticker>{{privacy?'取消打码':'一键打码'}}</button>
-          <button data-share-safe class="btn btn-ghost btn-xs" @click="billingModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button>
+          <button data-share-safe class="btn btn-ghost btn-xs" @click="closeBillingDetails" aria-label="关闭"><sticker name="close"></sticker></button>
         </div>
       </div>
       <div class="modal-body stack">
@@ -3363,7 +3487,7 @@ docker compose pull && docker compose up -d</div>
   </div>
 
   <template v-if="!privacy">
-  <div v-if="sgModal.open && sgModal.inst" class="modal-scrim" @click.self="sgModal.open = false">
+  <div v-if="sgModal.open && sgModal.inst" v-layer class="modal-scrim" @click.self="sgModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head">
         <div>
@@ -3408,7 +3532,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="opsModal.open && opsModalInst" class="modal-scrim" @click.self="opsModal.open = false">
+  <div v-if="opsModal.open && opsModalInst" v-layer class="modal-scrim" @click.self="opsModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head">
         <div>
@@ -3477,7 +3601,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="caModal.open && caModal.inst" class="modal-scrim" @click.self="caModal.open = false">
+  <div v-if="caModal.open && caModal.inst" v-layer class="modal-scrim" @click.self="caModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box">
       <div class="modal-head">
         <div>
@@ -3508,7 +3632,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="batchAudit.open" class="modal-scrim" @click.self="batchAudit.open = false">
+  <div v-if="batchAudit.open" v-layer class="modal-scrim" @click.self="batchAudit.open = false">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head">
         <h3 class="modal-title"><sticker name="protect"></sticker>全账号批量权限与连通性体检 ({{ batchAudit.passed }}/{{ batchAudit.total }})</h3>
@@ -3529,7 +3653,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="budgetSim.open" class="modal-scrim" @click.self="budgetSim.open = false">
+  <div v-if="budgetSim.open" v-layer class="modal-scrim" @click.self="budgetSim.open = false">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head">
         <h3 class="modal-title"><sticker name="trend"></sticker>预算接力月度推演 (Dry-Run) · {{ budgetSim.title }}</h3>
@@ -3560,7 +3684,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="labelModal.open && labelModal.inst" class="modal-scrim" @click.self="labelModal.open = false">
+  <div v-if="labelModal.open && labelModal.inst" v-layer class="modal-scrim" @click.self="labelModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box">
       <div class="modal-head">
         <div>
@@ -3621,7 +3745,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="batchLabelModal.open" class="modal-scrim" @click.self="batchLabelModal.open = false">
+  <div v-if="batchLabelModal.open" v-layer class="modal-scrim" @click.self="batchLabelModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box">
       <div class="modal-head">
         <div>
@@ -3674,7 +3798,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="accountLabelModal.open" class="modal-scrim" @click.self="accountLabelModal.open = false">
+  <div v-if="accountLabelModal.open" v-layer class="modal-scrim" @click.self="accountLabelModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box sm">
       <div class="modal-head">
         <div>
@@ -3709,7 +3833,7 @@ docker compose pull && docker compose up -d</div>
     </div>
   </div>
 
-  <div v-if="confirmDialog.open" class="modal-scrim top-layer" @click.self="resolveConfirm(false)">
+  <div v-if="confirmDialog.open" v-layer class="modal-scrim top-layer" @click.self="resolveConfirm(false)">
     <div role="dialog" aria-modal="true" class="modal-box sm">
       <div class="modal-head"><h3 class="modal-title">{{ confirmDialog.title }}</h3><button class="btn btn-ghost btn-xs" @click="resolveConfirm(false)" aria-label="关闭"><sticker name="close"></sticker></button></div>
       <div class="modal-body">
@@ -3732,11 +3856,11 @@ docker compose pull && docker compose up -d</div>
 <script src="static/js/journal-panel.js?v=__ASSET_VERSION__"></script>
 <script src="static/js/journal-motion.js?v=__ASSET_VERSION__"></script>
 <script src="static/js/api.js?v=__ASSET_VERSION__"></script>
-<script src="static/js/charts.js?v=__ASSET_VERSION__-themes7"></script>
+<script src="static/js/charts.js?v=__ASSET_VERSION__-themes7-art2"></script>
 <script src="static/js/dashboard.js?v=__ASSET_VERSION__-cost5"></script>
 <script src="static/js/insights.js?v=__ASSET_VERSION__-insights1"></script>
-<script src="static/js/themes.js?v=__ASSET_VERSION__-themes7"></script>
+<script src="static/js/themes.js?v=__ASSET_VERSION__-themes7-art2"></script>
 <script src="static/js/stickers.js?v=__ASSET_VERSION__-themes7"></script>
-<script src="static/js/app.js?v=__ASSET_VERSION__-themes9"></script>
+<script src="static/js/app.js?v=__ASSET_VERSION__-themes9-art2"></script>
 </body>
 </html>

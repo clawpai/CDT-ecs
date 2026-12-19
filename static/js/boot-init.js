@@ -8,10 +8,11 @@
       cyber: 1, inkgold: 1, botanical: 1, oceanic: 1, sakura: 1, shadcn: 1
     };
     var style = localStorage.getItem('ecs_ui_style') || 'classic';
-    if (!validStyles[style]) style = 'classic';
+    if (!Object.prototype.hasOwnProperty.call(validStyles, style)) style = 'classic';
     root.dataset.style = style;
 
     var mode = localStorage.getItem('ecs_theme') || 'system';
+    if (mode !== 'light' && mode !== 'dark') mode = 'system';
     var sysDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     var isDark = mode === 'dark' || (mode === 'system' && sysDark);
     var theme = isDark ? 'dark' : 'light';

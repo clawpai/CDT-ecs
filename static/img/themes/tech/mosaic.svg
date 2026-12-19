@@ -1,16 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="156" height="32" viewBox="0 0 156 32">
-<defs>
-  <linearGradient id="bg" x1="0%" x2="100%"><stop stop-color="#061426"/><stop offset=".5" stop-color="#0b2440"/><stop offset="1" stop-color="#061426"/></linearGradient>
-  <pattern id="g" width="26" height="16" patternUnits="userSpaceOnUse">
-    <path d="M0 8h26M13 0v16" stroke="#00e5ff" stroke-opacity=".14" stroke-width=".7"/>
-    <rect x="2" y="3" width="9" height="3" rx="1" fill="#00e5ff" fill-opacity=".78"/>
-    <rect x="14" y="3" width="5" height="3" rx="1" fill="#00f59b" fill-opacity=".72"/>
-    <rect x="21" y="3" width="3" height="3" rx="1" fill="#ffb020" fill-opacity=".85"/>
-    <rect x="4" y="10" width="6" height="3" rx="1" fill="#38bdf8" fill-opacity=".55"/>
-    <rect x="12" y="10" width="11" height="3" rx="1" fill="#00e5ff" fill-opacity=".65"/>
-  </pattern>
-</defs>
-<rect width="156" height="32" fill="url(#bg)"/>
-<rect width="156" height="32" fill="url(#g)"/>
-<path d="M8 2h6M8 30h6M74 2h12M138 30h10" stroke="#00f59b" stroke-opacity=".65" stroke-width="1.2"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#02152c"/><g fill="#68d8ff"><path d="M0 10h7l5-6h12v3H13l-5 6H0zM0 18h20v2H0z"/><circle cx="17" cy="12" r="3" fill="#ffaa63"/></g></svg>

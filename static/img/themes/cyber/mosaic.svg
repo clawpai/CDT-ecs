@@ -1,15 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="144" height="32" viewBox="0 0 144 32">
-<defs>
-  <pattern id="hz" width="24" height="32" patternUnits="userSpaceOnUse">
-    <polygon points="0,32 10,0 16,0 6,32" fill="#fcee0a" fill-opacity=".86"/>
-    <polygon points="12,32 22,0 24,0 14,32" fill="#ff0055" fill-opacity=".84"/>
-  </pattern>
-</defs>
-<rect width="144" height="32" fill="#120d1d"/>
-<rect width="144" height="32" fill="url(#hz)"/>
-<rect x="0" y="9" width="144" height="4" fill="#00f0ff" fill-opacity=".55"/>
-<rect x="14" y="19" width="38" height="5" fill="#120d1d" fill-opacity=".88"/>
-<rect x="64" y="5" width="32" height="4" fill="#ff0055"/>
-<rect x="92" y="18" width="34" height="6" fill="#00f0ff" fill-opacity=".75"/>
-<path d="M0 4h144M0 16h144M0 28h144" stroke="#120d1d" stroke-opacity=".45" stroke-width="1"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#200b34"/><g fill="#ff6183"><path d="M4 20V4h10v4h5v4h-5v4H9v4z"/><path d="M0 0h9v4H0zm14 16h10v4H14z" fill="#b79aff"/></g></svg>

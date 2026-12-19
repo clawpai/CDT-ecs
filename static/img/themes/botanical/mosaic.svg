@@ -1,18 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="156" height="34" viewBox="0 0 156 34">
-<defs>
-  <linearGradient id="jb" x1="0%" y1="0%" x2="100%" y2="15%">
-    <stop stop-color="#d8efe2"/><stop offset=".3" stop-color="#b9e2cc"/><stop offset=".6" stop-color="#e7efe4"/>
-    <stop offset=".85" stop-color="#cbe7d7"/><stop offset="1" stop-color="#d8efe2"/>
-  </linearGradient>
-  <pattern id="lf" width="52" height="34" patternUnits="userSpaceOnUse">
-    <path d="M6 26C12 10 24 6 34 8c-4 10-12 18-28 18z" fill="#2d6a4f" fill-opacity=".34"/>
-    <path d="M24 28C30 14 40 10 50 13c-4 9-12 15-26 15z" fill="#40916c" fill-opacity=".28"/>
-    <path d="M8 25L31 10" stroke="#1b4332" stroke-opacity=".35" stroke-width=".9"/>
-    <circle cx="14" cy="9" r="2.4" fill="#c97b4b" fill-opacity=".75"/>
-    <circle cx="42" cy="7" r="1.8" fill="#b58932" fill-opacity=".72"/>
-    <circle cx="38" cy="25" r="2" fill="#c97b4b" fill-opacity=".6"/>
-  </pattern>
-</defs>
-<rect width="156" height="34" fill="url(#jb)"/>
-<rect width="156" height="34" fill="url(#lf)"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#eef2e4"/><g fill="#236445"><path d="M2 22Q0 2 22 2Q22 22 2 22"/><path d="M0 24 18 6" fill="none" stroke="#f2a584" stroke-width="2"/></g></svg>

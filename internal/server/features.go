@@ -18,12 +18,22 @@ import (
 	"github.com/clawpai/CDT-ecs/internal/worker"
 )
 
-func (s *Server) versionInfo(w http.ResponseWriter) {
+func (s *Server) versionInfo(w http.ResponseWriter, r *http.Request) {
+	fetchNow := r != nil && (r.URL.Query().Get("remote") == "1" || r.URL.Query().Get("refresh") == "1")
+	force := r != nil && r.URL.Query().Get("refresh") == "1"
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	dep := detectDeployment(s.DataDir)
+	rel := s.getReleaseStatus(ctx, fetchNow, force)
 	s.json(w, http.StatusOK, map[string]any{
 		"success":    true,
 		"version":    fallback(app.Version, "dev"),
 		"commit":     fallback(app.Commit, "dev"),
 		"build_date": fallback(app.BuildDate, "unknown"),
+		"deployment": dep,
+		"release":    rel,
 	})
 }
 

@@ -1,16 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="160" height="34" viewBox="0 0 160 34">
-<defs>
-  <linearGradient id="au" x1="0%" y1="0%" x2="100%" y2="18%">
-    <stop stop-color="#4c1d95"/><stop offset=".24" stop-color="#7c3aed"/><stop offset=".48" stop-color="#ec4899"/>
-    <stop offset=".72" stop-color="#06b6d4"/><stop offset=".9" stop-color="#38bdf8"/><stop offset="1" stop-color="#4c1d95"/>
-  </linearGradient>
-  <path id="sp" d="M0-4.5Q.6-.6 3.6 0 .6.6 0 4.5-.6.6-3.6 0-.6-.6 0-4.5" fill="#ffffff"/>
-</defs>
-<rect width="160" height="34" fill="url(#au)"/>
-<path d="M0 24C26 8 54 28 82 12s52 18 78 6v16H0z" fill="#ffffff" fill-opacity=".16"/>
-<path d="M0 12C30 26 62 4 94 20s44-12 66 2V0H0z" fill="#fef08a" fill-opacity=".16"/>
-<use href="#sp" x="22" y="10" opacity=".92"/><use href="#sp" x="62" y="23" opacity=".82"/>
-<use href="#sp" x="104" y="9" opacity=".95"/><use href="#sp" x="142" y="21" opacity=".88"/>
-<circle cx="44" cy="14" r="1.3" fill="#fff" opacity=".8"/><circle cx="85" cy="16" r="1.4" fill="#fef08a" opacity=".85"/>
-<circle cx="126" cy="13" r="1.2" fill="#fff" opacity=".78"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><rect width="24" height="24" fill="#0f0b31"/><g fill="#7ef9d0"><path d="M0 14Q6 0 12 9t12-3v8q-6 12-12 3T0 22z"/><circle fill="#fba7af" cx="17" cy="4" r="3"/></g></svg>
