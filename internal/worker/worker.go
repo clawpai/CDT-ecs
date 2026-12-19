@@ -796,7 +796,7 @@ func (w *Worker) applyTrafficProtection(ctx context.Context, client cloud.Client
 		w.dispatchEvent(ctx, trafficEvent(*account, protectionTraffic, usagePercent, threshold, protectionAction))
 		account.ProtectionNotifiedAt = now.Unix()
 	}
-	if !w.deferSharedSchedule && (cmsAvailable || protectionSource == "CDT" || protectionSource == "探针") && !requiresProtection && !account.ScheduleBlockedByTraffic {
+	if !w.deferSharedSchedule && (cmsAvailable || protectionSource == "CDT" || protectionSource == "探针") {
 		if w.Store != nil && w.Store.AccountHasCriticalEIPSwitch(account.ID) {
 			return true
 		}
@@ -808,27 +808,29 @@ func (w *Worker) applyTrafficProtection(ctx context.Context, client cloud.Client
 			if w.runInstanceKeepalive(ctx, client, account, now, requiresProtection, shutdownMode) {
 				return true
 			}
-			w.runSchedule(ctx, client, account, now, shutdownMode)
-			bjNow := app.BillingNow(now)
-			if monthlyAutoStart && account.SoftBreakerState == "" && bjNow.Day() == 1 && account.InstanceStatus == "Stopped" && !account.AutoStartBlocked && !scheduledStopBlocksAutomaticStart(*account) && !sameMonth(account.LastKeepAliveAt, now) {
-				if err := w.start(ctx, client, *account); err == nil {
-					account.InstanceStatus = "Starting"
-					account.LastKeepAliveAt = now.Unix()
-					_ = w.Store.SetSetting(dnsVerifyPendingKey(account.ID), "1")
-					w.dispatchEvent(ctx, statusEvent(*account, "Stopped", "Starting", "每月 1 号自动开机。"))
-				} else {
-					w.Store.AddLog("error", "月初自动开机失败: "+err.Error())
+			if !requiresProtection && !account.ScheduleBlockedByTraffic {
+				w.runSchedule(ctx, client, account, now, shutdownMode)
+				bjNow := app.BillingNow(now)
+				if monthlyAutoStart && account.SoftBreakerState == "" && bjNow.Day() == 1 && account.InstanceStatus == "Stopped" && !account.AutoStartBlocked && !scheduledStopBlocksAutomaticStart(*account) && !sameMonth(account.LastKeepAliveAt, now) {
+					if err := w.start(ctx, client, *account); err == nil {
+						account.InstanceStatus = "Starting"
+						account.LastKeepAliveAt = now.Unix()
+						_ = w.Store.SetSetting(dnsVerifyPendingKey(account.ID), "1")
+						w.dispatchEvent(ctx, statusEvent(*account, "Stopped", "Starting", "每月 1 号自动开机。"))
+					} else {
+						w.Store.AddLog("error", "月初自动开机失败: "+err.Error())
+					}
 				}
-			}
-			if keepAlive && account.InstanceStatus == "Stopped" && canKeepAlive(*account, requiresProtection) {
-				if err := w.start(ctx, client, *account); err == nil {
-					account.InstanceStatus = "Starting"
-					account.LastKeepAliveAt = now.Unix()
-					_ = w.Store.SetSetting(dnsVerifyPendingKey(account.ID), "1")
-					w.Store.AddLog("info", "保活已启动实例: "+account.InstanceID)
-					w.dispatchEvent(ctx, statusEvent(*account, "Stopped", "Starting", "检测到实例停机，保活已提交开机。"))
-				} else {
-					w.Store.AddLog("error", "保活启动失败: "+err.Error())
+				if keepAlive && account.InstanceStatus == "Stopped" && canKeepAlive(*account, requiresProtection) {
+					if err := w.start(ctx, client, *account); err == nil {
+						account.InstanceStatus = "Starting"
+						account.LastKeepAliveAt = now.Unix()
+						_ = w.Store.SetSetting(dnsVerifyPendingKey(account.ID), "1")
+						w.Store.AddLog("info", "保活已启动实例: "+account.InstanceID)
+						w.dispatchEvent(ctx, statusEvent(*account, "Stopped", "Starting", "检测到实例停机，保活已提交开机。"))
+					} else {
+						w.Store.AddLog("error", "保活启动失败: "+err.Error())
+					}
 				}
 			}
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/clawpai/CDT-ecs/internal/app"
 	"github.com/clawpai/CDT-ecs/internal/cloud"
 	"github.com/clawpai/CDT-ecs/internal/notify"
+	"github.com/clawpai/CDT-ecs/internal/store"
 	"github.com/clawpai/CDT-ecs/internal/worker"
 )
 
@@ -265,8 +266,14 @@ func (s *Server) saveSpotTemplate(w http.ResponseWriter, data map[string]any) {
 	if rawFallbackStr != "" {
 		tpl.FallbackInstanceTypes = []string{rawFallbackStr}
 	}
-	if tpl.SpotDuration < 0 || tpl.SpotDuration > 1 || (tpl.SpotStrategy == "SpotWithPriceLimit" && tpl.SpotPriceLimit <= 0) {
-		s.error(w, 400, "请检查出价和保护期")
+	spotStrategy, err := store.NormalizeSpotStrategy(tpl.SpotStrategy)
+	if err != nil {
+		s.error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	tpl.SpotStrategy = spotStrategy
+	if tpl.SpotDuration < 0 || tpl.SpotDuration > 1 || (tpl.SpotStrategy == "SpotWithPriceLimit" && !(tpl.SpotPriceLimit > 0 && !math.IsInf(tpl.SpotPriceLimit, 0))) {
+		s.error(w, http.StatusBadRequest, "请检查出价和保护期")
 		return
 	}
 	if tpl.AccountID > 0 {

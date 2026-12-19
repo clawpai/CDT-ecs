@@ -60,16 +60,39 @@ func (w *Worker) runInstanceKeepalive(ctx context.Context, client cloud.Client, 
 	if !inWindow {
 		account.ScheduleStopActive = true
 		if account.InstanceStatus == "Running" && !w.passive(account.ID, now) {
-			if _, stopErr := w.stopInstancePreferred(ctx, client, account, globalShutdownMode, false); stopErr == nil {
-				account.InstanceStatus = "Stopping"
-				_ = w.Store.SetSetting(quietWindowKey(account.ID), "stop")
-				_ = w.Store.UpdateKeepaliveRuntime(account.ID, now.Unix(), 0, now.Unix(), "运行窗口外已自动静默停机")
-				w.Store.AddLog("info", fmt.Sprintf("单机保活 [%s] 处于运行窗口外，已静默停机", accountLabel(*account)))
-			} else {
-				_ = w.Store.UpdateKeepaliveRuntime(account.ID, now.Unix(), 0, 0, "窗口外停机失败: "+stopErr.Error())
-				w.Store.AddLog("warning", fmt.Sprintf("单机保活 [%s] 窗口外停机失败: %v", accountLabel(*account), stopErr))
+			w.Store.ActionMu.Lock()
+			fresh, fErr := w.Store.Account(account.ID, false)
+			attempted := false
+			blockedByEIP := false
+			if fErr == nil && fresh != nil {
+				if w.Store.AccountHasCriticalEIPSwitch(fresh.ID) {
+					blockedByEIP = true
+				} else if fresh.CloudPresence != "missing" &&
+					fresh.InstanceStatus != "Releasing" &&
+					!w.Store.Paused(fresh.ID, now) &&
+					!w.DryRun() &&
+					fresh.InstanceStatus == "Running" {
+					attempted = true
+					if _, stopErr := w.stopInstancePreferred(ctx, client, fresh, globalShutdownMode, false); stopErr == nil {
+						account.InstanceStatus = "Stopping"
+						account.StoppedMode = fresh.StoppedMode
+						_ = w.Store.SetSetting(quietWindowKey(fresh.ID), "stop")
+						_ = w.Store.UpdateKeepaliveRuntime(fresh.ID, now.Unix(), 0, now.Unix(), "运行窗口外已自动静默停机")
+						w.Store.AddLog("info", fmt.Sprintf("单机保活 [%s] 处于运行窗口外，已静默停机", accountLabel(*fresh)))
+					} else {
+						_ = w.Store.UpdateKeepaliveRuntime(fresh.ID, now.Unix(), 0, 0, "窗口外停机失败: "+stopErr.Error())
+						w.Store.AddLog("warning", fmt.Sprintf("单机保活 [%s] 窗口外停机失败: %v", accountLabel(*fresh), stopErr))
+					}
+				}
 			}
-			return true
+			w.Store.ActionMu.Unlock()
+			if blockedByEIP {
+				_ = w.Store.UpdateKeepaliveRuntime(account.ID, now.Unix(), 0, 0, "正在更换公网 IP，暂停保活巡检")
+				return true
+			}
+			if attempted {
+				return true
+			}
 		}
 		_ = w.Store.UpdateKeepaliveRuntime(account.ID, now.Unix(), 0, 0, "运行窗口外待机中")
 		return true
@@ -92,7 +115,7 @@ func (w *Worker) runInstanceKeepalive(ctx context.Context, client cloud.Client, 
 		return true
 	}
 	if account.InstanceStatus == "Stopped" {
-		wasQuietStop := w.Store.GetSetting(quietWindowKey(account.ID), "") != ""
+		wasQuietStop := w.Store.GetSetting(quietWindowKey(account.ID), "") == "stop"
 		if startErr := w.start(ctx, client, *account); startErr == nil {
 			account.InstanceStatus = "Starting"
 			account.LastKeepAliveAt = now.Unix()

@@ -11,6 +11,8 @@ import (
 )
 
 func (s *Store) SaveKeepalive(rule app.KeepaliveRule) (*app.KeepaliveRule, error) {
+	s.RotationMu.Lock()
+	defer s.RotationMu.Unlock()
 	if rule.AccountID <= 0 {
 		return nil, fmt.Errorf("请选择有效实例")
 	}

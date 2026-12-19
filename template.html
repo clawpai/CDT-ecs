@@ -121,7 +121,7 @@
         </nav>
         <div class="tools">
           <button v-if="instances.length || booting" class="tool safe-export" :class="{'tool-slot-hidden': booting || activeTab!=='dashboard'}" :tabindex="!booting && activeTab==='dashboard' ? 0 : -1" :aria-hidden="booting || activeTab!=='dashboard' ? 'true' : null" aria-label="导出脱敏图片" title="导出脱敏图片" @click="savePNG(false)"><sticker name="download"></sticker></button>
-          <button class="mask-switch" :aria-pressed="privacy" :title="privacy?'取消打码':'一键打码'" @click="togglePrivacy">
+          <button class="mask-switch" :aria-pressed="privacy" :aria-label="privacy?'取消打码':'一键打码'" :title="privacy?'取消打码':'一键打码'" @click="togglePrivacy">
             <sticker :name="privacy?'reveal':'privacy'"></sticker>{{privacy?'取消打码':'一键打码'}}
           </button>
           <button class="tool" @click="openPalette" aria-label="快捷搜索" :title="'快捷搜索 '+shortcutKey"><sticker name="search"></sticker></button>
@@ -373,7 +373,7 @@
                       <input type="checkbox" :checked="selectedInstanceIds.includes(i.id)" @change="toggleSelectInstance(i.id)" :aria-label="privacy ? '勾选实例 '+(index+1) : '勾选实例 '+instDisplayName(i)">
                       <i v-if="i.colorTag" class="color-dot" :style="{background:colorTagHex(i.colorTag)}" :title="privacy?null:colorTagLabel(i.colorTag)"></i>
                       <div style="min-width:0;flex:1">
-                        <button class="name" data-share-safe @click="openInstanceDrawer(i)" style="font-weight:700">
+                        <button class="name" data-share-safe :aria-label="protectedName(i) ? '查看实例详情（标识已打码）' : ('查看实例 ' + instDisplayName(i) + ' 详情')" @click="openInstanceDrawer(i)" style="font-weight:700">
                           <mosaic v-if="protectedName(i)" :seed="gIdx*13+index" label="实例标识已打码"></mosaic>
                           <span v-else class="instance-caption">{{ instDisplayName(i) }}</span>
                         </button>
@@ -397,14 +397,14 @@
                   </div>
                   <div class="row-between text-sm">
                     <span class="text-muted">公网 IP</span>
-                    <button v-if="i.publicIp" class="ip mono" :aria-disabled="privacy" @click="!privacy && copyText(i.publicIp,'公网 IP 已复制')">
+                    <button v-if="i.publicIp" class="ip mono" :aria-disabled="privacy" :aria-label="privacy ? '公网 IP 已打码' : ('复制公网 IP ' + i.publicIp)" @click="!privacy && copyText(i.publicIp,'公网 IP 已复制')">
                       <mosaic v-if="privacy" :seed="gIdx*13+index+7" label="公网 IP 已打码"></mosaic>
                       <span v-else>{{i.publicIp}}</span>
                     </button>
                     <small v-else>无公网 IP</small>
                   </div>
                   <div v-if="i.boundDomains?.length" class="filter-wrap" style="gap:4px">
-                    <button v-for="(dom,di) in i.boundDomains" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
+                    <button v-for="(dom,di) in i.boundDomains" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :aria-label="privacy ? '绑定域名已打码' : ('复制域名 ' + dom)" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
                       <mosaic v-if="privacy" :seed="gIdx*13+index+di+15" label="域名已打码"></mosaic>
                       <template v-else>{{dom}}</template>
                     </button>
@@ -437,7 +437,7 @@
                     <div class="server-cell-main">
                       <div class="server-title-row">
                         <i v-if="i.colorTag" class="color-dot" :style="{background:colorTagHex(i.colorTag)}" :title="privacy?null:colorTagLabel(i.colorTag)"></i>
-                        <button class="name" data-share-safe @click="openInstanceDrawer(i)">
+                        <button class="name" data-share-safe :aria-label="protectedName(i) ? '查看实例详情（标识已打码）' : ('查看实例 ' + instDisplayName(i) + ' 详情')" @click="openInstanceDrawer(i)">
                           <mosaic v-if="protectedName(i)" :seed="gIdx*13+index" label="实例标识已打码"></mosaic>
                           <span v-else class="instance-caption" :title="i.customName && i.instanceName && i.customName!==i.instanceName ? ('原名：'+i.instanceName) : null">{{ instDisplayName(i) }}</span>
                         </button>
@@ -450,7 +450,7 @@
                           <span v-if="(i.customTags||[]).length>2" class="user-tag more">+{{ i.customTags.length-2 }}</span>
                           <span v-if="i.customNote" class="note-badge" :title="i.customNote">便签</span>
                         </template>
-                        <button v-for="(dom,di) in (i.boundDomains||[]).slice(0,2)" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
+                        <button v-for="(dom,di) in (i.boundDomains||[]).slice(0,2)" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :aria-label="privacy ? '绑定域名已打码' : ('复制域名 ' + dom)" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
                           <mosaic v-if="privacy" :seed="gIdx*13+index+di+19" label="域名已打码"></mosaic>
                           <template v-else>{{dom}}</template>
                         </button>
@@ -465,7 +465,7 @@
                     <small v-if="i.eipTask?.state==='old_kept'" class="text-xs" style="color:var(--accent)">旧 IP 已保留</small>
                   </div>
                   <div role="cell" class="addr-cell">
-                    <button v-if="i.publicIp" class="ip" :aria-disabled="privacy" :style="{'--ip-ch': privacy ? 12 : i.publicIp.length}" @click="!privacy && copyText(i.publicIp,'公网 IP 已复制')" :title="privacy?null:'复制公网 IP'">
+                    <button v-if="i.publicIp" class="ip" :aria-disabled="privacy" :aria-label="privacy ? '公网 IP 已打码' : ('复制公网 IP ' + i.publicIp)" :style="{'--ip-ch': privacy ? 12 : i.publicIp.length}" @click="!privacy && copyText(i.publicIp,'公网 IP 已复制')" :title="privacy?null:'复制公网 IP'">
                       <mosaic v-if="privacy" :seed="gIdx*13+index+7" label="公网 IP 已打码"></mosaic>
                       <span v-else class="ip-caption">{{i.publicIp}}</span>
                     </button>
@@ -499,7 +499,7 @@
                   <span v-if="canDragInstances" class="drag-grip" title="拖拽调整排序">⋮⋮</span>
                   <i v-if="i.colorTag" class="color-dot" :style="{background:colorTagHex(i.colorTag)}" :title="privacy?null:colorTagLabel(i.colorTag)"></i>
                   <div style="min-width:0;flex:1">
-                    <button class="name" data-share-safe @click="openInstanceDrawer(i)" style="font-weight:700">
+                    <button class="name" data-share-safe :aria-label="protectedName(i) ? '查看实例详情（标识已打码）' : ('查看实例 ' + instDisplayName(i) + ' 详情')" @click="openInstanceDrawer(i)" style="font-weight:700">
                       <mosaic v-if="protectedName(i)" :seed="index" label="实例标识已打码"></mosaic>
                       <span v-else class="instance-caption">{{ instDisplayName(i) }}</span>
                     </button>
@@ -527,14 +527,14 @@
               </div>
               <div class="row-between text-sm">
                 <span class="text-muted">公网 IP</span>
-                <button v-if="i.publicIp" class="ip mono" :aria-disabled="privacy" @click="!privacy && copyText(i.publicIp,'公网 IP 已复制')">
+                <button v-if="i.publicIp" class="ip mono" :aria-disabled="privacy" :aria-label="privacy ? '公网 IP 已打码' : ('复制公网 IP ' + i.publicIp)" @click="!privacy && copyText(i.publicIp,'公网 IP 已复制')">
                   <mosaic v-if="privacy" :seed="index+7" label="公网 IP 已打码"></mosaic>
                   <span v-else>{{i.publicIp}}</span>
                 </button>
                 <small v-else>无公网 IP</small>
               </div>
               <div v-if="i.boundDomains?.length" class="filter-wrap" style="gap:4px">
-                <button v-for="(dom,di) in i.boundDomains" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
+                <button v-for="(dom,di) in i.boundDomains" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :aria-label="privacy ? '绑定域名已打码' : ('复制域名 ' + dom)" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
                   <mosaic v-if="privacy" :seed="index+di+15" label="域名已打码"></mosaic>
                   <template v-else>{{dom}}</template>
                 </button>
@@ -575,7 +575,7 @@
                 <div class="server-cell-main">
                   <div class="server-title-row">
                     <i v-if="i.colorTag" class="color-dot" :style="{background:colorTagHex(i.colorTag)}" :title="privacy?null:colorTagLabel(i.colorTag)"></i>
-                    <button class="name" data-share-safe @click="openInstanceDrawer(i)">
+                    <button class="name" data-share-safe :aria-label="protectedName(i) ? '查看实例详情（标识已打码）' : ('查看实例 ' + instDisplayName(i) + ' 详情')" @click="openInstanceDrawer(i)">
                       <mosaic v-if="protectedName(i)" :seed="index" label="实例标识已打码"></mosaic>
                       <span v-else class="instance-caption" :title="i.customName && i.instanceName && i.customName!==i.instanceName ? ('原名：'+i.instanceName) : null">{{ instDisplayName(i) }}</span>
                     </button>
@@ -593,7 +593,7 @@
                       <span v-if="i.customNote" class="note-badge" :title="i.customNote">便签</span>
                     </template>
                     <template v-if="activeTab==='instances'">
-                      <button v-for="(dom,di) in (i.boundDomains||[]).slice(0,2)" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
+                      <button v-for="(dom,di) in (i.boundDomains||[]).slice(0,2)" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :aria-label="privacy ? '绑定域名已打码' : ('复制域名 ' + dom)" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
                         <mosaic v-if="privacy" :seed="index+di+19" label="域名已打码"></mosaic>
                         <template v-else>{{dom}}</template>
                       </button>
@@ -609,7 +609,7 @@
                 <small v-if="activeTab==='instances' && i.eipTask?.state==='old_kept'" class="text-xs" style="color:var(--accent)">旧 IP 已保留</small>
               </div>
               <div role="cell" class="addr-cell">
-                <button v-if="i.publicIp" class="ip" :aria-disabled="privacy" :style="{'--ip-ch': privacy ? 12 : i.publicIp.length}" @click="!privacy && copyText(i.publicIp,'公网 IP 已复制')" :title="privacy?null:'复制公网 IP'">
+                <button v-if="i.publicIp" class="ip" :aria-disabled="privacy" :aria-label="privacy ? '公网 IP 已打码' : ('复制公网 IP ' + i.publicIp)" :style="{'--ip-ch': privacy ? 12 : i.publicIp.length}" @click="!privacy && copyText(i.publicIp,'公网 IP 已复制')" :title="privacy?null:'复制公网 IP'">
                   <mosaic v-if="privacy" :seed="index+7" label="公网 IP 已打码"></mosaic>
                   <span v-else class="ip-caption">{{i.publicIp}}</span>
                 </button>
@@ -656,7 +656,7 @@
             <div>2. <b>真实采样延迟</b>：安装本地探针后为 <b>15 秒准实时采集（达线自动 6 秒快确）</b>；未装探针时云监控 CMS 存在 <b>1–2 分钟</b>延迟，CDT 官方出账存在 <b>5–15 分钟</b>（高峰可达 30 分钟）延迟。</div>
             <div>3. <b>防超量兜底边界</b>：云端 <code>StopInstance</code> 停机落地仍需数秒至数十秒，<b>任何外部监控均无法承诺高带宽满速跑下 100.00% 绝对零超量</b>。跑 500–1000 Mbps 大流量任务时，请同时使用：<b>① 15s 本地探针 + ② 临近阈值自动限速 + ③ 强制停机或 EIP 软熔断 + ④ 留足阈值缓冲（建议 85%–88%）</b>。</div>
             <div>4. <b>日统计与待入账说明</b>：今日/昨日出站按北京时间 00:00 切日基于实例采样增量估算（缺失显示 —）；待入账为监控/探针高于 CDT 账单的差额（可能含内网或尚未出账流量）；共享带宽包按小时取整包入/出站较大值。
-              <button type="button" class="link safe-export" @click="savePNG(true)"><sticker name="download"></sticker>导出脱敏长图</button>
+              <button type="button" class="link safe-export" aria-label="导出脱敏长图" @click="savePNG(true)"><sticker name="download"></sticker>导出脱敏长图</button>
             </div>
           </div>
         </details>
@@ -711,7 +711,7 @@
                       <span v-if="rg.healthStatus" class="tag" :class="healthStateClass(rg.healthStatus)" :title="privacy ? null : (rg.healthStatus.lastError || '')">
                         {{ healthStateLabel(rg.healthStatus) }}<template v-if="rg.healthStatus.state==='ok' && rg.healthStatus.latencyMs"> {{ rg.healthStatus.latencyMs }}ms</template><template v-else-if="rg.healthStatus.consecutiveFail"> {{ rg.healthStatus.consecutiveFail }}/{{ rg.healthStatus.failThreshold }}</template>
                       </span>
-                      <button v-for="(dom,di) in (rg.boundDomains?.length ? rg.boundDomains : (rg.domainRecord ? [rg.domainRecord] : []))" :key="dom" type="button" class="tag tag-spot mono copy-tag" :aria-disabled="privacy" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
+                      <button v-for="(dom,di) in (rg.boundDomains?.length ? rg.boundDomains : (rg.domainRecord ? [rg.domainRecord] : []))" :key="dom" type="button" class="tag tag-spot mono copy-tag" :aria-disabled="privacy" :aria-label="privacy ? '绑定域名已打码' : ('复制域名 ' + dom)" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
                         <mosaic v-if="privacy" :seed="ri+di+4" label="隐私内容已打码"></mosaic><template v-else>{{ dom }}</template>
                       </button>
                     </div>
@@ -1224,8 +1224,8 @@
         <details class="bento-card ledger">
           <summary><sticker name="cost"></sticker>费用与用量历史 <small>月度对比、分类费用与 CSV 导出</small></summary>
           <div class="stack">
-            <div class="row-between"><div class="seg-group"><button class="seg-btn" v-for="d in [30,90,180,365]" :class="{active:insights.days===d}" data-share-safe @click="insights.days=d; loadInsights()">{{d}} 天</button></div>
-            <button class="btn btn-sm" @click="saveCSV" :disabled="insights.loading||!monthly.length"><sticker name="download"></sticker>导出 CSV</button></div>
+            <div class="row-between"><div class="seg-group"><button type="button" class="seg-btn" v-for="d in [30,90,180,365]" :class="{active:insights.days===d}" :aria-pressed="insights.days===d" :aria-label="d + ' 天费用与用量历史'" data-share-safe @click="insights.days=d; loadInsights()">{{d}} 天</button></div>
+            <button type="button" class="btn btn-sm" aria-label="导出 CSV 费用与用量历史" @click="saveCSV" :disabled="insights.loading||!monthly.length"><sticker name="download"></sticker>导出 CSV</button></div>
             <small v-if="insights.loading">正在读取历史…</small>
             <small v-else-if="!monthly.length">暂无记录。启用每日费用归档或查看账单明细后，可在这里查看费用。</small>
             <small v-if="insights.error">{{privacy?'数据暂不可用':insights.error}}</small>
@@ -2035,7 +2035,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
         </div>
         <div class="row" style="gap:6px;flex-wrap:nowrap;flex:none">
           <button v-if="!privacy" class="btn btn-xs" @click="openLabelModal(drawerInst)" title="修改本地别名、色标、标签与便签"><sticker name="edit"></sticker>标注/改名</button>
-          <button class="mask-switch" :aria-pressed="privacy" @click="togglePrivacy"><sticker :name="privacy?'reveal':'privacy'"></sticker>{{privacy?'取消打码':'一键打码'}}</button>
+          <button class="mask-switch" :aria-pressed="privacy" :aria-label="privacy?'取消打码':'一键打码'" :title="privacy?'取消打码':'一键打码'" @click="togglePrivacy"><sticker :name="privacy?'reveal':'privacy'"></sticker>{{privacy?'取消打码':'一键打码'}}</button>
           <button class="btn btn-icon btn-ghost" data-share-safe @click="closeInstanceDrawer" aria-label="关闭抽屉">
             <sticker name="close"></sticker>
           </button>
@@ -2102,7 +2102,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
           </div>
           <div v-if="drawerInst.boundDomains?.length" class="filter-wrap" style="gap:5px">
             <span class="text-xs text-muted">已绑定域名：</span>
-            <button v-for="(dom,di) in drawerInst.boundDomains" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
+            <button v-for="(dom,di) in drawerInst.boundDomains" :key="dom" type="button" class="domain-chip mono" :aria-disabled="privacy" :aria-label="privacy ? '绑定域名已打码' : ('复制域名 ' + dom)" :title="privacy ? null : '点击复制域名'" @click.stop="!privacy && copyText(dom,'域名已复制')">
               <mosaic v-if="privacy" :seed="di+44" label="绑定域名已打码"></mosaic>
               <template v-else>{{ dom }}</template>
             </button>
@@ -2203,7 +2203,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
         <details class="sub-glass"><summary><sticker name="logs"></sticker>实例操作记录</summary>
           <p v-if="!activity.length" class="text-muted">暂无记录</p>
           <div class="event" v-for="e in activity" :key="e.id"><small>{{e.time_str}}</small><template v-if="privacy">{{safeLog(e.message)}} <mosaic></mosaic></template><template v-else>{{LogView.safeMessage(e.message)}}</template></div>
-          <button class="link" @click="openInstanceLogs(drawerInst)"><sticker name="logs"></sticker>查看全部日志</button>
+          <button type="button" class="link" aria-label="查看全部日志" @click="openInstanceLogs(drawerInst)"><sticker name="logs"></sticker>查看全部日志</button>
         </details>
 
         <div class="drawer-actions-grid">
@@ -2219,7 +2219,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
           <button class="btn" :disabled="drawerInst.operationLocked" @click="openCAModal(drawerInst)"><sticker name="automation"></sticker>云助手白名单</button>
           <button class="btn" @click="openSpotModalForInstance(drawerInst)"><sticker name="star"></sticker>Spot 自动重建</button>
           <button class="btn" :disabled="busyIds[drawerInst.id]" @click="refreshInstance(drawerInst)"><sticker name="sync"></sticker>立即刷新状态</button>
-          </div><details class="risk"><summary><sticker name="protect"></sticker>危险操作</summary><div class="stack"><button class="btn btn-danger" :disabled="busyIds[drawerInst.id] || drawerInst.operationLocked" @click="releaseInstance(drawerInst)"><sticker name="remove"></sticker>永久释放此实例</button></div></details>
+          </div><details class="risk"><summary><sticker name="protect"></sticker>危险操作</summary><div class="stack"><button type="button" class="btn btn-danger" aria-label="永久释放此实例" :disabled="busyIds[drawerInst.id] || drawerInst.operationLocked" @click="releaseInstance(drawerInst)"><sticker name="remove"></sticker>永久释放此实例</button></div></details>
       </div>
     </aside>
   </div>
@@ -3444,7 +3444,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
             <button data-share-safe class="seg-btn" :class="{ active: billingModal.days === 14 }" @click="openBillingDetails(billingModalAcc, 14)">近 14 天</button>
             <button data-share-safe class="seg-btn" :class="{ active: billingModal.days === 30 }" @click="openBillingDetails(billingModalAcc, 30)">近 30 天</button>
           </div>
-          <button class="mask-switch" :aria-pressed="privacy" @click="togglePrivacy"><sticker :name="privacy?'reveal':'privacy'"></sticker>{{privacy?'取消打码':'一键打码'}}</button>
+          <button class="mask-switch" :aria-pressed="privacy" :aria-label="privacy?'取消打码':'一键打码'" :title="privacy?'取消打码':'一键打码'" @click="togglePrivacy"><sticker :name="privacy?'reveal':'privacy'"></sticker>{{privacy?'取消打码':'一键打码'}}</button>
           <button data-share-safe class="btn btn-ghost btn-xs" @click="closeBillingDetails" aria-label="关闭"><sticker name="close"></sticker></button>
         </div>
       </div>

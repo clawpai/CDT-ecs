@@ -3,11 +3,28 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/clawpai/CDT-ecs/internal/app"
 )
+
+// NormalizeSpotStrategy strictly canonicalizes a Spot template strategy to
+// "SpotAsPriceGo" or "SpotWithPriceLimit", rejecting "NoSpot" and unknown values.
+func NormalizeSpotStrategy(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "spotaspricego":
+		return "SpotAsPriceGo", nil
+	case "spotwithpricelimit":
+		return "SpotWithPriceLimit", nil
+	case "nospot":
+		return "", fmt.Errorf("抢占式重建模板禁止使用 NoSpot（按量非抢占）策略")
+	default:
+		return "", fmt.Errorf("不支持的抢占式出价策略 %q（仅支持 SpotAsPriceGo 或 SpotWithPriceLimit）", strings.TrimSpace(raw))
+	}
+}
 
 func (s *Store) SaveSpotTemplate(t app.SpotTemplate) (*app.SpotTemplate, error) {
 	now := time.Now().Unix()
@@ -17,8 +34,16 @@ func (s *Store) SaveSpotTemplate(t app.SpotTemplate) (*app.SpotTemplate, error) 
 	if t.MaxRebuildsPerDay < 1 {
 		t.MaxRebuildsPerDay = 3
 	}
-	if t.SpotStrategy == "" {
-		t.SpotStrategy = "SpotAsPriceGo"
+	spotStrategy, err := NormalizeSpotStrategy(t.SpotStrategy)
+	if err != nil {
+		return nil, err
+	}
+	t.SpotStrategy = spotStrategy
+	if t.SpotStrategy == "SpotWithPriceLimit" && !(t.SpotPriceLimit > 0 && !math.IsInf(t.SpotPriceLimit, 0)) {
+		return nil, fmt.Errorf("限价抢占式策略 (SpotWithPriceLimit) 必须设置大于 0 的最高出价")
+	}
+	if t.SpotDuration < 0 || t.SpotDuration > 1 {
+		return nil, fmt.Errorf("抢占式保护期仅支持 0 或 1 小时")
 	}
 	if t.DiskCategory == "" {
 		t.DiskCategory = "cloud_essd_entry"

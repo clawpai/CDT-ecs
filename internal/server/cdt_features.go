@@ -128,13 +128,24 @@ func (s *Server) saveKeepalive(w http.ResponseWriter, data map[string]any) {
 		s.error(w, http.StatusBadRequest, "单机保活参数无效")
 		return
 	}
+	modeRaw, hasMode := data["preferredStopMode"]
+	var preferredStopMode string
+	if hasMode {
+		preferredStopMode = strings.TrimSpace(stringValue(modeRaw))
+		switch preferredStopMode {
+		case "", "StopCharging", "KeepCharging":
+		default:
+			s.error(w, http.StatusBadRequest, "无效的停机模式: "+preferredStopMode)
+			return
+		}
+	}
 	saved, err := s.Store.SaveKeepalive(rule)
 	if err != nil {
 		s.error(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if mode, hasMode := data["preferredStopMode"]; hasMode {
-		if err := s.Store.SetPreferredStopMode(rule.AccountID, stringValue(mode)); err != nil {
+	if hasMode {
+		if err := s.Store.SetPreferredStopMode(rule.AccountID, preferredStopMode); err != nil {
 			s.error(w, http.StatusBadRequest, err.Error())
 			return
 		}

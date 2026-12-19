@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -101,11 +102,13 @@ func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 		return fmt.Errorf("普通公网新建带宽超过文档上限，未修改原配置，请核对模板")
 	}
 	// Guard against accidentally launching a non-Spot PayAsYouGo instance from a Spot template.
-	if strings.EqualFold(strings.TrimSpace(tpl.SpotStrategy), "NoSpot") {
-		return fmt.Errorf("抢占式重建模板禁止使用 NoSpot（按量非抢占）策略")
+	spotStrategy, sErr := store.NormalizeSpotStrategy(tpl.SpotStrategy)
+	if sErr != nil {
+		return sErr
 	}
-	if strings.TrimSpace(tpl.SpotStrategy) == "" {
-		tpl.SpotStrategy = "SpotAsPriceGo"
+	tpl.SpotStrategy = spotStrategy
+	if tpl.SpotStrategy == "SpotWithPriceLimit" && !(tpl.SpotPriceLimit > 0 && !math.IsInf(tpl.SpotPriceLimit, 0)) {
+		return fmt.Errorf("抢占式重建模板为限价策略 (SpotWithPriceLimit)，必须设置大于 0 的最高出价")
 	}
 
 	// Build candidate instance types queue: primary type first, then configured fallbacks (F8).

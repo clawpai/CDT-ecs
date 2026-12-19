@@ -125,7 +125,54 @@ func effectiveAccountIP(a app.Account) string {
 	return strings.TrimSpace(a.PublicIP)
 }
 
+func accountFieldsHealthyForDNS(acc app.Account) bool {
+	return acc.InstanceStatus == "Running" &&
+		acc.CloudPresence != "missing" &&
+		acc.SoftBreakerState == "" &&
+		!acc.ScheduleBlockedByTraffic &&
+		acc.HealthStatus != "error" &&
+		!acc.ProtectionSuspended &&
+		!acc.AutoStartBlocked
+}
+
+func (w *Worker) isPaused(accountID int64, now time.Time) bool {
+	return w != nil && w.Store != nil && w.Store.Paused(accountID, now)
+}
+
+func (w *Worker) accountHealthyForDNS(acc app.Account, now time.Time, allowSwitchAccountID int64) bool {
+	if !accountFieldsHealthyForDNS(acc) {
+		return false
+	}
+	if w.isPaused(acc.ID, now) {
+		return false
+	}
+	if w != nil && w.Store != nil && (allowSwitchAccountID <= 0 || acc.ID != allowSwitchAccountID) && w.Store.AccountHasCriticalEIPSwitch(acc.ID) {
+		return false
+	}
+	return true
+}
+
+func canonicalDNSRecordName(name, rootDomain string) string {
+	root := normalizeDDNSDomain(rootDomain)
+	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+	if name == "" {
+		return ""
+	}
+	if name == "@" && root != "" {
+		return root
+	}
+	if !strings.Contains(name, ".") && root != "" {
+		return name + "." + root
+	}
+	return name
+}
+
 func groupDesiredDNSIPs(rg app.RotationGroup, accMap map[int64]app.Account) []string {
+	var w *Worker
+	return w.groupDesiredDNSIPs(rg, accMap, time.Now(), 0)
+}
+
+func (w *Worker) groupDesiredDNSIPs(rg app.RotationGroup, accMap map[int64]app.Account, now time.Time, allowSwitchAccountID int64) []string {
 	if rg.ActiveAccountID <= 0 {
 		return nil
 	}
@@ -142,13 +189,15 @@ func groupDesiredDNSIPs(rg app.RotationGroup, accMap map[int64]app.Account) []st
 			ips = append(ips, ip)
 		}
 	}
-	addIP(effectiveAccountIP(activeAcc))
+	if w.accountHealthyForDNS(activeAcc, now, allowSwitchAccountID) {
+		addIP(effectiveAccountIP(activeAcc))
+	}
 	if rg.DNSMode == "round_robin" {
 		for _, m := range rg.Members {
 			if m.Disabled || m.AccountID == rg.ActiveAccountID {
 				continue
 			}
-			if peer, exists := accMap[m.AccountID]; exists && peer.InstanceStatus == "Running" {
+			if peer, exists := accMap[m.AccountID]; exists && w.accountHealthyForDNS(peer, now, allowSwitchAccountID) {
 				addIP(effectiveAccountIP(peer))
 			}
 		}
@@ -165,6 +214,11 @@ func (w *Worker) SyncBoundDNSForAccount(ctx context.Context, account app.Account
 	if !allowDuringEIPSwitch && w.Store.AccountHasCriticalEIPSwitch(account.ID) {
 		return nil
 	}
+	now := time.Now()
+	var allowSwitchAccountID int64
+	if allowDuringEIPSwitch {
+		allowSwitchAccountID = account.ID
+	}
 	groups, _ := w.Store.ListRotationGroups()
 	accounts, _ := w.Store.LoadAccounts(false)
 	accMap := make(map[int64]app.Account, len(accounts)+1)
@@ -172,6 +226,21 @@ func (w *Worker) SyncBoundDNSForAccount(ctx context.Context, account app.Account
 		accMap[item.ID] = item
 	}
 	accMap[account.ID] = account
+
+	records, recErr := w.Store.ListDNSRecords()
+	root := normalizeDDNSDomain(w.Store.GetSetting("ddns_domain", ""))
+	explicitGroupRecords := map[int64]map[string]bool{}
+	for _, rec := range records {
+		if rec.TargetKind == "group" && rec.TargetID > 0 {
+			canon := canonicalDNSRecordName(rec.Record, root)
+			if canon != "" {
+				if explicitGroupRecords[rec.TargetID] == nil {
+					explicitGroupRecords[rec.TargetID] = map[string]bool{}
+				}
+				explicitGroupRecords[rec.TargetID][canon] = true
+			}
+		}
+	}
 
 	matchedGroupIDs := map[int64]app.RotationGroup{}
 	var firstErr error
@@ -196,7 +265,13 @@ func (w *Worker) SyncBoundDNSForAccount(ctx context.Context, account app.Account
 		}
 		matchedGroupIDs[g.ID] = g
 		if strings.TrimSpace(g.DomainRecord) != "" {
-			ips := groupDesiredDNSIPs(g, accMap)
+			if (allowSwitchAccountID <= 0 || g.ActiveAccountID != allowSwitchAccountID) && w.Store.AccountHasCriticalEIPSwitch(g.ActiveAccountID) {
+				continue
+			}
+			if explicitGroupRecords[g.ID][canonicalDNSRecordName(g.DomainRecord, root)] {
+				continue
+			}
+			ips := w.groupDesiredDNSIPs(g, accMap, now, allowSwitchAccountID)
 			if len(ips) > 0 {
 				if err := w.syncDNS(ctx, g.DomainRecord, ips, g.DNSProxied); err != nil && firstErr == nil {
 					firstErr = err
@@ -204,10 +279,9 @@ func (w *Worker) SyncBoundDNSForAccount(ctx context.Context, account app.Account
 			}
 		}
 	}
-	records, err := w.Store.ListDNSRecords()
-	if err != nil {
+	if recErr != nil {
 		if firstErr == nil {
-			return err
+			return recErr
 		}
 		return firstErr
 	}
@@ -221,7 +295,7 @@ func (w *Worker) SyncBoundDNSForAccount(ctx context.Context, account app.Account
 		if !match {
 			continue
 		}
-		if err := w.syncSingleDNSRecord(ctx, rec, verify, allowDuringEIPSwitch); err != nil && firstErr == nil {
+		if err := w.syncSingleDNSRecord(ctx, rec, verify, allowSwitchAccountID, &account); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -292,7 +366,7 @@ func (w *Worker) SyncDNSRecordByID(ctx context.Context, id int64, verify bool) (
 	if err != nil || rec == nil {
 		return nil, fmt.Errorf("域名记录不存在")
 	}
-	if err := w.syncSingleDNSRecord(ctx, *rec, verify, false); err != nil {
+	if err := w.syncSingleDNSRecord(ctx, *rec, verify, 0, nil); err != nil {
 		updated, _ := w.Store.GetDNSRecord(id)
 		return updated, err
 	}
@@ -316,7 +390,7 @@ func (w *Worker) SyncAllDNSRecords(ctx context.Context, verify bool) (int, error
 		if r.TargetKind == "" || r.TargetID <= 0 {
 			continue
 		}
-		if err := w.syncSingleDNSRecord(ctx, r, verify, false); err != nil {
+		if err := w.syncSingleDNSRecord(ctx, r, verify, 0, nil); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -327,8 +401,9 @@ func (w *Worker) SyncAllDNSRecords(ctx context.Context, verify bool) (int, error
 	return synced, firstErr
 }
 
-func (w *Worker) syncSingleDNSRecord(ctx context.Context, rec app.DNSRecord, verify, allowDuringEIPSwitch bool) error {
-	now := time.Now().Unix()
+func (w *Worker) syncSingleDNSRecord(ctx context.Context, rec app.DNSRecord, verify bool, allowSwitchAccountID int64, override *app.Account) error {
+	nowTime := time.Now()
+	now := nowTime.Unix()
 	if rec.TargetKind == "" || rec.TargetID <= 0 {
 		_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "unbound", "", now, false)
 		return nil
@@ -341,14 +416,21 @@ func (w *Worker) syncSingleDNSRecord(ctx context.Context, rec app.DNSRecord, ver
 	var ips []string
 	switch rec.TargetKind {
 	case "account":
-		if !allowDuringEIPSwitch && w.Store.AccountHasCriticalEIPSwitch(rec.TargetID) {
+		if (allowSwitchAccountID <= 0 || rec.TargetID != allowSwitchAccountID) && w.Store.AccountHasCriticalEIPSwitch(rec.TargetID) {
 			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "目标实例正在更换 EIP，暂缓解析巡检", now, false)
 			return nil
 		}
-		acc, err := w.Store.Account(rec.TargetID, false)
-		if err != nil || acc == nil {
-			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "绑定的实例不存在", now, false)
-			return nil
+		var acc *app.Account
+		if override != nil && override.ID == rec.TargetID {
+			cp := *override
+			acc = &cp
+		} else {
+			loaded, err := w.Store.Account(rec.TargetID, false)
+			if err != nil || loaded == nil {
+				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "绑定的实例不存在", now, false)
+				return nil
+			}
+			acc = loaded
 		}
 		ip := effectiveAccountIP(*acc)
 		// Never overwrite DNS with empty IP when instance is Stopped or lacks IP!
@@ -369,39 +451,34 @@ func (w *Worker) syncSingleDNSRecord(ctx context.Context, rec app.DNSRecord, ver
 			return nil
 		}
 		if rg.ActiveAccountID <= 0 {
-			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "编排组当前处于空档或无当班节点，保留原解析", now, false)
-			return nil
-		}
-		if !allowDuringEIPSwitch && w.Store.AccountHasCriticalEIPSwitch(rg.ActiveAccountID) {
-			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "当班实例正在更换 EIP，暂缓覆盖", now, false)
-			return nil
-		}
-		acc, err := w.Store.Account(rg.ActiveAccountID, false)
-		if err != nil || acc == nil {
-			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "当班实例未就绪", now, false)
-			return nil
-		}
-		ip := effectiveAccountIP(*acc)
-		if ip == "" {
-			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "当班实例暂无公网 IP，保留原解析", now, false)
-			return nil
-		}
-		ips = []string{ip}
-		if rg.DNSMode == "round_robin" {
+			fallbackIP := strings.TrimSpace(rg.FallbackIP)
+			if (rg.Phase == "all_exhausted" || rg.Phase == "budget_exhausted" || rg.Phase == "composite_exhausted") && fallbackIP != "" {
+				ips = []string{fallbackIP}
+			} else {
+				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "编排组当前处于空档或无当班节点，保留原解析", now, false)
+				return nil
+			}
+		} else {
+			if (allowSwitchAccountID <= 0 || rg.ActiveAccountID != allowSwitchAccountID) && w.Store.AccountHasCriticalEIPSwitch(rg.ActiveAccountID) {
+				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "当班实例正在更换 EIP，暂缓覆盖", now, false)
+				return nil
+			}
 			accounts, _ := w.Store.LoadAccounts(false)
-			accMap := map[int64]app.Account{}
+			accMap := make(map[int64]app.Account, len(accounts)+1)
 			for _, item := range accounts {
 				accMap[item.ID] = item
 			}
-			for _, m := range rg.Members {
-				if m.Disabled || m.AccountID == rg.ActiveAccountID {
-					continue
-				}
-				if peer, ok := accMap[m.AccountID]; ok && peer.InstanceStatus == "Running" {
-					if peerIP := effectiveAccountIP(peer); peerIP != "" {
-						ips = append(ips, peerIP)
-					}
-				}
+			if override != nil {
+				accMap[override.ID] = *override
+			}
+			if _, ok := accMap[rg.ActiveAccountID]; !ok {
+				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "当班实例未就绪", now, false)
+				return nil
+			}
+			ips = w.groupDesiredDNSIPs(*rg, accMap, nowTime, allowSwitchAccountID)
+			if len(ips) == 0 {
+				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "当班实例暂无可用公网 IP 或未就绪，保留原解析", now, false)
+				return nil
 			}
 		}
 	default:

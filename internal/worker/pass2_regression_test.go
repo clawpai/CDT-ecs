@@ -216,19 +216,20 @@ func TestTelegramDeleteAndRecoverOperationLockParity(t *testing.T) {
 		AccessKeyID: "ak", AccessKeySecret: "sk", RegionID: "cn-hongkong", GroupKey: "g1",
 		InstanceID: "i-tg-lock", InstanceStatus: "Running",
 		PublicIPMode: "eip", EIPAllocationID: "eip-1", EIPAddress: "198.51.100.2",
-		SoftBreakerState: "eip_unbound",
-		SoftBreakerMeta:  `{"kind":"eip_unbound","eipAllocationId":"eip-1","eipAddress":"198.51.100.2"}`,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	accs, _ := st.LoadAccounts(false)
 	accID := accs[0].ID
 
-	// Create critical EIP replacement lock.
+	// Create critical EIP replacement lock first, then seed soft-breaker state to test recover lock parity.
 	if _, err := st.CreateEIPReplacement(app.EIPReplacement{
 		AccountID: accID, InstanceID: "i-tg-lock", RegionID: "cn-hongkong", State: "switching",
 		OldAllocationID: "eip-1", OldIP: "198.51.100.2",
 	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSoftBreaker(accID, "eip_unbound", `{"kind":"eip_unbound","eipAllocationId":"eip-1","eipAddress":"198.51.100.2"}`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -316,8 +317,7 @@ func TestAutoRecoverSoftBreakersRespectsLocksAndUnlocksBeforeDispatch(t *testing
 		{
 			AccessKeyID: "ak", AccessKeySecret: "sk", RegionID: "cn-hongkong", GroupKey: "g1",
 			InstanceID: "i-locked-eip", InstanceStatus: "Running", PublicIPMode: "eip",
-			EIPAllocationID: "eip-lock", SoftBreakerState: "eip_unbound",
-			SoftBreakerMeta: `{"kind":"eip_unbound","eipAllocationId":"eip-lock"}`,
+			EIPAllocationID: "eip-lock",
 		},
 		{
 			AccessKeyID: "ak", AccessKeySecret: "sk", RegionID: "cn-hongkong", GroupKey: "g1",
@@ -347,6 +347,9 @@ func TestAutoRecoverSoftBreakersRespectsLocksAndUnlocksBeforeDispatch(t *testing
 		AccountID: lockedID, InstanceID: "i-locked-eip", RegionID: "cn-hongkong", State: "switching",
 		OldAllocationID: "eip-lock",
 	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetSoftBreaker(lockedID, "eip_unbound", `{"kind":"eip_unbound","eipAllocationId":"eip-lock"}`); err != nil {
 		t.Fatal(err)
 	}
 

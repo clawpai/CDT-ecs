@@ -160,6 +160,27 @@ func InMonthDayWindow(now time.Time, startDay, endDay int) bool {
 }
 
 // InKeepaliveWindow returns true when both the daily clock window and month-day window match.
+// For cross-midnight daily windows (e.g. 22:00–06:00), post-midnight hours [00:00, end)
+// belong to the previous Beijing calendar day's month-day window so overnight shifts neither
+// start prematurely on StartDay 00:00 nor terminate early at EndDay 24:00.
 func InKeepaliveWindow(now time.Time, rule KeepaliveRule) bool {
+	start := strings.TrimSpace(rule.StartTime)
+	end := strings.TrimSpace(rule.EndTime)
+	if start != "" || end != "" {
+		if start == "" {
+			start = "00:00"
+		}
+		if end == "" {
+			end = "24:00"
+		}
+		sm, err1 := ParseClockMinutes(start, false)
+		em, err2 := ParseClockMinutes(end, true)
+		if err1 == nil && err2 == nil && sm > em {
+			bj := BillingNow(now)
+			cur := bj.Hour()*60 + bj.Minute()
+			return (cur >= sm && InMonthDayWindow(bj, rule.StartDay, rule.EndDay)) ||
+				(cur < em && InMonthDayWindow(bj.AddDate(0, 0, -1), rule.StartDay, rule.EndDay))
+		}
+	}
 	return InMonthDayWindow(now, rule.StartDay, rule.EndDay) && InClockWindow(now, rule.StartTime, rule.EndTime)
 }

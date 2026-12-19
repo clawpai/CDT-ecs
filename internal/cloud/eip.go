@@ -255,6 +255,9 @@ func (s *Service) AllocateEIPWithProfile(ctx context.Context, opts EIPAllocateOp
 }
 
 func (s *Service) AddCommonBandwidthPackageIP(ctx context.Context, region, packageID, allocationID string) error {
+	region = strings.TrimSpace(region)
+	packageID = strings.TrimSpace(packageID)
+	allocationID = strings.TrimSpace(allocationID)
 	if packageID == "" || allocationID == "" {
 		return nil
 	}
@@ -263,15 +266,27 @@ func (s *Service) AddCommonBandwidthPackageIP(ctx context.Context, region, packa
 		rpc = s.EIP
 	}
 	_, err := rpc.Call(ctx, "AddCommonBandwidthPackageIp", map[string]string{
-		"RegionId":           strings.TrimSpace(region),
-		"BandwidthPackageId": strings.TrimSpace(packageID),
-		"IpInstanceId":       strings.TrimSpace(allocationID),
+		"RegionId":           region,
+		"BandwidthPackageId": packageID,
+		"IpInstanceId":       allocationID,
 		"IpType":             "EIP",
 	})
 	if err != nil {
+		if IsNotFound(err) {
+			return err
+		}
 		lower := strings.ToLower(err.Error())
-		if strings.Contains(lower, "already") || strings.Contains(lower, "exist") {
-			return nil
+		for _, excl := range []string{"not exist", "doesn't exist", "notexist", "other", "another"} {
+			if strings.Contains(lower, excl) {
+				return err
+			}
+		}
+		if strings.Contains(lower, "already") || strings.Contains(lower, "duplicate") {
+			if s.EIP != nil {
+				if prof, profErr := s.InspectEIPProfile(ctx, region, allocationID); profErr == nil && prof != nil && strings.TrimSpace(prof.BandwidthPackageID) == packageID {
+					return nil
+				}
+			}
 		}
 		return err
 	}

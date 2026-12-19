@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math"
 	"strings"
@@ -11,6 +12,51 @@ import (
 	"github.com/clawpai/CDT-ecs/internal/cloud"
 	"github.com/clawpai/CDT-ecs/internal/store"
 )
+
+// protectedEIPReason checks whether an EIP allocation is actively referenced by
+// local controller state (in-flight/retained EIP replacement, active managed
+// account, soft-breaker eip_unbound stash, or enabled Spot rebuild template).
+// Fails closed on any store read error so transient DB errors never permit deletion.
+func protectedEIPReason(st *store.Store, resID string) (string, error) {
+	resID = strings.TrimSpace(resID)
+	if st == nil || resID == "" {
+		return "", nil
+	}
+	repls, err := st.ListActiveOrKeptEIPReplacements()
+	if err != nil {
+		return "", fmt.Errorf("检查换 IP 保留回退状态失败: %w", err)
+	}
+	for _, r := range repls {
+		if strings.TrimSpace(r.OldAllocationID) == resID || strings.TrimSpace(r.NewAllocationID) == resID {
+			return "处于换 IP 保留回退流程中，请在换 IP 卡片内操作", nil
+		}
+	}
+	accounts, err := st.LoadAccounts(false)
+	if err != nil {
+		return "", fmt.Errorf("检查受控实例 EIP 关联失败: %w", err)
+	}
+	for _, a := range accounts {
+		if a.SoftBreakerState == "eip_unbound" && strings.TrimSpace(a.SoftBreakerMeta) != "" {
+			var meta softBreakerPayload
+			if jErr := json.Unmarshal([]byte(a.SoftBreakerMeta), &meta); jErr == nil && strings.TrimSpace(meta.EIPAllocationID) == resID {
+				return fmt.Sprintf("该 EIP 正处于实例 %s 的软熔断暂存状态（解除软熔断后需回绑），禁止直接释放", accountLabel(a)), nil
+			}
+		}
+		if strings.TrimSpace(a.EIPAllocationID) == resID {
+			return fmt.Sprintf("该 EIP 仍关联在受控实例 %s 上，禁止直接释放", accountLabel(a)), nil
+		}
+	}
+	templates, err := st.ListSpotTemplates()
+	if err != nil {
+		return "", fmt.Errorf("检查抢占式重建模板 EIP 引用失败: %w", err)
+	}
+	for _, tpl := range templates {
+		if tpl.Enabled && strings.TrimSpace(tpl.EIPAllocationID) == resID {
+			return fmt.Sprintf("该 EIP 正被启用的抢占式重建模板 #%d 引用，禁止直接释放", tpl.ID), nil
+		}
+	}
+	return "", nil
+}
 
 type OrphanAuditItem struct {
 	Kind              string  `json:"kind"` // idle_eip | unattached_disk | old_snapshot | keep_charging_stopped
@@ -56,25 +102,13 @@ func ScanOrphanResources(ctx context.Context, st *store.Store, fixedCloud cloud.
 	}
 	accounts, _ := st.LoadAccounts(false)
 
-	keptEIPs := map[string]bool{}
-	if repls, rErr := st.ListActiveOrKeptEIPReplacements(); rErr == nil {
-		for _, r := range repls {
-			if r.OldAllocationID != "" {
-				keptEIPs[r.OldAllocationID] = true
-			}
-			if r.NewAllocationID != "" {
-				keptEIPs[r.NewAllocationID] = true
-			}
-		}
-	}
-
 	items := make([]OrphanAuditItem, 0)
 	warnings := make([]string, 0)
 	wasteByCur := map[string]float64{}
 
 	// 1. Check stopped ECS instances still in KeepCharging mode.
 	for _, a := range accounts {
-		if !strings.EqualFold(a.InstanceStatus, "Stopped") {
+		if a.CloudPresence == "missing" || !strings.EqualFold(a.InstanceStatus, "Stopped") {
 			continue
 		}
 		if strings.EqualFold(a.StoppedMode, "KeepCharging") || (a.StoppedMode == "" && !strings.EqualFold(a.PreferredStopMode, "StopCharging")) {
@@ -172,10 +206,14 @@ func ScanOrphanResources(ctx context.Context, st *store.Store, fixedCloud cloud.
 			for _, e := range eips {
 				canDel := true
 				blockMsg := ""
+				protReason, protErr := protectedEIPReason(st, e.AllocationID)
 				switch {
-				case keptEIPs[e.AllocationID]:
+				case protErr != nil:
 					canDel = false
-					blockMsg = "处于换 IP 保留回退流程中，请在换 IP 卡片内操作"
+					blockMsg = fmt.Sprintf("核对本地受保护 EIP 状态失败，暂禁止直接释放: %v", protErr)
+				case protReason != "":
+					canDel = false
+					blockMsg = protReason
 				case e.DeletionProtection:
 					canDel = false
 					blockMsg = "已开启删除保护，请先在阿里云控制台关闭"
@@ -264,9 +302,10 @@ func ScanOrphanResources(ctx context.Context, st *store.Store, fixedCloud cloud.
 				canDel := true
 				blockMsg := ""
 				detail := fmt.Sprintf("非镜像快照 (%d GiB, 创建于 %s)", sn.SourceDiskSize, sn.CreationTime)
-				if sn.Usage == "disk" {
+				usage := strings.ToLower(strings.TrimSpace(sn.Usage))
+				if usage != "" && usage != "none" {
 					canDel = false
-					blockMsg = "该快照已用于创建云盘，强制删除会影响云盘回滚，建议在控制台确认"
+					blockMsg = fmt.Sprintf("该快照正在被镜像或云盘引用 (%s)，禁止直接删除", sn.Usage)
 				} else if sn.Category == "archive" {
 					detail += " · 归档快照（未满60天删除可能收提前删除费）"
 				}
@@ -319,6 +358,9 @@ func CleanupOrphanResource(ctx context.Context, st *store.Store, fixedCloud clou
 		return "", fmt.Errorf("缺少清理参数")
 	}
 
+	st.ActionMu.Lock()
+	defer st.ActionMu.Unlock()
+
 	if kind == "keep_charging_stopped" {
 		if req.AccountID <= 0 {
 			return "", fmt.Errorf("缺少实例账号 ID")
@@ -326,6 +368,18 @@ func CleanupOrphanResource(ctx context.Context, st *store.Store, fixedCloud clou
 		acc, err := st.Account(req.AccountID, false)
 		if err != nil || acc == nil {
 			return "", fmt.Errorf("实例不存在")
+		}
+		if resID != "" && acc.InstanceID != "" && resID != acc.InstanceID {
+			return "", fmt.Errorf("目标实例 ID (%s) 与账号记录 (%s) 不一致，拒绝修改停机模式", resID, acc.InstanceID)
+		}
+		if acc.CloudPresence == "missing" {
+			return "", fmt.Errorf("云端实例处于缺失状态，禁止修改停机模式")
+		}
+		if strings.EqualFold(acc.InstanceStatus, "Releasing") {
+			return "", fmt.Errorf("实例正在释放中，禁止修改停机模式")
+		}
+		if strings.EqualFold(acc.InstanceChargeType, "PrePaid") {
+			return "", fmt.Errorf("包年包月实例不支持 StopCharging 省钱停机")
 		}
 		if strings.HasPrefix(acc.SpotStrategy, "Spot") {
 			return "", fmt.Errorf("抢占式实例不支持 StopCharging 省钱停机")
@@ -370,12 +424,10 @@ func CleanupOrphanResource(ctx context.Context, st *store.Store, fixedCloud clou
 
 	switch kind {
 	case "idle_eip":
-		if repls, err := st.ListActiveOrKeptEIPReplacements(); err == nil {
-			for _, r := range repls {
-				if r.OldAllocationID == resID || r.NewAllocationID == resID {
-					return "", fmt.Errorf("该 EIP 处于换 IP 保留回退流程中，禁止直接释放")
-				}
-			}
+		if protReason, protErr := protectedEIPReason(st, resID); protErr != nil {
+			return "", fmt.Errorf("释放前核对本地 EIP 保护状态失败，禁止直接释放: %v", protErr)
+		} else if protReason != "" {
+			return "", fmt.Errorf("%s", protReason)
 		}
 		if svc, ok := client.(*cloud.Service); ok {
 			e, found, err := svc.DescribeEIPByID(cleanCtx, regionID, resID)
@@ -402,6 +454,9 @@ func CleanupOrphanResource(ctx context.Context, st *store.Store, fixedCloud clou
 					if e.DeletionProtection {
 						return "", fmt.Errorf("该 EIP 已开启删除保护，无法释放")
 					}
+					if strings.EqualFold(e.ChargeType, "PrePaid") || e.BandwidthPackageID != "" {
+						return "", fmt.Errorf("该 EIP 为包年包月或仍在共享带宽包内，不可直接释放")
+					}
 					found = true
 					break
 				}
@@ -409,6 +464,8 @@ func CleanupOrphanResource(ctx context.Context, st *store.Store, fixedCloud clou
 			if !found {
 				return "", fmt.Errorf("该 EIP 已绑定实例或已被释放，取消操作")
 			}
+		} else {
+			return "", fmt.Errorf("当前云客户端不支持释放前核对 EIP 状态，禁止直接释放")
 		}
 		if err := client.ReleaseEIP(cleanCtx, regionID, resID); err != nil {
 			return "", fmt.Errorf("释放闲置 EIP 失败: %v", err)
@@ -440,7 +497,11 @@ func CleanupOrphanResource(ctx context.Context, st *store.Store, fixedCloud clou
 		return "闲置云盘已安全删除", nil
 
 	case "old_snapshot":
-		if svc, ok := client.(*cloud.Service); ok {
+		oCli, ok := client.(cloud.OrphanResourceClient)
+		if !ok {
+			return "", fmt.Errorf("当前云客户端不支持删除快照")
+		}
+		if svc, isSvc := client.(*cloud.Service); isSvc {
 			sn, found, err := svc.DescribeSnapshotByID(cleanCtx, regionID, resID)
 			if err != nil {
 				return "", fmt.Errorf("删除前核对快照状态失败: %v", err)
@@ -448,13 +509,29 @@ func CleanupOrphanResource(ctx context.Context, st *store.Store, fixedCloud clou
 			if !found || sn == nil {
 				return "", fmt.Errorf("该快照已不存在")
 			}
-			if sn.Usage == "image" || sn.Usage == "image_disk" || sn.Usage == "disk" {
+			usage := strings.ToLower(strings.TrimSpace(sn.Usage))
+			if usage != "" && usage != "none" {
 				return "", fmt.Errorf("该快照正在被镜像或云盘引用 (%s)，禁止删除", sn.Usage)
 			}
-		}
-		oCli, ok := client.(cloud.OrphanResourceClient)
-		if !ok {
-			return "", fmt.Errorf("当前云客户端不支持删除快照")
+		} else {
+			snaps, err := oCli.DescribeOrphanSnapshots(cleanCtx, regionID)
+			if err != nil {
+				return "", fmt.Errorf("删除前核对快照状态失败: %v", err)
+			}
+			found := false
+			for _, sn := range snaps {
+				if sn.SnapshotID == resID {
+					usage := strings.ToLower(strings.TrimSpace(sn.Usage))
+					if usage != "" && usage != "none" {
+						return "", fmt.Errorf("该快照正在被镜像或云盘引用 (%s)，禁止删除", sn.Usage)
+					}
+					found = true
+					break
+				}
+			}
+			if !found {
+				return "", fmt.Errorf("该快照已不存在或正在被镜像引用，取消删除")
+			}
 		}
 		if err := oCli.DeleteSnapshot(cleanCtx, regionID, resID); err != nil {
 			return "", fmt.Errorf("删除孤儿快照失败: %v", err)

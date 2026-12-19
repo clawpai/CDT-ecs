@@ -31,6 +31,19 @@ func (s *Store) AccountHasCriticalEIPSwitch(accountID int64) bool {
 func (s *Store) CreateEIPReplacement(r app.EIPReplacement, dnsSnapshot map[string]string) (*app.EIPReplacement, error) {
 	s.ActionMu.Lock()
 	defer s.ActionMu.Unlock()
+	var presence, status, softBreaker string
+	if err := s.DB.QueryRow(`SELECT COALESCE(cloud_presence,'present'), COALESCE(instance_status,''), COALESCE(soft_breaker_state,'') FROM accounts WHERE id=? AND is_deleted=0 LIMIT 1`, r.AccountID).Scan(&presence, &status, &softBreaker); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("实例不存在")
+		}
+		return nil, err
+	}
+	if presence == "missing" || status == "Releasing" {
+		return nil, fmt.Errorf("实例不存在或正在释放中，无法更换公网 IP")
+	}
+	if softBreaker != "" {
+		return nil, fmt.Errorf("实例当前处于软熔断保护中，请先恢复后再更换 IP")
+	}
 	var existingCount int
 	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM eip_replacements WHERE account_id=? AND state NOT IN ('completed','rolled_back','failed')`, r.AccountID).Scan(&existingCount); err != nil {
 		return nil, err

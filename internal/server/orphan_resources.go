@@ -56,10 +56,18 @@ func (s *Server) cleanupOrphanResource(w http.ResponseWriter, r *http.Request, d
 	msg, err := worker.CleanupOrphanResource(r.Context(), s.Store, s.Cloud, s.groupCloudFactory(), req)
 	if err != nil {
 		status := http.StatusBadRequest
-		if strings.Contains(err.Error(), "演练模式") || strings.Contains(err.Error(), "保留回退") || strings.Contains(err.Error(), "删除保护") {
-			status = http.StatusConflict
+		errMsg := err.Error()
+		for _, kw := range []string{
+			"演练模式", "保留回退", "删除保护", "软熔断", "受控实例",
+			"抢占式重建模板", "禁止直接释放", "禁止删除", "禁止修改",
+			"不可直接释放", "正在释放", "缺失状态", "共享带宽包", "包年包月", "已绑定实例",
+		} {
+			if strings.Contains(errMsg, kw) {
+				status = http.StatusConflict
+				break
+			}
 		}
-		s.error(w, status, err.Error())
+		s.error(w, status, errMsg)
 		return
 	}
 	s.json(w, http.StatusOK, map[string]any{"success": true, "message": msg})

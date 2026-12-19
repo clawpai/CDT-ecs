@@ -43,6 +43,38 @@ var (
 	eipTaskMu sync.Mutex
 )
 
+type eipProfileInspector interface {
+	InspectEIPProfile(ctx context.Context, region, allocationID string) (*app.EIPProfile, error)
+}
+
+func checkAccountAllowsEIPTransition(a *app.Account, err error) error {
+	if err != nil || a == nil || a.CloudPresence == "missing" || a.InstanceStatus == "Releasing" {
+		return fmt.Errorf("实例不存在或正在释放中，无法执行更换 IP 操作")
+	}
+	if a.SoftBreakerState != "" {
+		return fmt.Errorf("实例当前处于软熔断保护中，请先恢复后再执行更换 IP 操作")
+	}
+	return nil
+}
+
+func verifyEIPBoundToInstance(ctx context.Context, client cloud.Client, region, allocID, expectedInstanceID string) error {
+	inspector, ok := client.(eipProfileInspector)
+	if !ok || strings.TrimSpace(allocID) == "" {
+		return nil
+	}
+	prof, err := inspector.InspectEIPProfile(ctx, region, allocID)
+	if err != nil {
+		return fmt.Errorf("核对 EIP (%s) 绑定归属失败: %w", allocID, err)
+	}
+	if prof == nil || strings.TrimSpace(prof.InstanceID) == "" {
+		return fmt.Errorf("云端核对显示 EIP (%s) 尚未绑定至目标实例 %s（当前未绑定实例），已中止后续操作", allocID, expectedInstanceID)
+	}
+	if strings.TrimSpace(prof.InstanceID) != strings.TrimSpace(expectedInstanceID) {
+		return fmt.Errorf("云端核对显示 EIP (%s) 当前绑定在实例 %s，与目标实例 %s 不一致，已中止后续操作", allocID, prof.InstanceID, expectedInstanceID)
+	}
+	return nil
+}
+
 func signEIPPreview(key [32]byte, accountID int64, p app.EIPProfile, expiresAt int64) string {
 	mac := hmac.New(sha256.New, key[:])
 	payload := strings.Join([]string{
@@ -371,39 +403,55 @@ func (w *Worker) RetryEIPReplacement(ctx context.Context, accountID int64, runIm
 	if w.DryRun() {
 		return nil, fmt.Errorf("当前处于全局模拟演练模式 (Dry-Run)，已拦截重试操作")
 	}
-	task, snap, err := w.Store.GetLatestEIPReplacement(accountID)
-	if err != nil || task == nil {
-		return nil, fmt.Errorf("未找到可重试的换 IP 记录")
-	}
-	if task.State != "failed" {
-		return nil, fmt.Errorf("仅失败状态的任务支持手动重试（当前状态：%s）", task.State)
-	}
-	resumeStage := ""
-	for i := len(task.Steps) - 1; i >= 0; i-- {
-		st := task.Steps[i].Stage
-		if store.IsActiveEIPState(st) {
-			resumeStage = st
-			break
+	task, err := func() (*app.EIPReplacement, error) {
+		// Strictly follow canonical lock order ActionMu -> eipTaskMu.
+		w.Store.ActionMu.Lock()
+		defer w.Store.ActionMu.Unlock()
+		eipTaskMu.Lock()
+		defer eipTaskMu.Unlock()
+
+		a, aErr := w.Store.Account(accountID, false)
+		if err := checkAccountAllowsEIPTransition(a, aErr); err != nil {
+			return nil, err
 		}
-	}
-	if resumeStage == "" {
-		if task.NewAllocationID == "" {
-			resumeStage = "allocating"
-		} else {
-			resumeStage = "switching"
+		task, snap, err := w.Store.GetLatestEIPReplacement(accountID)
+		if err != nil || task == nil {
+			return nil, fmt.Errorf("未找到可重试的换 IP 记录")
 		}
-	}
-	task.State = resumeStage
-	task.Attempts = 0
-	task.RetryAt = 0
-	task.LastError = ""
-	task.Steps = append(task.Steps, app.EIPStep{
-		Time:    time.Now().Unix(),
-		Stage:   resumeStage,
-		Status:  "info",
-		Message: fmt.Sprintf("手动从 %s 阶段重新发起重试", resumeStage),
-	})
-	if err := w.Store.SaveEIPReplacement(*task, snap); err != nil {
+		if task.State != "failed" {
+			return nil, fmt.Errorf("仅失败状态的任务支持手动重试（当前状态：%s）", task.State)
+		}
+		resumeStage := ""
+		for i := len(task.Steps) - 1; i >= 0; i-- {
+			st := task.Steps[i].Stage
+			if store.IsActiveEIPState(st) {
+				resumeStage = st
+				break
+			}
+		}
+		if resumeStage == "" {
+			if task.NewAllocationID == "" {
+				resumeStage = "allocating"
+			} else {
+				resumeStage = "switching"
+			}
+		}
+		task.State = resumeStage
+		task.Attempts = 0
+		task.RetryAt = 0
+		task.LastError = ""
+		task.Steps = append(task.Steps, app.EIPStep{
+			Time:    time.Now().Unix(),
+			Stage:   resumeStage,
+			Status:  "info",
+			Message: fmt.Sprintf("手动从 %s 阶段重新发起重试", resumeStage),
+		})
+		if err := w.Store.SaveEIPReplacement(*task, snap); err != nil {
+			return nil, err
+		}
+		return task, nil
+	}()
+	if err != nil {
 		return nil, err
 	}
 	if runImmediate {
@@ -422,24 +470,40 @@ func (w *Worker) RollbackEIPReplacement(ctx context.Context, accountID int64, ru
 	if w.DryRun() {
 		return nil, fmt.Errorf("当前处于全局模拟演练模式 (Dry-Run)，已拦截回退操作")
 	}
-	task, snap, err := w.Store.GetLatestEIPReplacement(accountID)
-	if err != nil || task == nil {
-		return nil, fmt.Errorf("未找到可回退的换 IP 记录")
-	}
-	if task.State != "old_kept" && !(task.State == "failed" && task.OldAllocationID != "") {
-		return nil, fmt.Errorf("仅处于「旧 IP 已保留」或失败且保留旧 EIP 信息的任务可回退（当前状态：%s）", task.State)
-	}
-	task.State = "rolling_back"
-	task.Attempts = 0
-	task.RetryAt = 0
-	task.LastError = ""
-	task.Steps = append(task.Steps, app.EIPStep{
-		Time:    time.Now().Unix(),
-		Stage:   "rolling_back",
-		Status:  "info",
-		Message: fmt.Sprintf("开始回退至旧 EIP %s (%s)，并释放新 EIP %s", task.OldIP, task.OldAllocationID, task.NewIP),
-	})
-	if err := w.Store.SaveEIPReplacement(*task, snap); err != nil {
+	task, err := func() (*app.EIPReplacement, error) {
+		// Strictly follow canonical lock order ActionMu -> eipTaskMu.
+		w.Store.ActionMu.Lock()
+		defer w.Store.ActionMu.Unlock()
+		eipTaskMu.Lock()
+		defer eipTaskMu.Unlock()
+
+		a, aErr := w.Store.Account(accountID, false)
+		if err := checkAccountAllowsEIPTransition(a, aErr); err != nil {
+			return nil, err
+		}
+		task, snap, err := w.Store.GetLatestEIPReplacement(accountID)
+		if err != nil || task == nil {
+			return nil, fmt.Errorf("未找到可回退的换 IP 记录")
+		}
+		if task.State != "old_kept" && !(task.State == "failed" && task.OldAllocationID != "") {
+			return nil, fmt.Errorf("仅处于「旧 IP 已保留」或失败且保留旧 EIP 信息的任务可回退（当前状态：%s）", task.State)
+		}
+		task.State = "rolling_back"
+		task.Attempts = 0
+		task.RetryAt = 0
+		task.LastError = ""
+		task.Steps = append(task.Steps, app.EIPStep{
+			Time:    time.Now().Unix(),
+			Stage:   "rolling_back",
+			Status:  "info",
+			Message: fmt.Sprintf("开始回退至旧 EIP %s (%s)，并释放新 EIP %s", task.OldIP, task.OldAllocationID, task.NewIP),
+		})
+		if err := w.Store.SaveEIPReplacement(*task, snap); err != nil {
+			return nil, err
+		}
+		return task, nil
+	}()
+	if err != nil {
 		return nil, err
 	}
 	if runImmediate {
@@ -458,50 +522,97 @@ func (w *Worker) ReleaseRetainedOldEIP(ctx context.Context, accountID int64, run
 	if w.DryRun() {
 		return nil, fmt.Errorf("当前处于全局模拟演练模式 (Dry-Run)，已拦截释放操作")
 	}
-	task, snap, err := w.Store.GetLatestEIPReplacement(accountID)
-	if err != nil || task == nil {
-		return nil, fmt.Errorf("未找到待释放旧 IP 的记录")
-	}
-	if task.State != "old_kept" {
-		if task.State != "failed" || task.OldAllocationID == "" || task.NewAllocationID == "" {
-			return nil, fmt.Errorf("当前状态 (%s) 无待释放的保留旧 IP", task.State)
+	// Perform any cloud verification for failed-state release before acquiring ActionMu -> eipTaskMu
+	// so locks are never held across external network RPCs.
+	var verifiedFailedTaskID int64
+	var verifiedFailedNewAlloc string
+	if preTask, _, preErr := w.Store.GetLatestEIPReplacement(accountID); preErr == nil && preTask != nil && preTask.State == "failed" {
+		if preTask.OldAllocationID == "" || preTask.NewAllocationID == "" {
+			return nil, fmt.Errorf("当前状态 (%s) 无待释放的保留旧 IP", preTask.State)
 		}
-		// Never release the old EIP from a failed state unless the instance has
-		// actually switched to NewAllocationID (prevents detaching a live old EIP
-		// or leaving the instance orphaned without any public IP).
-		a, aErr := w.Store.Account(accountID, false)
-		if aErr != nil || a == nil || a.EIPAllocationID != task.NewAllocationID {
+		preAcc, preAccErr := w.Store.Account(accountID, false)
+		if err := checkAccountAllowsEIPTransition(preAcc, preAccErr); err != nil {
+			return nil, err
+		}
+		if preAcc.EIPAllocationID != preTask.NewAllocationID {
 			return nil, fmt.Errorf("实例尚未成功切换至新 EIP，为避免断网禁止释放旧 IP，请先选择「重试」或「回退至旧 IP」")
 		}
 		failedStage := ""
-		for i := len(task.Steps) - 1; i >= 0; i-- {
-			if store.IsActiveEIPState(task.Steps[i].Stage) {
-				failedStage = task.Steps[i].Stage
+		for i := len(preTask.Steps) - 1; i >= 0; i-- {
+			if store.IsActiveEIPState(preTask.Steps[i].Stage) {
+				failedStage = preTask.Steps[i].Stage
 				break
 			}
 		}
 		if failedStage != "sync_dns" && failedStage != "cleanup_old" && failedStage != "releasing_old" {
 			return nil, fmt.Errorf("任务在切换完成前中止（阶段：%s），禁止直接释放旧 IP，请先选择「重试」或「回退至旧 IP」", failedStage)
 		}
-		if cli := w.clientForAccount(*a); cli != nil {
+		if cli := w.clientForAccount(*preAcc); cli != nil {
 			if netCli, ok := cli.(cloud.InstancePublicNetworkClient); ok {
-				if nets, nErr := netCli.DescribeInstancePublicNetworks(ctx, a.RegionID, []string{a.InstanceID}); nErr != nil || nets[a.InstanceID].AllocationID != task.NewAllocationID {
+				if nets, nErr := netCli.DescribeInstancePublicNetworks(ctx, preAcc.RegionID, []string{preAcc.InstanceID}); nErr != nil || nets[preAcc.InstanceID].AllocationID != preTask.NewAllocationID {
 					return nil, fmt.Errorf("云端核对显示新 EIP 尚未稳定绑定至实例，禁止释放旧 IP")
 				}
 			}
 		}
+		verifiedFailedTaskID = preTask.ID
+		verifiedFailedNewAlloc = preTask.NewAllocationID
 	}
-	task.State = "releasing_old"
-	task.Attempts = 0
-	task.RetryAt = 0
-	task.LastError = ""
-	task.Steps = append(task.Steps, app.EIPStep{
-		Time:    time.Now().Unix(),
-		Stage:   "releasing_old",
-		Status:  "info",
-		Message: fmt.Sprintf("确认新 IP 正常，开始释放保留的旧 EIP %s (%s)", task.OldIP, task.OldAllocationID),
-	})
-	if err := w.Store.SaveEIPReplacement(*task, snap); err != nil {
+
+	task, err := func() (*app.EIPReplacement, error) {
+		// Strictly follow canonical lock order ActionMu -> eipTaskMu.
+		w.Store.ActionMu.Lock()
+		defer w.Store.ActionMu.Unlock()
+		eipTaskMu.Lock()
+		defer eipTaskMu.Unlock()
+
+		a, aErr := w.Store.Account(accountID, false)
+		if err := checkAccountAllowsEIPTransition(a, aErr); err != nil {
+			return nil, err
+		}
+		task, snap, err := w.Store.GetLatestEIPReplacement(accountID)
+		if err != nil || task == nil {
+			return nil, fmt.Errorf("未找到待释放旧 IP 的记录")
+		}
+		if task.State != "old_kept" {
+			if task.State != "failed" || task.OldAllocationID == "" || task.NewAllocationID == "" {
+				return nil, fmt.Errorf("当前状态 (%s) 无待释放的保留旧 IP", task.State)
+			}
+			// Never release the old EIP from a failed state unless the instance has
+			// actually switched to NewAllocationID (prevents detaching a live old EIP
+			// or leaving the instance orphaned without any public IP).
+			if a.EIPAllocationID != task.NewAllocationID {
+				return nil, fmt.Errorf("实例尚未成功切换至新 EIP，为避免断网禁止释放旧 IP，请先选择「重试」或「回退至旧 IP」")
+			}
+			failedStage := ""
+			for i := len(task.Steps) - 1; i >= 0; i-- {
+				if store.IsActiveEIPState(task.Steps[i].Stage) {
+					failedStage = task.Steps[i].Stage
+					break
+				}
+			}
+			if failedStage != "sync_dns" && failedStage != "cleanup_old" && failedStage != "releasing_old" {
+				return nil, fmt.Errorf("任务在切换完成前中止（阶段：%s），禁止直接释放旧 IP，请先选择「重试」或「回退至旧 IP」", failedStage)
+			}
+			if task.ID != verifiedFailedTaskID || task.NewAllocationID != verifiedFailedNewAlloc {
+				return nil, fmt.Errorf("换 IP 任务状态已变化，请刷新确认后再执行释放旧 IP")
+			}
+		}
+		task.State = "releasing_old"
+		task.Attempts = 0
+		task.RetryAt = 0
+		task.LastError = ""
+		task.Steps = append(task.Steps, app.EIPStep{
+			Time:    time.Now().Unix(),
+			Stage:   "releasing_old",
+			Status:  "info",
+			Message: fmt.Sprintf("确认新 IP 正常，开始释放保留的旧 EIP %s (%s)", task.OldIP, task.OldAllocationID),
+		})
+		if err := w.Store.SaveEIPReplacement(*task, snap); err != nil {
+			return nil, err
+		}
+		return task, nil
+	}()
+	if err != nil {
 		return nil, err
 	}
 	if runImmediate {
@@ -703,6 +814,9 @@ func (w *Worker) executeEIPStep(ctx context.Context, task *app.EIPReplacement, s
 				return fmt.Errorf("等待新 EIP 绑定生效超时: %w", wErr)
 			}
 		}
+		if vErr := verifyEIPBoundToInstance(ctx, client, task.RegionID, task.NewAllocationID, task.InstanceID); vErr != nil {
+			return vErr
+		}
 
 		// 3. Persist local account network record immediately after cloud binding
 		// is confirmed InUse so a subsequent CBWP failure never leaves local state stale.
@@ -852,6 +966,9 @@ func (w *Worker) executeEIPStep(ctx context.Context, task *app.EIPReplacement, s
 			if wErr := adv.WaitEIPStatus(ctx, task.RegionID, task.OldAllocationID, "InUse", 25*time.Second); wErr != nil {
 				return fmt.Errorf("等待旧 EIP 重新绑定生效超时: %w", wErr)
 			}
+		}
+		if vErr := verifyEIPBoundToInstance(ctx, client, task.RegionID, task.OldAllocationID, task.InstanceID); vErr != nil {
+			return vErr
 		}
 		if task.BandwidthPackageID != "" && task.OldLeftPackage {
 			if eipCli, ok := client.(cloud.EIPReplacementClient); ok {
