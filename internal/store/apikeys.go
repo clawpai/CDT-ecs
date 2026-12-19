@@ -18,7 +18,10 @@ func (s *Store) CreateAPIKey(name, scopes string) (string, *app.APIKeyRecord, er
 	if len([]rune(name)) > 64 {
 		return "", nil, fmt.Errorf("API 密钥名称不能超过 64 个字符")
 	}
-	normalizedScopes := normalizeScopes(scopes)
+	normalizedScopes, err := normalizeScopes(scopes)
+	if err != nil {
+		return "", nil, err
+	}
 	rawKey, err := randomSecret("ecsk_", 24)
 	if err != nil {
 		return "", nil, err
@@ -43,20 +46,43 @@ func (s *Store) CreateAPIKey(name, scopes string) (string, *app.APIKeyRecord, er
 	}, nil
 }
 
-func normalizeScopes(scopes string) string {
-	if scopes == "widget" {
-		return "widget"
+func normalizeScopes(scopes string) (string, error) {
+	trimmed := strings.TrimSpace(scopes)
+	if trimmed == "" {
+		return "read", nil
 	}
+	hasWidget := false
+	hasRead := false
 	hasControl := false
-	for _, part := range strings.Split(strings.ToLower(scopes), ",") {
-		if strings.TrimSpace(part) == "control" {
+	for _, part := range strings.Split(trimmed, ",") {
+		tok := strings.ToLower(strings.TrimSpace(part))
+		if tok == "" {
+			return "", fmt.Errorf("API 密钥权限范围格式无效")
+		}
+		switch tok {
+		case "widget":
+			hasWidget = true
+		case "read":
+			hasRead = true
+		case "control":
 			hasControl = true
+		default:
+			return "", fmt.Errorf("不支持的 API 密钥权限范围: %s", tok)
 		}
 	}
-	if hasControl {
-		return "read,control"
+	if hasWidget {
+		if hasRead || hasControl {
+			return "", fmt.Errorf("widget 权限范围仅可单独使用，不能与其他权限混用")
+		}
+		return "widget", nil
 	}
-	return "read"
+	if hasControl {
+		return "read,control", nil
+	}
+	if hasRead {
+		return "read", nil
+	}
+	return "", fmt.Errorf("API 密钥权限范围无效")
 }
 
 func (s *Store) VerifyAPIKey(rawKey, requiredScope string) (*app.APIKeyRecord, bool) {

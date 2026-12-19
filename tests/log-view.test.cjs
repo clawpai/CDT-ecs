@@ -226,3 +226,46 @@ test('copying grouped records retains timestamps but masks secrets', async t => 
     assert.ok(!f.copied[0].includes('hidden-value'));
     assert.ok(f.copied[0].includes(entries[0].time_str));
 });
+
+test('non-JSON responses and payload.error fields are handled safely on load and clear', async t => {
+    let unauthorized = 0;
+    const f = fixture({ onUnauthorized: () => { unauthorized++; } }); t.after(() => f.view.dispose());
+    const badJsonResp = (status) => ({ ok: status >= 200 && status < 300, status, json: async () => { throw new SyntaxError('Unexpected token <'); } });
+
+    const p1 = f.view.start();
+    f.requests[0].resolve(badJsonResp(502));
+    await p1;
+    assert.match(f.view.state.error, /HTTP 502/);
+    assert.ok(!f.view.state.error.includes('Unexpected token'));
+
+    const p2 = f.view.refresh();
+    f.requests[1].resolve(badJsonResp(403));
+    await p2;
+    assert.equal(unauthorized, 1, 'onUnauthorized must still fire on non-JSON 403');
+    assert.match(f.view.state.error, /HTTP 403/);
+
+    const p3 = f.view.refresh();
+    f.requests[2].resolve(response({ error: '权限不足，请重新登录' }, 403));
+    await p3;
+    assert.equal(unauthorized, 2);
+    assert.equal(f.view.state.error, '权限不足，请重新登录');
+
+    const p4 = f.view.refresh();
+    f.requests[3].resolve(response({ error: true, message: '上游读取超时' }, 500));
+    await p4;
+    assert.equal(f.view.state.error, '上游读取超时');
+
+    const c1 = f.view.clearSelected();
+    await drain();
+    f.requests.at(-1).resolve(badJsonResp(502));
+    await c1;
+    assert.match(f.notices.at(-1)[0], /HTTP 502/);
+    assert.equal(f.notices.at(-1)[1], 'error');
+
+    const c2 = f.view.clearSelected();
+    await drain();
+    f.requests.at(-1).resolve(response({ success: false, error: '清空被拒绝' }, 400));
+    await c2;
+    assert.equal(f.notices.at(-1)[0], '清空被拒绝');
+    assert.equal(f.notices.at(-1)[1], 'error');
+});

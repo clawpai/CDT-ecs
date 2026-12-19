@@ -73,3 +73,43 @@ test('newly saved secret is masked without restoring an explicitly cleared value
   assert.equal(f.config.value.Notification.telegram.token, '********');
   assert.ok(!f.baseline.value.includes('new-dummy-token'));
 });
+
+test('settings save syncs server-clamped fields when syncSettings is provided without reloading instances', async () => {
+  const config = {
+    value: {
+      Accounts: [{ groupKey: 'g1' }],
+      probe_offline_seconds: 10,
+      bill_spike_pct: 50,
+      Notification: { telegram: { token: 'secret-tok', confirm_ttl: 5 } }
+    }
+  };
+  const configBaseline = { value: 'dirty' };
+  const calls = [];
+  await API.persistConfig({
+    config,
+    configBaseline,
+    fetchImpl: async () => {
+      calls.push('save_config');
+      return { ok: true, json: async () => ({ success: true }) };
+    },
+    syncSettings: async () => {
+      calls.push('syncSettings');
+      config.value = {
+        Accounts: [{ groupKey: 'g1' }],
+        probe_offline_seconds: 300,
+        bill_spike_pct: 120,
+        Notification: { telegram: { token: '********', confirm_ttl: 30 } }
+      };
+      configBaseline.value = API.buildSettingsSnapshot(config.value);
+    },
+    fetchStatusData: async () => calls.push('status'),
+    fetchAllInstances: async () => calls.push('instances'),
+    openAlert: () => {},
+    scope: 'settings'
+  });
+  assert.deepEqual(calls, ['save_config', 'syncSettings']);
+  assert.equal(config.value.probe_offline_seconds, 300);
+  assert.equal(config.value.bill_spike_pct, 120);
+  assert.equal(config.value.Notification.telegram.confirm_ttl, 30);
+  assert.equal(API.buildSettingsSnapshot(config.value), configBaseline.value);
+});

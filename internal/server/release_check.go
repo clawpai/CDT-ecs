@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -27,7 +28,82 @@ const (
 	releaseForceCooldown = 60 * time.Second
 )
 
-var safeVolumeNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var (
+	safeVolumeNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	ghcrRepoRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)+$`)
+	ociTagRe         = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
+)
+
+func unescapeMountInfoPath(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) &&
+			s[i+1] >= '0' && s[i+1] <= '7' &&
+			s[i+2] >= '0' && s[i+2] <= '7' &&
+			s[i+3] >= '0' && s[i+3] <= '7' {
+			val := (s[i+1]-'0')*64 + (s[i+2]-'0')*8 + (s[i+3] - '0')
+			b.WriteByte(val)
+			i += 3
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func mountPointCovers(mountPoint, target string) bool {
+	mp := filepath.Clean(mountPoint)
+	tgt := filepath.Clean(target)
+	if mp == "/" {
+		return true
+	}
+	return tgt == mp || strings.HasPrefix(tgt, mp+"/")
+}
+
+func parseGHCRImage(image string) (repo string, targetTag string, isGHCR bool) {
+	trimmed := strings.TrimSpace(image)
+	if trimmed == "" {
+		return defaultImageRepo, "latest", true
+	}
+	if at := strings.IndexByte(trimmed, '@'); at >= 0 {
+		trimmed = trimmed[:at]
+	}
+	lower := strings.ToLower(trimmed)
+	if !strings.HasPrefix(lower, "ghcr.io/") {
+		return "", "", false
+	}
+	rest := trimmed[len("ghcr.io/"):]
+	tag := "latest"
+	if colon := strings.LastIndexByte(rest, ':'); colon >= 0 {
+		if slash := strings.LastIndexByte(rest, '/'); colon > slash {
+			candTag := rest[colon+1:]
+			rest = rest[:colon]
+			if ociTagRe.MatchString(candTag) {
+				tag = candTag
+			}
+		}
+	}
+	repo = strings.ToLower(strings.Trim(rest, "/"))
+	if !ghcrRepoRe.MatchString(repo) {
+		return "", "", false
+	}
+	return repo, tag, true
+}
+
+func containerPageURLForImage(image string) string {
+	repo, _, isGHCR := parseGHCRImage(image)
+	if !isGHCR || repo == "" || repo == defaultImageRepo {
+		return defaultContainerPageURL
+	}
+	if parts := strings.Split(repo, "/"); len(parts) == 2 {
+		return fmt.Sprintf("https://github.com/%s/pkgs/container/%s", parts[0], parts[1])
+	}
+	return defaultContainerPageURL
+}
 
 type UpgradeCommandOption struct {
 	Mode        string `json:"mode"`
@@ -130,33 +206,49 @@ func detectDeploymentWith(dataDir string, p deployEnvProbe) DeploymentInfo {
 		if raw, err := p.readFile("/proc/self/mountinfo"); err == nil {
 			dataMountType = "ephemeral"
 			dataMounted = false
+			bestMountPoint := ""
+			bestMountRoot := ""
+			bestFSType := ""
 			for _, line := range strings.Split(string(raw), "\n") {
 				fields := strings.Fields(line)
 				if len(fields) < 5 {
 					continue
 				}
-				mountRoot := fields[3]
-				mountPoint := fields[4]
+				mountRoot := unescapeMountInfoPath(fields[3])
+				mountPoint := filepath.Clean(unescapeMountInfoPath(fields[4]))
+				fsType := ""
+				for idx := 5; idx < len(fields); idx++ {
+					if fields[idx] == "-" && idx+1 < len(fields) {
+						fsType = strings.ToLower(fields[idx+1])
+						break
+					}
+				}
 				if mountPoint == "/migration-data" {
 					hasMigrationMount = true
 				}
-				if mountPoint == cleanDataDir || mountPoint == "/var/lib/ecs-controller" {
-					dataMounted = true
-					if idx := strings.Index(mountRoot, "/docker/volumes/"); idx >= 0 {
-						rest := mountRoot[idx+len("/docker/volumes/"):]
-						if slash := strings.IndexByte(rest, '/'); slash > 0 {
-							cand := rest[:slash]
-							if safeVolumeNameRe.MatchString(cand) {
-								volumeName = cand
-								dataMountType = "named_volume"
-								if strings.Contains(cand, "_controller_data") {
-									composeVolumeHint = true
-								}
+				if mountPointCovers(mountPoint, cleanDataDir) && len(mountPoint) >= len(bestMountPoint) {
+					bestMountPoint = mountPoint
+					bestMountRoot = mountRoot
+					bestFSType = fsType
+				}
+			}
+			if bestMountPoint != "" && bestMountPoint != "/" && bestFSType != "tmpfs" && bestFSType != "ramfs" {
+				dataMounted = true
+				if idx := strings.Index(bestMountRoot, "/docker/volumes/"); idx >= 0 {
+					rest := bestMountRoot[idx+len("/docker/volumes/"):]
+					if slash := strings.IndexByte(rest, '/'); slash > 0 {
+						cand := rest[:slash]
+						if safeVolumeNameRe.MatchString(cand) {
+							volumeName = cand
+							dataMountType = "named_volume"
+							if strings.Contains(cand, "_controller_data") {
+								composeVolumeHint = true
 							}
 						}
-					} else {
-						dataMountType = "bind_mount"
 					}
+				}
+				if dataMountType != "named_volume" {
+					dataMountType = "bind_mount"
 				}
 			}
 		}
@@ -331,7 +423,7 @@ docker image prune -f`, image, volForRun, image),
 		VolumeName:       volumeName,
 		Evidence:         evidence,
 		Image:            image,
-		ContainerPageURL: defaultContainerPageURL,
+		ContainerPageURL: containerPageURLForImage(image),
 		Commands:         ordered,
 	}
 }
@@ -354,7 +446,7 @@ func (s *Server) releaseHTTPClient() *http.Client {
 	if s != nil && s.ReleaseHTTPClient != nil {
 		return s.ReleaseHTTPClient
 	}
-	return &http.Client{Timeout: 6 * time.Second}
+	return app.NewSafeHTTPClient(6*time.Second, false)
 }
 
 func normalizeCurrentImageTag(version, commit string) (tag string, shortSHA string, localDev bool) {
@@ -394,7 +486,7 @@ func (s *Server) getReleaseStatus(ctx context.Context, fetchNow, force bool) Rel
 		LocalDev:         localDev,
 		CurrentVersion:   curVer,
 		CurrentCommit:    curCommit,
-		ContainerPageURL: defaultContainerPageURL,
+		ContainerPageURL: containerPageURLForImage(image),
 		Image:            image,
 		Source:           "none",
 	}
@@ -446,7 +538,7 @@ func (s *Server) fetchReleaseStatus(ctx context.Context, curVer, curCommit, curT
 		LocalDev:         localDev,
 		CurrentVersion:   curVer,
 		CurrentCommit:    curCommit,
-		ContainerPageURL: defaultContainerPageURL,
+		ContainerPageURL: containerPageURLForImage(image),
 		Image:            image,
 		Source:           "none",
 	}
@@ -455,18 +547,21 @@ func (s *Server) fetchReleaseStatus(ctx context.Context, curVer, curCommit, curT
 	var errs []string
 
 	// Channel 1: GHCR OCI Registry v2 manifest digest check (zero GitHub API rate-limit!).
+	// Skip cleanly when ECS_IMAGE points at a non-GHCR custom registry.
 	ghcrVerified := false
 	ghcrHasUpdate := false
-	latestDigest, currentDigest, ghcrErr := s.queryGHCRDigests(ctx, client, curTag)
-	if ghcrErr == nil && latestDigest != "" {
-		res.LatestDigest = latestDigest
-		res.Source = "ghcr"
-		if currentDigest != "" {
-			ghcrVerified = true
-			ghcrHasUpdate = latestDigest != currentDigest
+	if ghcrRepo, targetTag, isGHCR := parseGHCRImage(image); isGHCR {
+		latestDigest, currentDigest, ghcrErr := s.queryGHCRDigests(ctx, client, ghcrRepo, targetTag, curTag)
+		if ghcrErr == nil && latestDigest != "" {
+			res.LatestDigest = latestDigest
+			res.Source = "ghcr"
+			if currentDigest != "" {
+				ghcrVerified = true
+				ghcrHasUpdate = latestDigest != currentDigest
+			}
+		} else if ghcrErr != nil {
+			errs = append(errs, "GHCR: "+ghcrErr.Error())
 		}
-	} else if ghcrErr != nil {
-		errs = append(errs, "GHCR: "+ghcrErr.Error())
 	}
 
 	// Channel 2: GitHub Actions latest successful "CI & Docker Image" run on main (provides sha tag + Chinese changelog).
@@ -514,11 +609,17 @@ func (s *Server) fetchReleaseStatus(ctx context.Context, curVer, curCommit, curT
 	return res
 }
 
-func (s *Server) queryGHCRDigests(ctx context.Context, client *http.Client, currentTag string) (latestDigest, currentDigest string, err error) {
+func (s *Server) queryGHCRDigests(ctx context.Context, client *http.Client, imageRepo, targetTag, currentTag string) (latestDigest, currentDigest string, err error) {
+	if imageRepo == "" {
+		imageRepo = defaultImageRepo
+	}
+	if targetTag == "" {
+		targetTag = "latest"
+	}
 	reqCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 
-	tokReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, s.ghcrBase()+"/token?scope=repository:"+defaultImageRepo+":pull", nil)
+	tokReq, err := http.NewRequestWithContext(reqCtx, http.MethodGet, s.ghcrBase()+"/token?scope=repository:"+imageRepo+":pull", nil)
 	if err != nil {
 		return "", "", err
 	}
@@ -534,12 +635,12 @@ func (s *Server) queryGHCRDigests(ctx context.Context, client *http.Client, curr
 	var tokBody struct {
 		Token string `json:"token"`
 	}
-	if err := json.NewDecoder(tokResp.Body).Decode(&tokBody); err != nil || tokBody.Token == "" {
+	if err := json.NewDecoder(io.LimitReader(tokResp.Body, 1<<20)).Decode(&tokBody); err != nil || tokBody.Token == "" {
 		return "", "", fmt.Errorf("invalid ghcr token")
 	}
 
 	headDigest := func(tag string) (string, error) {
-		u := fmt.Sprintf("%s/v2/%s/manifests/%s", s.ghcrBase(), defaultImageRepo, tag)
+		u := fmt.Sprintf("%s/v2/%s/manifests/%s", s.ghcrBase(), imageRepo, tag)
 		req, err := http.NewRequestWithContext(reqCtx, http.MethodHead, u, nil)
 		if err != nil {
 			return "", err
@@ -558,7 +659,7 @@ func (s *Server) queryGHCRDigests(ctx context.Context, client *http.Client, curr
 		return strings.TrimSpace(resp.Header.Get("Docker-Content-Digest")), nil
 	}
 
-	latestDigest, err = headDigest("latest")
+	latestDigest, err = headDigest(targetTag)
 	if err != nil || latestDigest == "" {
 		if err == nil {
 			err = fmt.Errorf("empty latest digest")
@@ -602,7 +703,7 @@ func (s *Server) queryLatestContainerCIRun(ctx context.Context, client *http.Cli
 			} `json:"head_commit"`
 		} `json:"workflow_runs"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
 		return "", "", "", err
 	}
 	if len(body.WorkflowRuns) == 0 {

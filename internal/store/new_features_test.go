@@ -482,6 +482,7 @@ func TestLogRedactionProbeNaNGuardFallbackIPPasskeyCapAndBackupLogo(t *testing.T
 	}
 
 	// 7. RestoreSnapshot resets unsafe app_logo_url to empty string.
+	_ = st.SetAdminPassword("admin-logo-pass")
 	_ = st.SetSetting("app_logo_url", "javascript:alert(1)")
 	snap := filepath.Join(t.TempDir(), "malicious-logo.sqlite")
 	if err := st.Snapshot(snap); err != nil {

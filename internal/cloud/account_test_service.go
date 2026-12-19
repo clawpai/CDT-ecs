@@ -124,8 +124,8 @@ func (s *Service) TestAccount(parent context.Context, region, siteType string) A
 	bss := s.WithSite(siteType).BSS
 	billingNow := app.BillingNow(time.Now())
 	cycle := billingNow.Format("2006-01")
+	cmsClient, cmsErr := s.cmsClient(region)
 	probes := []probe{
-		{index: 1, client: s.CMS, action: "DescribeMetricList", params: metricParams},
 		{index: 2, client: s.CDT, action: "ListCdtInternetTraffic"},
 		{index: 3, client: s.EIP, action: "DescribeEipAddresses", params: map[string]string{"RegionId": region, "PageSize": "1"}},
 		{index: 8, client: s.VPC, action: "CreateVpc", params: map[string]string{"RegionId": region, "CidrBlock": "192.168.0.0/16", "DryRun": "true"}, dryRun: true},
@@ -133,6 +133,11 @@ func (s *Service) TestAccount(parent context.Context, region, siteType string) A
 		{index: 12, client: bss, action: "QueryBillOverview", params: map[string]string{"BillingCycle": cycle}},
 		{index: 13, client: bss, action: "DescribeInstanceBill", params: map[string]string{"BillingCycle": cycle, "Granularity": "MONTHLY", "MaxResults": "1"}},
 		{index: 14, client: bss, action: "DescribeSplitItemBill", params: map[string]string{"BillingCycle": cycle, "BillingDate": billingNow.Format("2006-01-02"), "Granularity": "DAILY", "MaxResults": "1"}},
+	}
+	if cmsErr != nil {
+		applyPermissionError(&checks[1], cmsErr)
+	} else {
+		probes = append([]probe{{index: 1, client: cmsClient, action: "DescribeMetricList", params: metricParams}}, probes...)
 	}
 	for i, action := range []string{"StartInstance", "StopInstance", "DeleteInstance"} {
 		index := 4 + i
@@ -197,8 +202,14 @@ func (s *Service) TestAccount(parent context.Context, region, siteType string) A
 	missing, pending := 0, 0
 	result.Success = true
 	for _, check := range checks {
-		if check.Required && check.Status != "ok" {
-			result.Success = false
+		if check.Required {
+			if check.ID == "ecs_start" || check.ID == "ecs_stop" {
+				if check.Status != "ok" && check.Status != "unchecked" {
+					result.Success = false
+				}
+			} else if check.Status != "ok" {
+				result.Success = false
+			}
 		}
 		if check.Status == "missing" {
 			missing++

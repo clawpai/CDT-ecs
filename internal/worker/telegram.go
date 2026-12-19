@@ -184,7 +184,7 @@ func (w *Worker) handleTelegramCallback(ctx context.Context, client *notify.Tele
 	case "home":
 		return edit(w.telegramHome(), w.mainKeyboard())
 	case "help":
-		return edit("📘 使用说明\n\n支持命令：\n/traffic · 查看账号流量总览\n/instances · 管理与启停实例（含保留旧 EIP 释放/回退）\n/rotations · 查看编排组与一键换班/预算评估\n/billing · 查看余额、本月消费与官方抹零\n/orphans · 扫描云端闲置 EIP/云盘/快照并二次确认清理\n/probe · 查看本地 60s 探针流量与主机 CPU/内存及一键校准\n\n危险操作均需二次确认，保障云端资源安全。", w.mainKeyboard())
+		return edit("📘 使用说明\n\n支持命令：\n/traffic · 查看账号流量总览\n/instances · 管理与启停实例（含保留旧 EIP 释放/回退）\n/rotations · 查看编排组与一键换班/预算评估\n/billing · 查看余额、本月消费与账单明细\n/orphans · 扫描云端闲置 EIP/云盘/快照并二次确认清理\n/probe · 查看本地 15s 探针流量与主机 CPU/内存及一键校准\n\n危险操作均需二次确认，保障云端资源安全。", w.mainKeyboard())
 	case "orphans":
 		body, kb := w.telegramOrphans(ctx, userID, chatID)
 		return edit(body, kb)
@@ -249,6 +249,9 @@ func (w *Worker) handleTelegramCallback(ctx context.Context, client *notify.Tele
 	case "eiprel":
 		id := int64AtDefault(data, 2, 0)
 		page := maxInt(1, intValueAt(data, 3))
+		if id <= 0 {
+			return edit("❌ 无效的实例 ID。", w.mainKeyboard())
+		}
 		if _, err := w.ReleaseRetainedOldEIP(ctx, id, false); err != nil {
 			return edit("❌ 释放旧 EIP 失败："+err.Error(), w.instanceKeyboard(id, page))
 		}
@@ -256,6 +259,9 @@ func (w *Worker) handleTelegramCallback(ctx context.Context, client *notify.Tele
 	case "eiprb":
 		id := int64AtDefault(data, 2, 0)
 		page := maxInt(1, intValueAt(data, 3))
+		if id <= 0 {
+			return edit("❌ 无效的实例 ID。", w.mainKeyboard())
+		}
 		if _, err := w.RollbackEIPReplacement(ctx, id, false); err != nil {
 			return edit("❌ 回退旧 EIP 失败："+err.Error(), w.instanceKeyboard(id, page))
 		}
@@ -334,6 +340,10 @@ func (w *Worker) handleTelegramCallback(ctx context.Context, client *notify.Tele
 			w.Store.ActionMu.Unlock()
 			return edit("❌ 实例不存在。", w.mainKeyboard())
 		}
+		if a.CloudPresence == "missing" || a.InstanceStatus == "Releasing" || w.Store.AccountHasCriticalEIPSwitch(a.ID) {
+			w.Store.ActionMu.Unlock()
+			return edit("❌ 实例当前处于缺失、释放或换 IP 锁定状态，暂不支持解除软熔断。", w.instanceKeyboard(id, page))
+		}
 		cli := w.clientForAccount(*a)
 		if cli == nil {
 			w.Store.ActionMu.Unlock()
@@ -364,25 +374,37 @@ func (w *Worker) handleTelegramCallback(ctx context.Context, client *notify.Tele
 		page := maxInt(1, intValueAt(data, 2))
 		return edit(w.telegramInstances(page), w.instancesKeyboard(page))
 	case "inst":
-		id := int64(intValueAt(data, 2))
+		id := int64AtDefault(data, 2, 0)
+		if id <= 0 {
+			return edit("❌ 无效的实例 ID。", w.mainKeyboard())
+		}
 		return edit(w.telegramInstance(id), w.instanceKeyboard(id, maxInt(1, intValueAt(data, 3))))
 	case "refresh":
-		id := int64(intValueAt(data, 2))
+		id := int64AtDefault(data, 2, 0)
 		page := maxInt(1, intValueAt(data, 3))
+		if id <= 0 {
+			return edit("❌ 无效的实例 ID。", w.mainKeyboard())
+		}
 		if err := w.refreshTelegramAccount(ctx, id); err != nil {
 			return edit("❌ 刷新失败："+err.Error(), w.instanceKeyboard(id, page))
 		}
 		return edit(w.telegramInstance(id), w.instanceKeyboard(id, page))
 	case "start", "stop", "reboot":
-		id := int64(intValueAt(data, 2))
+		id := int64AtDefault(data, 2, 0)
 		page := maxInt(1, intValueAt(data, 3))
+		if id <= 0 {
+			return edit("❌ 无效的实例 ID。", w.mainKeyboard())
+		}
 		if err := w.controlTelegramAccount(ctx, id, action); err != nil {
 			return edit("❌ "+actionLabel(action)+"失败："+err.Error(), w.instanceKeyboard(id, page))
 		}
 		return edit("✅ "+actionLabel(action)+"指令已提交。", w.instanceKeyboard(id, page))
 	case "release":
-		id := int64(intValueAt(data, 2))
+		id := int64AtDefault(data, 2, 0)
 		page := maxInt(1, intValueAt(data, 3))
+		if id <= 0 {
+			return edit("❌ 无效的实例 ID。", w.mainKeyboard())
+		}
 		if _, err := w.Store.Account(id, false); err != nil {
 			return edit("❌ 实例不存在或已被清理。", w.mainKeyboard())
 		}
@@ -408,10 +430,20 @@ func (w *Worker) handleTelegramCallback(ctx context.Context, client *notify.Tele
 		}
 		return edit("🗑️ 释放指令已提交\n\n后台队列会继续回收 ECS、EIP 和 DDNS。", w.mainKeyboard())
 	case "cancel":
+		msg := "已取消操作。"
 		if len(data) >= 3 {
-			_, _ = w.Store.UseTelegramActionToken(data[2], userID, chatID)
+			if rec, _ := w.Store.UseTelegramActionToken(data[2], userID, chatID); rec != nil {
+				switch rec.Action {
+				case "release":
+					msg = "已取消释放操作。"
+				case "orphan_clean", "orphan_ask":
+					msg = "已取消清理操作。"
+				case "swap_eip":
+					msg = "已取消更换 EIP 操作。"
+				}
+			}
 		}
-		return edit("已取消释放操作。", w.mainKeyboard())
+		return edit(msg, w.mainKeyboard())
 	default:
 		return nil
 	}
@@ -490,6 +522,10 @@ func (w *Worker) telegramTraffic(ctx context.Context) string {
 		if key == "" {
 			key = group.AccessKeyID + "|" + group.RegionID
 		}
+		limit := w.Store.PoolLimit(app.Account{GroupKey: group.GroupKey, MaxTraffic: group.MaxTraffic})
+		if limit <= 0 {
+			limit = group.MaxTraffic
+		}
 		instanceTraffic := instanceUsed[key]
 		cdtTraffic, hasCDT := cdtUsed[key]
 		percentTraffic := instanceTraffic
@@ -497,8 +533,8 @@ func (w *Worker) telegramTraffic(ctx context.Context) string {
 			percentTraffic = cdtTraffic
 		}
 		percent := 0.0
-		if group.MaxTraffic > 0 {
-			percent = percentTraffic / group.MaxTraffic * 100
+		if limit > 0 {
+			percent = percentTraffic / limit * 100
 		}
 		status := "正常"
 		if percent >= 100 {
@@ -508,30 +544,32 @@ func (w *Worker) telegramTraffic(ctx context.Context) string {
 		}
 		cdtLine := "📡 CDT 流量：暂不可用"
 		if hasCDT {
-			cdtLine = fmt.Sprintf("📡 CDT 流量：%.2f GB / %.2f GB", cdtTraffic, group.MaxTraffic)
+			cdtLine = fmt.Sprintf("📡 CDT 流量：%.2f GB / %.2f GB", cdtTraffic, limit)
 		}
 		instanceLine := "🖥️ 实例流量：暂不可用"
 		if instanceAvailable[key] {
-			instanceLine = fmt.Sprintf("🖥️ 实例流量：%.2f GB / %.2f GB", instanceTraffic, group.MaxTraffic)
+			instanceLine = fmt.Sprintf("🖥️ 实例流量：%.2f GB / %.2f GB", instanceTraffic, limit)
 		}
 		lines = append(lines, "", "👤 "+firstNonEmpty(group.Remark, "未命名账号"), "📍 "+group.RegionID, cdtLine, instanceLine, fmt.Sprintf("📈 使用率：%.0f%%（取两者较高值）", percent), statusIconForTraffic(status)+" "+status)
 		if w.Store.GetSetting("enable_billing", "0") == "1" {
 			scopeKey := app.BillingScopeKey(group.AccessKeyID, group.SiteType)
 			cycle := app.BillingNow(time.Now()).Format("2006-01")
-			currency := map[bool]string{true: "USD", false: "CNY"}[app.NormalizeSiteType(group.SiteType) == "international"]
-			bal, hasBal := 0.0, false
-			cost, hasCost := 0.0, false
-			if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "balance", "", 24*time.Hour); ok {
-				bal, hasBal = numberValue(cached["balance"]), true
-				if c := stringValue(cached["currency"]); c != "" {
-					currency = c
-				}
+			defaultCurr := map[bool]string{true: "USD", false: "CNY"}[app.NormalizeSiteType(group.SiteType) == "international"]
+			balText := "--"
+			costText := "--"
+			hasBal, hasCost := false, false
+			if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "balance", "", 24*time.Hour); ok && cached["balance"] != nil {
+				balCurrency := firstNonEmpty(stringValue(cached["currency"]), defaultCurr)
+				balText = fmt.Sprintf("%.2f %s", numberValue(cached["balance"]), balCurrency)
+				hasBal = true
 			}
-			if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "bill_overview", cycle, 24*time.Hour); ok {
-				cost, hasCost = numberValue(cached["monthly_cost"]), true
+			if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "bill_overview", cycle, 24*time.Hour); ok && ValidBillingOverviewCache(cached, group.SiteType) {
+				costCurrency := firstNonEmpty(stringValue(cached["cost_currency"]), stringValue(cached["currency"]), defaultCurr)
+				costText = fmt.Sprintf("%.3f %s", numberValue(cached["monthly_cost"]), costCurrency)
+				hasCost = true
 			}
 			if hasBal || hasCost {
-				lines = append(lines, fmt.Sprintf("💰 余额：%.2f %s  ·  本月：%.3f %s", bal, currency, cost, currency))
+				lines = append(lines, fmt.Sprintf("💰 余额：%s  ·  本月：%s", balText, costText))
 			}
 		}
 	}
@@ -543,6 +581,9 @@ func (w *Worker) telegramCDTTraffic(ctx context.Context, groups []app.AccountGro
 	cycle := app.BillingNow(now).Format("2006-01")
 	for _, group := range groups {
 		key := group.GroupKey
+		if key == "" {
+			key = group.AccessKeyID + "|" + group.RegionID
+		}
 		var account *app.Account
 		for i := range accounts {
 			if accounts[i].CloudPresence != "missing" && (accounts[i].GroupKey == key || (accounts[i].AccessKeyID == group.AccessKeyID && accounts[i].RegionID == group.RegionID)) {
@@ -550,23 +591,48 @@ func (w *Worker) telegramCDTTraffic(ctx context.Context, groups []app.AccountGro
 				break
 			}
 		}
-		if account == nil {
-			continue
+		cdtScope := group.PoolID()
+		if cdtScope == "" && account != nil {
+			cdtScope = w.Store.PoolKeyForAccount(*account)
 		}
-		if cached, ok := w.Store.GetBillingCache(account.ID, "cdt_traffic", cycle, 5*time.Minute); ok {
-			result[key] = numberValue(cached["traffic"])
-			continue
+		if cdtScope != "" {
+			if cached, ok := w.Store.GetSharedBillingCache(cdtScope, "cdt_traffic", cycle, 5*time.Minute); ok {
+				if n, valid := cacheTraffic(cached); valid {
+					result[key] = n
+					continue
+				}
+			}
 		}
-		client := w.clientForAccount(*account)
+		if account != nil {
+			if cached, ok := w.Store.GetBillingCache(account.ID, "cdt_traffic", cycle, 5*time.Minute); ok {
+				if n, valid := cacheTraffic(cached); valid {
+					result[key] = n
+					continue
+				}
+			}
+		}
+		var client cloud.Client
+		if account != nil {
+			client = w.clientForAccount(*account)
+		} else if w.CloudFactory != nil && group.AccessKeyID != "" && group.AccessKeySecret != "" {
+			client = w.CloudFactory(group)
+		} else if w.Cloud != nil && group.AccessKeyID != "" {
+			client = w.Cloud
+		}
 		if client == nil {
 			continue
 		}
 		traffic, err := client.GetTraffic(ctx, group.RegionID)
-		if err != nil {
+		if err != nil || !validTraffic(traffic) {
 			continue
 		}
 		result[key] = traffic
-		_ = w.Store.SetBillingCache(account.ID, "cdt_traffic", cycle, map[string]any{"traffic": traffic})
+		if cdtScope != "" {
+			_ = w.Store.SetSharedBillingCache(cdtScope, "cdt_traffic", cycle, map[string]any{"traffic": traffic})
+		}
+		if account != nil {
+			_ = w.Store.SetBillingCache(account.ID, "cdt_traffic", cycle, map[string]any{"traffic": traffic})
+		}
 	}
 	return result
 }
@@ -666,7 +732,7 @@ func (w *Worker) refreshTelegramAccount(ctx context.Context, id int64) error {
 		return err
 	}
 	a.InstanceStatus, a.PublicIP, a.PrivateIP, a.InstanceType, a.UpdatedAt, a.HealthStatus = instance.Status, instance.PublicIP, instance.PrivateIP, instance.InstanceType, time.Now().Unix(), "ok"
-	if a.PublicIPMode == "eip" && a.EIPAddress != "" {
+	if a.PublicIPMode == "eip" && a.EIPAddress != "" && (instance.PublicIP == "" || a.SoftBreakerState == "eip_unbound") {
 		a.PublicIP = a.EIPAddress
 	}
 	now := time.Now()
@@ -677,14 +743,28 @@ func (w *Worker) refreshTelegramAccount(ctx context.Context, id int64) error {
 	}
 	a.TrafficBillingMonth = month
 	traffic, trafficStatus, trafficMessage, trafficErr := w.refreshTraffic(ctx, client, *a, now)
+	stoppedNoData := false
+	if trafficErr != nil && cloud.IsMetricNoDataError(trafficErr) && a.InstanceStatus == "Stopped" {
+		if ledger, lErr := w.Store.InstanceTrafficUsage(a.ID, a.InstanceID, month); lErr == nil {
+			traffic = ledger.TrafficBytes / (1 << 30)
+			trafficStatus = "ok"
+			trafficMessage = ""
+			trafficErr = nil
+			stoppedNoData = true
+		}
+	}
 	if trafficErr == nil {
 		a.TrafficUsed = traffic
 		a.TrafficAPIStatus = trafficStatus
 		a.TrafficAPIMessage = trafficMessage
+		if a.ProtectionSuspended {
+			a.ProtectionNotifiedAt = 0
+		}
 		a.ProtectionSuspended = false
 		a.ProtectionSuspendReason = ""
-		a.ProtectionNotifiedAt = 0
-		_ = w.Store.AddTrafficHistory(a.ID, traffic, now)
+		if !stoppedNoData {
+			_ = w.Store.AddTrafficHistory(a.ID, traffic, now)
+		}
 	} else {
 		a.TrafficAPIStatus = "error"
 		a.TrafficAPIMessage = cmsTrafficErrorMessage(trafficErr)
@@ -828,12 +908,17 @@ func (w *Worker) enqueueTelegramDelete(id int64) error {
 	if w.DryRun() {
 		return fmt.Errorf("当前处于模拟演练模式 (Dry-Run)，已禁止释放实例")
 	}
+	w.Store.ActionMu.Lock()
+	defer w.Store.ActionMu.Unlock()
 	a, err := w.Store.Account(id, false)
 	if err != nil {
 		return fmt.Errorf("实例不存在")
 	}
 	if a.CloudPresence == "missing" {
 		return fmt.Errorf("云端实例不存在，系统将自动归档本地记录")
+	}
+	if w.Store.AccountHasCriticalEIPSwitch(a.ID) {
+		return fmt.Errorf("实例正在更换公网 IP，请等待完成后再释放")
 	}
 	if a.InstanceStatus == "Releasing" {
 		return nil
@@ -1182,23 +1267,25 @@ func (w *Worker) telegramBilling() string {
 		}
 		seen[id] = true
 		scopeKey := app.BillingScopeKey(g.AccessKeyID, g.SiteType)
-		currency := map[bool]string{true: "USD", false: "CNY"}[app.NormalizeSiteType(g.SiteType) == "international"]
+		defaultCurr := map[bool]string{true: "USD", false: "CNY"}[app.NormalizeSiteType(g.SiteType) == "international"]
+		balCurrency := defaultCurr
+		costCurrency := defaultCurr
 		balText := "待获取"
-		if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "balance", "", 24*time.Hour); ok {
+		if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "balance", "", 24*time.Hour); ok && cached["balance"] != nil {
 			if c := stringValue(cached["currency"]); c != "" {
-				currency = c
+				balCurrency = c
 			}
-			balText = fmt.Sprintf("%.2f %s", numberValue(cached["balance"]), currency)
+			balText = fmt.Sprintf("%.2f %s", numberValue(cached["balance"]), balCurrency)
 		}
 		spendText := "待获取"
 		extra := ""
-		if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "bill_overview", cycle, 24*time.Hour); ok && cached["monthly_cost"] != nil {
-			sum := summaryFromBillingCache(cached)
+		if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "bill_overview", cycle, 24*time.Hour); ok && ValidBillingOverviewCache(cached, g.SiteType) {
+			sum := SummaryFromBillingCacheForSite(cached, g.SiteType)
 			if sum != nil {
 				if sum.Currency != "" {
-					currency = sum.Currency
+					costCurrency = sum.Currency
 				}
-				spendText = fmt.Sprintf("%.3f %s", sum.PretaxAmount, currency)
+				spendText = fmt.Sprintf("%.3f %s", sum.PretaxAmount, costCurrency)
 				if sum.RoundDownDiscount != 0 {
 					extra += fmt.Sprintf(" · 抹零 %.4f", sum.RoundDownDiscount)
 				}
@@ -1209,7 +1296,7 @@ func (w *Worker) telegramBilling() string {
 		}
 		budgetLine := ""
 		if g.MonthlyBudgetLimit > 0 {
-			budgetLine = fmt.Sprintf("（预算上限 %.2f %s）", g.MonthlyBudgetLimit, currency)
+			budgetLine = fmt.Sprintf("（预算上限 %.2f %s）", g.MonthlyBudgetLimit, costCurrency)
 		}
 		lines = append(lines, "", "👤 "+firstNonEmpty(g.Remark, g.AccessKeyID), fmt.Sprintf("余额：%s", balText), fmt.Sprintf("本月：%s%s%s", spendText, extra, budgetLine))
 	}

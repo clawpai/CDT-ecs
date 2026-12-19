@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -54,11 +55,20 @@ func main() {
 	w := &worker.Worker{AsyncNotifications: true, Store: st, Cloud: client, CloudFactory: func(group app.AccountGroup) cloud.Client {
 		return cloud.NewRPCService(group.AccessKeyID, group.AccessKeySecret, group.RegionID)
 	}, Log: log.Default()}
-	go srv.RunBackups(ctx)
-	go w.Run(ctx)
-	go w.Monitor(ctx, time.Duration(numberEnv("ECS_MONITOR_INTERVAL", 60))*time.Second)
-	go w.TelegramControl(ctx)
-	go w.Background(ctx)
+	var wg sync.WaitGroup
+	startBg := func(fn func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn()
+		}()
+	}
+	monitorInterval := time.Duration(numberEnv("ECS_MONITOR_INTERVAL", 60)) * time.Second
+	startBg(func() { srv.RunBackups(ctx) })
+	startBg(func() { w.Run(ctx) })
+	startBg(func() { w.Monitor(ctx, monitorInterval) })
+	startBg(func() { w.TelegramControl(ctx) })
+	startBg(func() { w.Background(ctx) })
 
 	addr := env("ECS_HTTP_ADDR", ":8080")
 	httpServer := &http.Server{
@@ -70,7 +80,9 @@ func main() {
 		IdleTimeout:       120 * time.Second,
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
 	}
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -78,7 +90,30 @@ func main() {
 	}()
 	log.Printf("ecs-controller listening on %s (version=%s)", addr, app.Version)
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		stop()
+		<-shutdownDone
+		waitWorkers(&wg, 10*time.Second)
+		_ = st.Close()
 		log.Fatal(err)
+	}
+	<-shutdownDone
+	waitWorkers(&wg, 10*time.Second)
+}
+
+func waitWorkers(wg *sync.WaitGroup, timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		log.Printf("graceful shutdown timed out after %s waiting for background workers", timeout)
+		return false
 	}
 }
 

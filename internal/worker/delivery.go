@@ -306,12 +306,21 @@ func (w *Worker) flush(ctx context.Context, key string, dest map[string]notify.E
 var deliveryWake = make(chan struct{}, 1)
 
 func (w *Worker) Background(ctx context.Context) {
-	go w.processOutbox(ctx)
-	go w.watchTrafficStops(ctx)
-	go w.watchHighSamples(ctx)
-	go w.watchEIPReplacements(ctx)
-	go w.watchAwaitingRotations(ctx)
-	go w.watchRotationHealth(ctx)
+	var wg sync.WaitGroup
+	spawn := func(fn func(context.Context)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn(ctx)
+		}()
+	}
+	spawn(w.processOutbox)
+	spawn(w.watchTrafficStops)
+	spawn(w.watchHighSamples)
+	spawn(w.watchEIPReplacements)
+	spawn(w.watchAwaitingRotations)
+	spawn(w.watchRotationHealth)
+	defer wg.Wait()
 	ticker := time.NewTicker(time.Minute)
 	defer ticker.Stop()
 	for {
@@ -332,6 +341,12 @@ func (w *Worker) processOutbox(ctx context.Context) {
 			return
 		case <-ticker.C:
 		case <-deliveryWake:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if w.Store == nil {
+			continue
 		}
 		w.flush(ctx, "", targets(notify.ConfigFromSettings(w.Store.Settings(), w.Store.OpenSecret), w.Store.GetSetting("tg_extra", "")))
 	}

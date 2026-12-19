@@ -5,7 +5,6 @@ go 1.26
 require (
 	github.com/aws/aws-sdk-go-v2 v1.39.6
 	github.com/go-webauthn/webauthn v0.17.4
-	github.com/libdns/alidns v1.0.7
 	github.com/libdns/huaweicloud v1.0.1
 	github.com/libdns/libdns v1.1.1
 	github.com/libdns/tencentcloud v1.4.3

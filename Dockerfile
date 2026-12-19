@@ -39,7 +39,7 @@ COPY --from=builder --chown=root:root /out/entrypoint-go.sh /entrypoint-go.sh
 RUN ln -sf /app/ecs-controller /usr/local/bin/ecs-controller
 
 ENV TZ=Asia/Shanghai \
-    GOMEMLIMIT=44MiB \
+    GOMEMLIMIT=192MiB \
     GOGC=75 \
     ECS_APP_DIR=/app \
     ECS_DATA_DIR=/var/lib/ecs-controller \

@@ -95,6 +95,9 @@ func TestDetectDeploymentModesAndMountSafety(t *testing.T) {
 }
 
 func TestReleaseCheckDualChannelGHCRAndGitHub(t *testing.T) {
+	app.SetAllowLoopbackForTest(true)
+	t.Cleanup(func() { app.SetAllowLoopbackForTest(false) })
+
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

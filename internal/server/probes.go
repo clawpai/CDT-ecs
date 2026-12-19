@@ -119,6 +119,8 @@ func (s *Server) handleProbeInstallScript(w http.ResponseWriter, r *http.Request
 
 const probeInstallScriptTemplate = `#!/bin/sh
 set -eu
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
 
 ENDPOINT='__DEFAULT_ENDPOINT__'
 TOKEN='__DEFAULT_TOKEN__'
@@ -144,7 +146,44 @@ TICK_BIN="/usr/local/bin/ecs-traffic-probe-tick"
 STATE_DIR="/var/lib/ecs-traffic-probe"
 ENV_FILE="/etc/ecs-traffic-probe.env"
 VNSTAT_BAK="/etc/vnstat.conf.ecsbkp"
-LOCK_DIR="/tmp/ecs-traffic-probe.lock"
+RUN_LOCK_ROOT="/run/ecs-traffic-probe"
+RUN_LOCK_DIR="${RUN_LOCK_ROOT}/lock"
+
+wget_once() {
+  if wget --help 2>&1 | grep -q -- '--tries'; then
+    wget -q -O - -T 10 -t 1 "$@"
+  else
+    wget -q -O - -T 10 "$@"
+  fi
+}
+
+http_get() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS -m 10 -H "Authorization: Bearer ${2}" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget_once --header="Authorization: Bearer ${2}" "$1"
+  else
+    return 127
+  fi
+}
+
+http_post() {
+  if command -v curl >/dev/null 2>&1; then
+    if [ -n "${3:-}" ]; then
+      curl -fsS -m 10 -X POST "$1" -H "Authorization: Bearer ${2}" -H "Content-Type: application/json" -d "$3"
+    else
+      curl -fsS -m 10 -X POST "$1" -H "Authorization: Bearer ${2}"
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    if [ -n "${3:-}" ]; then
+      wget_once --header="Authorization: Bearer ${2}" --header="Content-Type: application/json" --post-data="$3" "$1"
+    else
+      wget_once --header="Authorization: Bearer ${2}" --post-data="" "$1"
+    fi
+  else
+    return 127
+  fi
+}
 
 if [ "$UNINSTALL" -eq 1 ]; then
   if [ -f "$ENV_FILE" ]; then
@@ -158,14 +197,25 @@ if [ "$UNINSTALL" -eq 1 ]; then
     UNINSTALL_URL=$(printf '%s' "$ENDPOINT" | sed 's|/api/probe/report$|/api/probe/uninstall|')
   fi
   USE_TOK="${PROBE_TOKEN:-$TOKEN}"
-  if [ -n "$UNINSTALL_URL" ] && [ -n "$USE_TOK" ] && command -v curl >/dev/null 2>&1; then
-    curl -fsS -m 6 -X POST "$UNINSTALL_URL" -H "Authorization: Bearer ${USE_TOK}" >/dev/null 2>&1 || true
+  if [ -n "$UNINSTALL_URL" ] && [ -n "$USE_TOK" ]; then
+    http_post "$UNINSTALL_URL" "$USE_TOK" "" >/dev/null 2>&1 || true
   fi
 
-  if command -v systemctl >/dev/null 2>&1; then
-    systemctl disable --now ecs-traffic-probe.timer 2>/dev/null || true
-    rm -f /etc/systemd/system/ecs-traffic-probe.service /etc/systemd/system/ecs-traffic-probe.timer
-    rm -rf /etc/systemd/system/vnstat.service.d/ecs-tz.conf 2>/dev/null || true
+  # Remove probe executables first so no new tick can start during teardown.
+  rm -f "$AGENT_BIN" "$TICK_BIN"
+
+  VNSTAT_RESTART=0
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    systemctl disable --now ecs-traffic-probe.timer ecs-traffic-probe.service 2>/dev/null || true
+    systemctl stop ecs-traffic-probe.timer ecs-traffic-probe.service 2>/dev/null || true
+  fi
+  rm -f /etc/systemd/system/ecs-traffic-probe.service /etc/systemd/system/ecs-traffic-probe.timer
+  if [ "$KEEP_VNSTAT" -eq 0 ] && [ -f /etc/systemd/system/vnstat.service.d/ecs-tz.conf ]; then
+    rm -f /etc/systemd/system/vnstat.service.d/ecs-tz.conf
+    rmdir /etc/systemd/system/vnstat.service.d 2>/dev/null || true
+    VNSTAT_RESTART=1
+  fi
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     systemctl daemon-reload 2>/dev/null || true
   fi
   if [ -f /etc/local.d/ecs-traffic-probe.start ]; then
@@ -174,15 +224,48 @@ if [ "$UNINSTALL" -eq 1 ]; then
   if command -v crontab >/dev/null 2>&1; then
     (crontab -l 2>/dev/null | grep -v "ecs-traffic-probe" || true) | crontab - 2>/dev/null || true
   fi
-  if [ "$KEEP_VNSTAT" -eq 0 ] && [ -f "$VNSTAT_BAK" ]; then
-    mv -f "$VNSTAT_BAK" /etc/vnstat.conf || true
-    if command -v systemctl >/dev/null 2>&1; then
-      systemctl restart vnstat 2>/dev/null || true
-    elif command -v rc-service >/dev/null 2>&1; then
-      rc-service vnstatd restart 2>/dev/null || true
+
+  # Stop any in-flight probe tick before cleaning up state and lock directories.
+  INFLIGHT_FOUND=0
+  for _pfile in "$RUN_LOCK_DIR/pid" "$STATE_DIR/lock/pid"; do
+    if [ -f "$_pfile" ]; then
+      _pid=$(cat "$_pfile" 2>/dev/null || true)
+      case "$_pid" in ''|*[!0-9]*) _pid="" ;; esac
+      if [ -n "$_pid" ] && [ "$_pid" != "$$" ] && kill -0 "$_pid" 2>/dev/null; then
+        kill "$_pid" 2>/dev/null || true
+        INFLIGHT_FOUND=1
+      fi
+    fi
+  done
+  if command -v pkill >/dev/null 2>&1; then
+    if pkill -f '/usr/local/bin/ecs-traffic-probe' 2>/dev/null; then
+      INFLIGHT_FOUND=1
     fi
   fi
-  rm -rf "$AGENT_BIN" "$TICK_BIN" "$STATE_DIR" "$ENV_FILE" "$LOCK_DIR"
+  if [ "$INFLIGHT_FOUND" -eq 1 ]; then
+    sleep 1
+  fi
+
+  if [ "$KEEP_VNSTAT" -eq 0 ]; then
+    if [ -f "$VNSTAT_BAK" ]; then
+      mv -f "$VNSTAT_BAK" /etc/vnstat.conf || true
+      VNSTAT_RESTART=1
+    fi
+    if [ -f /etc/conf.d/vnstatd ] && grep -Eq '^export TZ="(Asia/Shanghai|CST-8)"$' /etc/conf.d/vnstatd 2>/dev/null; then
+      (grep -vE '^export TZ="(Asia/Shanghai|CST-8)"$' /etc/conf.d/vnstatd || true) > /etc/conf.d/vnstatd.tmp 2>/dev/null && mv -f /etc/conf.d/vnstatd.tmp /etc/conf.d/vnstatd || rm -f /etc/conf.d/vnstatd.tmp 2>/dev/null || true
+      VNSTAT_RESTART=1
+    fi
+    if [ "$VNSTAT_RESTART" -eq 1 ]; then
+      if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        systemctl restart vnstat 2>/dev/null || true
+      elif command -v rc-service >/dev/null 2>&1; then
+        rc-service vnstatd restart 2>/dev/null || true
+      fi
+    fi
+  fi
+
+  rm -rf "$RUN_LOCK_DIR" "$RUN_LOCK_DIR".stale.* "$STATE_DIR/lock" "$STATE_DIR/lock.stale.*" "$STATE_DIR" "$ENV_FILE"
+  rmdir "$RUN_LOCK_ROOT" 2>/dev/null || true
   echo "ECS traffic probe uninstalled cleanly."
   exit 0
 fi
@@ -194,19 +277,25 @@ fi
 
 BASE_URL=$(printf '%s' "$ENDPOINT" | sed 's|/api/probe/report$||')
 
-# Ensure curl, tzdata, and vnstat are installed across Debian/Ubuntu, Alpine, RHEL/Alma/Rocky.
+# Ensure curl, tzdata, vnstat, and cron (on non-systemd hosts) are installed across Debian/Ubuntu, Alpine, RHEL/Alma/Rocky.
 install_deps() {
-  NEED_CURL=0; NEED_VNSTAT=0; NEED_TZ=0
+  NEED_CURL=0; NEED_VNSTAT=0; NEED_TZ=0; NEED_CRON=0
   command -v curl >/dev/null 2>&1 || NEED_CURL=1
   command -v vnstat >/dev/null 2>&1 || NEED_VNSTAT=1
   [ -f /usr/share/zoneinfo/Asia/Shanghai ] || NEED_TZ=1
-  if [ "$NEED_CURL" -eq 0 ] && [ "$NEED_VNSTAT" -eq 0 ] && [ "$NEED_TZ" -eq 0 ]; then
+  if [ ! -d /run/systemd/system ] && ! command -v crontab >/dev/null 2>&1; then
+    NEED_CRON=1
+  fi
+  if [ "$NEED_CURL" -eq 0 ] && [ "$NEED_VNSTAT" -eq 0 ] && [ "$NEED_TZ" -eq 0 ] && [ "$NEED_CRON" -eq 0 ]; then
     return 0
   fi
   if command -v apt-get >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq >/dev/null 2>&1 || true
     apt-get install -y -qq curl vnstat tzdata >/dev/null 2>&1 || true
+    if [ "$NEED_CRON" -eq 1 ]; then
+      apt-get install -y -qq cron >/dev/null 2>&1 || true
+    fi
   elif command -v apk >/dev/null 2>&1; then
     apk add --no-cache curl vnstat tzdata >/dev/null 2>&1 || {
       sed -i 's/dl-cdn.alpinelinux.org/mirrors.aliyun.com/g' /etc/apk/repositories 2>/dev/null || true
@@ -214,25 +303,44 @@ install_deps() {
       apk add --no-cache curl vnstat tzdata >/dev/null 2>&1 || true
     }
     apk add --no-cache vnstat-openrc >/dev/null 2>&1 || true
+    if [ "$NEED_CRON" -eq 1 ]; then
+      apk add --no-cache busybox-suid >/dev/null 2>&1 || apk add --no-cache dcron >/dev/null 2>&1 || true
+    fi
   elif command -v dnf >/dev/null 2>&1; then
     dnf install -y -q epel-release >/dev/null 2>&1 || true
     dnf install -y -q curl vnstat tzdata >/dev/null 2>&1 || true
+    if [ "$NEED_CRON" -eq 1 ]; then
+      dnf install -y -q cronie >/dev/null 2>&1 || true
+    fi
   elif command -v yum >/dev/null 2>&1; then
     yum install -y -q epel-release >/dev/null 2>&1 || true
     yum install -y -q curl vnstat tzdata >/dev/null 2>&1 || true
+    if [ "$NEED_CRON" -eq 1 ]; then
+      yum install -y -q cronie >/dev/null 2>&1 || true
+    fi
   fi
 }
 install_deps
 
+if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
+  echo "ERROR: Neither curl nor wget is installed; cannot communicate with panel." >&2
+  exit 1
+fi
+
+[ -f /usr/share/zoneinfo/Asia/Shanghai ] && PROBE_TZ="Asia/Shanghai" || PROBE_TZ="CST-8"
+
 if [ -z "$IFACE" ]; then
-  IFACE=$(ip route show default 2>/dev/null | awk '/default/ {for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)
+  IFACE=$(ip route show 2>/dev/null | awk '/^default / {for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)
 fi
 if [ -z "$IFACE" ]; then
-  IFACE=$(awk -F: 'NR>2 {gsub(/ /,"",$1); if($1!="lo" && $1!~"^(docker|br-|veth|virbr|tun|tap|wg|tailscale)"){print $1; exit}}' /proc/net/dev)
+  IFACE=$(ip -6 route show 2>/dev/null | awk '/^default / {for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)
+fi
+if [ -z "$IFACE" ]; then
+  IFACE=$(awk -F: 'NR>2 {gsub(/ /,"",$1); if($1!="lo" && $1!~"^(docker|br-|veth|virbr|tun|tap|wg|tailscale)"){print $1; exit}}' /proc/net/dev 2>/dev/null || true)
 fi
 CLEAN_IFACE=$(printf '%s' "$IFACE" | tr -dc 'A-Za-z0-9._:-')
 
-# Configure vnstat for 1-minute SaveInterval and Beijing natural-month alignment (UseUTC 0 + TZ=Asia/Shanghai).
+# Configure vnstat for 1-minute SaveInterval and Beijing natural-month alignment (UseUTC 0 + TZ=Asia/Shanghai or CST-8).
 if command -v vnstat >/dev/null 2>&1 && [ -f /etc/vnstat.conf ]; then
   if [ ! -f "$VNSTAT_BAK" ]; then
     cp -f /etc/vnstat.conf "$VNSTAT_BAK" 2>/dev/null || true
@@ -249,21 +357,21 @@ if command -v vnstat >/dev/null 2>&1 && [ -f /etc/vnstat.conf ]; then
   fi
   if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     mkdir -p /etc/systemd/system/vnstat.service.d
-    cat > /etc/systemd/system/vnstat.service.d/ecs-tz.conf <<'TZEOF'
+    cat > /etc/systemd/system/vnstat.service.d/ecs-tz.conf <<TZEOF
 [Service]
-Environment="TZ=Asia/Shanghai"
+Environment="TZ=${PROBE_TZ}"
 TZEOF
     systemctl daemon-reload 2>/dev/null || true
     systemctl enable --now vnstat 2>/dev/null || true
     systemctl restart vnstat 2>/dev/null || true
   elif command -v rc-service >/dev/null 2>&1; then
     if [ -d /etc/conf.d ]; then
-      grep -q 'Asia/Shanghai' /etc/conf.d/vnstatd 2>/dev/null || echo 'export TZ="Asia/Shanghai"' >> /etc/conf.d/vnstatd
+      grep -Eq '^export TZ="(Asia/Shanghai|CST-8)"$' /etc/conf.d/vnstatd 2>/dev/null || printf 'export TZ="%s"\n' "$PROBE_TZ" >> /etc/conf.d/vnstatd
     fi
     rc-update add vnstatd default >/dev/null 2>&1 || true
-    TZ=Asia/Shanghai rc-service vnstatd restart >/dev/null 2>&1 || TZ=Asia/Shanghai vnstatd -d >/dev/null 2>&1 || true
+    TZ="$PROBE_TZ" rc-service vnstatd restart >/dev/null 2>&1 || TZ="$PROBE_TZ" vnstatd -d >/dev/null 2>&1 || true
   else
-    TZ=Asia/Shanghai vnstatd -d >/dev/null 2>&1 || true
+    TZ="$PROBE_TZ" vnstatd -d >/dev/null 2>&1 || true
   fi
   if [ -n "$CLEAN_IFACE" ]; then
     vnstat --add -i "$CLEAN_IFACE" >/dev/null 2>&1 || vnstat -u -i "$CLEAN_IFACE" >/dev/null 2>&1 || true
@@ -271,9 +379,10 @@ TZEOF
 fi
 
 # Interactive or non-interactive cloud-reading offset calibration when --offset is omitted.
-if [ -z "$OFFSET_GB" ] && command -v curl >/dev/null 2>&1; then
-  CFG_JSON=$(curl -fsS -m 6 "${BASE_URL}/api/probe/config" -H "Authorization: Bearer ${TOKEN}" 2>/dev/null || true)
-  API_GB=$(printf '%s' "$CFG_JSON" | sed -n 's/.*"api_gb":\([0-9.][0-9.]*\).*/\1/p')
+if [ -z "$OFFSET_GB" ]; then
+  CFG_JSON=$(http_get "${BASE_URL}/api/probe/config" "$TOKEN" 2>/dev/null || true)
+  RAW_API_GB=$(printf '%s' "$CFG_JSON" | sed -n 's/.*"api_gb":[[:space:]]*\([0-9.][0-9.]*[eE]*[+-]*[0-9]*\).*/\1/p')
+  API_GB=$(printf '%s' "$RAW_API_GB" | awk '/^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/ {printf "%.4f", $0+0}' 2>/dev/null || true)
   if [ -z "$API_GB" ]; then API_GB="0"; fi
   if [ -t 0 ] && [ -r /dev/tty ]; then
     printf "当前面板云端已记录流量约 %s GB，输入本月初始校准偏移 GB [回车默认 %s]: " "$API_GB" "$API_GB" > /dev/tty
@@ -302,6 +411,8 @@ chmod 600 "$ENV_FILE"
 cat > "$AGENT_BIN" <<'AGENT'
 #!/bin/sh
 set -eu
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
 # shellcheck disable=SC1091
 . /etc/ecs-traffic-probe.env
 
@@ -310,34 +421,155 @@ if [ "${1:-}" = "--fast" ]; then
   FAST_MODE=1
 fi
 
+STATE_DIR="/var/lib/ecs-traffic-probe"
 STATE_FILE="/var/lib/ecs-traffic-probe/state"
-LOCK_DIR="/tmp/ecs-traffic-probe.lock"
-MONTH=$(TZ=Asia/Shanghai date +%Y-%m)
+RUN_LOCK_ROOT="/run/ecs-traffic-probe"
+[ -f /usr/share/zoneinfo/Asia/Shanghai ] && PROBE_TZ="Asia/Shanghai" || PROBE_TZ="CST-8"
+MONTH=$(TZ="$PROBE_TZ" date +%Y-%m)
 NOW=$(date +%s)
+case "$NOW" in ''|*[!0-9]*) NOW=0 ;; esac
 
-# Atomic POSIX lock to prevent overlapping 15s ticks or fast-confirm races.
-if ! mkdir "$LOCK_DIR" 2>/dev/null; then
-  if [ -f "$LOCK_DIR/ts" ]; then
-    LOCK_TS=$(cat "$LOCK_DIR/ts" 2>/dev/null || echo 0)
-    if [ $(( NOW - LOCK_TS )) -gt 90 ]; then
-      rm -rf "$LOCK_DIR" 2>/dev/null || true
-      mkdir "$LOCK_DIR" 2>/dev/null || exit 0
-    else
-      exit 0
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+
+# Prefer tmpfs-backed root-owned 0700 /run/ecs-traffic-probe/lock (reboot-safe), falling back to $STATE_DIR/lock.
+if [ -d /run ] && [ -w /run ] && mkdir -p "$RUN_LOCK_ROOT" 2>/dev/null && chmod 700 "$RUN_LOCK_ROOT" 2>/dev/null; then
+  LOCK_DIR="${RUN_LOCK_ROOT}/lock"
+else
+  LOCK_DIR="${STATE_DIR}/lock"
+fi
+
+write_lock_meta() {
+  chmod 700 "$LOCK_DIR" 2>/dev/null || true
+  if printf '%s\n' "$$" > "$LOCK_DIR/.pid.$$" 2>/dev/null; then
+    mv -f "$LOCK_DIR/.pid.$$" "$LOCK_DIR/pid" 2>/dev/null || rm -f "$LOCK_DIR/.pid.$$" 2>/dev/null || true
+  fi
+  if printf '%s\n' "$NOW" > "$LOCK_DIR/.ts.$$" 2>/dev/null; then
+    mv -f "$LOCK_DIR/.ts.$$" "$LOCK_DIR/ts" 2>/dev/null || rm -f "$LOCK_DIR/.ts.$$" 2>/dev/null || true
+  fi
+}
+
+acquire_lock() {
+  if mkdir "$LOCK_DIR" 2>/dev/null; then
+    write_lock_meta
+    return 0
+  fi
+  if [ ! -f "$LOCK_DIR/ts" ] && [ ! -f "$LOCK_DIR/pid" ]; then
+    sleep 1
+  fi
+  LOCK_PID=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+  case "$LOCK_PID" in ''|*[!0-9]*) LOCK_PID="" ;; esac
+  if [ "${#LOCK_PID}" -gt 10 ]; then LOCK_PID=""; fi
+  LOCK_TS=$(cat "$LOCK_DIR/ts" 2>/dev/null || true)
+  case "$LOCK_TS" in ''|*[!0-9]*) LOCK_TS=0 ;; esac
+  if [ "${#LOCK_TS}" -gt 12 ]; then LOCK_TS=0; fi
+
+  PID_ALIVE=0
+  if [ -n "$LOCK_PID" ] && [ "$LOCK_PID" != "$$" ] && kill -0 "$LOCK_PID" 2>/dev/null; then
+    PID_ALIVE=1
+  fi
+
+  STALE=0
+  if [ "$LOCK_TS" -gt 0 ]; then
+    if [ "$LOCK_TS" -gt "$NOW" ]; then
+      if [ "$PID_ALIVE" -eq 0 ] || [ $(( LOCK_TS - NOW )) -ge 55 ]; then
+        STALE=1
+      fi
+    elif [ $(( NOW - LOCK_TS )) -ge 55 ]; then
+      STALE=1
+    elif [ "$PID_ALIVE" -eq 0 ] && [ -n "$LOCK_PID" ]; then
+      STALE=1
     fi
   else
-    exit 0
+    if [ -n "$(find "$LOCK_DIR" -maxdepth 0 -mmin +1 2>/dev/null || true)" ]; then
+      STALE=1
+    elif [ "$PID_ALIVE" -eq 0 ]; then
+      if [ -n "$LOCK_PID" ]; then
+        STALE=1
+      else
+        sleep 1
+        LOCK_TS2=$(cat "$LOCK_DIR/ts" 2>/dev/null || true)
+        case "$LOCK_TS2" in ''|*[!0-9]*) LOCK_TS2=0 ;; esac
+        LOCK_PID2=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+        case "$LOCK_PID2" in ''|*[!0-9]*) LOCK_PID2="" ;; esac
+        if [ "$LOCK_TS2" -eq 0 ] && { [ -z "$LOCK_PID2" ] || ! kill -0 "$LOCK_PID2" 2>/dev/null; }; then
+          STALE=1
+        fi
+      fi
+    fi
   fi
+
+  if [ "$STALE" -eq 1 ]; then
+    STALE_TMP="${LOCK_DIR}.stale.$$"
+    if mv "$LOCK_DIR" "$STALE_TMP" 2>/dev/null; then
+      rm -rf "$STALE_TMP" 2>/dev/null || true
+    fi
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+      write_lock_meta
+      return 0
+    fi
+  fi
+  return 1
+}
+
+release_lock() {
+  if [ "$(cat "$LOCK_DIR/pid" 2>/dev/null || true)" = "$$" ]; then
+    rm -rf "$LOCK_DIR" 2>/dev/null || true
+  fi
+}
+
+if ! acquire_lock; then
+  exit 0
 fi
-printf '%s\n' "$NOW" > "$LOCK_DIR/ts" 2>/dev/null || true
-trap 'rm -rf "$LOCK_DIR" 2>/dev/null || true' EXIT INT TERM
+trap 'release_lock' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+wget_once() {
+  if wget --help 2>&1 | grep -q -- '--tries'; then
+    wget -q -O - -T 10 -t 1 "$@"
+  else
+    wget -q -O - -T 10 "$@"
+  fi
+}
+
+http_get() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS -m 10 -H "Authorization: Bearer ${2}" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget_once --header="Authorization: Bearer ${2}" "$1"
+  else
+    return 127
+  fi
+}
+
+http_post() {
+  if command -v curl >/dev/null 2>&1; then
+    if [ -n "${3:-}" ]; then
+      curl -fsS -m 10 -X POST "$1" -H "Authorization: Bearer ${2}" -H "Content-Type: application/json" -d "$3"
+    else
+      curl -fsS -m 10 -X POST "$1" -H "Authorization: Bearer ${2}"
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    if [ -n "${3:-}" ]; then
+      wget_once --header="Authorization: Bearer ${2}" --header="Content-Type: application/json" --post-data="$3" "$1"
+    else
+      wget_once --header="Authorization: Bearer ${2}" --post-data="" "$1"
+    fi
+  else
+    return 127
+  fi
+}
 
 IFACE="${PROBE_IFACE:-}"
 if [ -z "$IFACE" ]; then
-  IFACE=$(ip route show default 2>/dev/null | awk '/default/ {for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)
+  IFACE=$(ip route show 2>/dev/null | awk '/^default / {for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)
 fi
 if [ -z "$IFACE" ]; then
-  IFACE=$(awk -F: 'NR>2 {gsub(/ /,"",$1); if($1!="lo" && $1!~"^(docker|br-|veth|virbr|tun|tap|wg|tailscale)"){print $1; exit}}' /proc/net/dev)
+  IFACE=$(ip -6 route show 2>/dev/null | awk '/^default / {for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)
+fi
+if [ -z "$IFACE" ]; then
+  IFACE=$(awk -F: 'NR>2 {gsub(/ /,"",$1); if($1!="lo" && $1!~"^(docker|br-|veth|virbr|tun|tap|wg|tailscale)"){print $1; exit}}' /proc/net/dev 2>/dev/null || true)
 fi
 
 NET_PAIR=$(sed 's/:/: /' /proc/net/dev | awk -v dev="${IFACE}:" '$1 == dev {print $2, $10; exit}')
@@ -356,11 +588,16 @@ ACC_TX=0
 PEAK_RX=0
 PEAK_TX=0
 OFFSET_SENT=0
+PREV_CPU_ACTIVE=0
 PREV_CPU_USED=0
 PREV_CPU_TOTAL=0
 if [ -f "$STATE_FILE" ]; then
   # shellcheck disable=SC1090
   . "$STATE_FILE" || true
+fi
+case "$PREV_TS" in ''|*[!0-9]*) PREV_TS=0 ;; esac
+if [ "${PREV_CPU_ACTIVE:-0}" = "0" ] && [ "${PREV_CPU_USED:-0}" != "0" ]; then
+  PREV_CPU_ACTIVE="$PREV_CPU_USED"
 fi
 
 RATE_BPS=0
@@ -388,7 +625,7 @@ RX_MONTHLY="$ACC_RX"
 SOURCE="procfs"
 
 if command -v vnstat >/dev/null 2>&1; then
-  ONELINE=$(LC_ALL=C TZ=Asia/Shanghai vnstat --oneline b -i "$IFACE" 2>/dev/null || true)
+  ONELINE=$(LC_ALL=C TZ="$PROBE_TZ" vnstat --oneline b -i "$IFACE" 2>/dev/null || true)
   if [ -n "$ONELINE" ]; then
     VN_PAIR=$(printf '%s' "$ONELINE" | awk -F';' -v m="$MONTH" '
       NF >= 10 && index($8, m) == 1 && $9 ~ /^[0-9]+$/ && $10 ~ /^[0-9]+$/ { print $9, $10 }
@@ -406,28 +643,30 @@ if awk -v cur="$RX_MONTHLY" -v pk="$PEAK_RX" 'BEGIN{exit !(cur>pk)}'; then PEAK_
 if awk -v cur="$TX_MONTHLY" -v pk="$PEAK_TX" 'BEGIN{exit !(cur>pk)}'; then PEAK_TX="$TX_MONTHLY"; else TX_MONTHLY="$PEAK_TX"; fi
 
 OFFSET_FIELD=""
+WILL_SEND_OFFSET=0
 if [ "$OFFSET_SENT" -eq 0 ] && [ -n "${PROBE_INIT_OFFSET_GB:-}" ]; then
   CLEAN_OFF=$(printf '%s' "$PROBE_INIT_OFFSET_GB" | awk '/^[0-9]+(\.[0-9]+)?$/ {print $0}')
   if [ -n "$CLEAN_OFF" ]; then
     OFFSET_FIELD=",\"offset_gb\":${CLEAN_OFF}"
+    WILL_SEND_OFFSET=1
+  else
+    OFFSET_SENT=1
   fi
-  OFFSET_SENT=1
 fi
 
-# Zero-sleep /proc/stat delta CPU calculation across consecutive ticks.
+# Zero-sleep /proc/stat delta CPU calculation (awk-only to prevent mawk scientific notation & shell int overflow).
 CPU_PCT=""
-CUR_CPU_USED=0
+CUR_CPU_ACTIVE=0
 CUR_CPU_TOTAL=0
-CPU_LINE=$(awk 'NR==1{print $2+$3+$4, $2+$3+$4+$5+$6+$7+$8}' /proc/stat 2>/dev/null || true)
+CPU_LINE=$(awk 'NR==1{printf "%.0f %.0f\n", $2+$3+$4, $2+$3+$4+$5+$6+$7+$8}' /proc/stat 2>/dev/null || true)
 if [ -n "$CPU_LINE" ]; then
-  CUR_CPU_USED=$(printf '%s' "$CPU_LINE" | awk '{print $1}')
+  CUR_CPU_ACTIVE=$(printf '%s' "$CPU_LINE" | awk '{print $1}')
   CUR_CPU_TOTAL=$(printf '%s' "$CPU_LINE" | awk '{print $2}')
-  if [ "${PREV_CPU_TOTAL:-0}" -gt 0 ] && [ "$CUR_CPU_TOTAL" -gt "${PREV_CPU_TOTAL:-0}" ]; then
-    CPU_PCT=$(awk -v u1="${PREV_CPU_USED:-0}" -v t1="${PREV_CPU_TOTAL:-0}" -v u2="$CUR_CPU_USED" -v t2="$CUR_CPU_TOTAL" 'BEGIN{dt=t2-t1; du=u2-u1; if(dt>0 && du>=0) printf "%.1f", (du*100)/dt}' 2>/dev/null || true)
-  fi
+  CPU_PCT=$(awk -v a1="${PREV_CPU_ACTIVE:-0}" -v t1="${PREV_CPU_TOTAL:-0}" -v a2="$CUR_CPU_ACTIVE" -v t2="$CUR_CPU_TOTAL" 'BEGIN{if(t1+0>0 && t2+0>t1+0){p=(a2-a1)*100/(t2-t1); if(p<0)p=0; if(p>100)p=100; printf "%.1f", p} else print "0"}' 2>/dev/null || true)
 fi
 
-cat > "$STATE_FILE" <<EOF
+write_state() {
+  if cat > "$STATE_FILE.tmp" <<EOF
 PREV_MONTH="${MONTH}"
 PREV_TS=${NOW}
 PREV_RX=${CUR_RX}
@@ -437,11 +676,19 @@ ACC_TX=${ACC_TX}
 PEAK_RX=${PEAK_RX}
 PEAK_TX=${PEAK_TX}
 OFFSET_SENT=${OFFSET_SENT}
-PREV_CPU_USED=${CUR_CPU_USED}
+PREV_CPU_ACTIVE=${CUR_CPU_ACTIVE}
 PREV_CPU_TOTAL=${CUR_CPU_TOTAL}
 EOF
+  then
+    mv -f "$STATE_FILE.tmp" "$STATE_FILE"
+  else
+    rm -f "$STATE_FILE.tmp" 2>/dev/null || true
+  fi
+}
+write_state
 
-HOST=$(hostname 2>/dev/null | tr -dc 'A-Za-z0-9._-' || echo unknown)
+HOST=$( (hostname 2>/dev/null || uname -n 2>/dev/null || echo unknown) | tr -dc 'A-Za-z0-9._-' )
+[ -n "$HOST" ] || HOST="unknown"
 SAFE_IFACE=$(printf '%s' "$IFACE" | tr -dc 'A-Za-z0-9._:-')
 
 # Lightweight POSIX /proc telemetry piggyback (CPU, Mem, Root Disk, Load1, Uptime).
@@ -459,15 +706,18 @@ if [ -n "$UP_SEC" ]; then TELE_FIELDS="${TELE_FIELDS},\"uptime_sec\":${UP_SEC}";
 PAYLOAD=$(printf '{"month":"%s","iface":"%s","hostname":"%s","source":"%s","tx_bytes":%s,"rx_bytes":%s,"rate_bps":%s%s%s}' \
   "$MONTH" "$SAFE_IFACE" "$HOST" "$SOURCE" "$TX_MONTHLY" "$RX_MONTHLY" "$RATE_BPS" "$OFFSET_FIELD" "$TELE_FIELDS")
 
-RESP=$(curl -fsS -m 10 -X POST "$PROBE_ENDPOINT" \
-  -H "Authorization: Bearer ${PROBE_TOKEN}" \
-  -H "Content-Type: application/json" \
-  -d "$PAYLOAD" 2>/dev/null || true)
+RESP=$(http_post "$PROBE_ENDPOINT" "$PROBE_TOKEN" "$PAYLOAD" 2>/dev/null || true)
+
+# Persist OFFSET_SENT=1 only after a 2xx report response confirming "ok":true.
+if [ "$WILL_SEND_OFFSET" -eq 1 ] && printf '%s' "$RESP" | grep -Eq '"ok"[[:space:]]*:[[:space:]]*true'; then
+  OFFSET_SENT=1
+  write_state
+fi
 
 # If threshold was just crossed and server requests fast dual-evidence confirmation,
 # immediately wait 6s and send one fresh confirmation sample instead of waiting for next tick.
 if [ "$FAST_MODE" -eq 0 ] && printf '%s' "$RESP" | grep -q '"fast_confirm":true'; then
-  rm -rf "$LOCK_DIR" 2>/dev/null || true
+  release_lock
   trap - EXIT INT TERM
   sleep 6
   exec "$0" --fast
@@ -483,7 +733,7 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-Environment="TZ=Asia/Shanghai"
+Environment="TZ=${PROBE_TZ}"
 ExecStart=${AGENT_BIN}
 EOF
   cat > /etc/systemd/system/ecs-traffic-probe.timer <<EOF
@@ -503,8 +753,14 @@ EOF
   "$AGENT_BIN" || true
   echo "ECS traffic probe installed and active via systemd timer (every 15s + 6s fast-confirm, POSIX + vnstat 1m)."
 else
+  if ! command -v crontab >/dev/null 2>&1; then
+    echo "ERROR: Neither systemd nor crontab is available; please install cron/cronie and re-run." >&2
+    exit 1
+  fi
   cat > "$TICK_BIN" <<EOF
 #!/bin/sh
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
 for _t in 1 2 3 4; do
   ${AGENT_BIN} >/dev/null 2>&1 &
   [ "\$_t" -lt 4 ] && sleep 15
@@ -512,9 +768,31 @@ done
 wait
 EOF
   chmod 755 "$TICK_BIN"
+  CRON_STARTED=0
   if command -v rc-update >/dev/null 2>&1; then
     rc-update add crond default >/dev/null 2>&1 || rc-update add cron default >/dev/null 2>&1 || true
-    rc-service crond start >/dev/null 2>&1 || rc-service cron start >/dev/null 2>&1 || true
+  fi
+  if command -v rc-service >/dev/null 2>&1; then
+    if rc-service crond start >/dev/null 2>&1 || rc-service cron start >/dev/null 2>&1; then
+      CRON_STARTED=1
+    fi
+  fi
+  if [ "$CRON_STARTED" -eq 0 ]; then
+    if (command -v pgrep >/dev/null 2>&1 && (pgrep -x crond >/dev/null 2>&1 || pgrep -x cron >/dev/null 2>&1)) || \
+       (ps -ef 2>/dev/null || ps 2>/dev/null) | grep -E '(^|[[:space:]/])[c]rond?([[:space:]]|$)' >/dev/null 2>&1; then
+      CRON_STARTED=1
+    elif command -v crond >/dev/null 2>&1; then
+      if crond -b >/dev/null 2>&1 || crond >/dev/null 2>&1; then
+        CRON_STARTED=1
+      fi
+    elif command -v cron >/dev/null 2>&1; then
+      if cron >/dev/null 2>&1; then
+        CRON_STARTED=1
+      fi
+    fi
+  fi
+  if [ "$CRON_STARTED" -eq 0 ]; then
+    echo "WARNING: crontab installed, but no cron daemon (crond/cron) could be started automatically; please start crond/cron manually." >&2
   fi
   (crontab -l 2>/dev/null | grep -v "ecs-traffic-probe" || true; echo "* * * * * ${TICK_BIN} >/dev/null 2>&1") | crontab -
   "$AGENT_BIN" || true
@@ -563,7 +841,7 @@ func (s *Server) handleProbeConfig(w http.ResponseWriter, r *http.Request) {
 		"region_id":   acc.RegionID,
 		"net_mode":    probe.NetMode,
 		"quota_gb":    quota,
-		"api_gb":      acc.TrafficUsed,
+		"api_gb":      math.Round(acc.TrafficUsed*10000) / 10000,
 		"month":       app.BillingNow(time.Now()).Format("2006-01"),
 	})
 }
@@ -640,18 +918,20 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 		s.error(w, 400, "探针数据源无效")
 		return
 	}
-	if probe.LastReportAt > 0 && probe.BillingMonth == month && tx > probe.TxBytes {
-		a, e := s.Store.Account(probe.AccountID, false)
-		if e == nil && a.InternetBandwidth > 0 {
-			seconds := max(now.Unix()-probe.LastReportAt, 1)
-			if tx-probe.TxBytes > float64(seconds+10)*float64(a.InternetBandwidth)*1e6/8*2+(1<<30) {
-				s.error(w, 422, "出站增量异常，等待复核")
-				return
-			}
+	account, accErr := s.Store.Account(probe.AccountID, false)
+	if probe.LastReportAt > 0 && probe.BillingMonth == month && accErr == nil && account != nil && account.InternetBandwidth > 0 {
+		seconds := max(now.Unix()-probe.LastReportAt, 1)
+		maxDelta := float64(seconds+10)*float64(account.InternetBandwidth)*1e6/8*2 + (1 << 30)
+		if tx > probe.TxBytes && tx-probe.TxBytes > maxDelta {
+			s.error(w, 422, "出站增量异常，等待复核")
+			return
+		}
+		if probe.NetMode == "shared_bw" && rx > probe.RxBytes && rx-probe.RxBytes > maxDelta {
+			s.error(w, 422, "入站增量异常，等待复核")
+			return
 		}
 	}
 
-	account, accErr := s.Store.Account(probe.AccountID, false)
 	quotaLimit := 0.0
 	if accErr == nil && account != nil {
 		quotaLimit = s.Store.PoolLimit(*account)
@@ -673,7 +953,7 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 			s.error(w, 400, "校准偏移参数异常")
 			return
 		}
-		if quotaLimit <= 0 || offGB <= quotaLimit {
+		if probe.LastReportAt == 0 && probe.CalibrationOffsetBytes == 0 && (quotaLimit <= 0 || offGB <= quotaLimit) {
 			hasValidOffset = true
 			requestedOffsetBytes = offGB * (1 << 30)
 			candidateOffsetBytes = requestedOffsetBytes
@@ -763,13 +1043,52 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		poolUsedGB = used
+		poolCMS := 0.0
+		poolCDT := 0.0
+		poolAPIAvail := false
+		seenInst := map[string]bool{}
+		for _, member := range peers {
+			instKey := member.RegionID + "|" + member.InstanceID
+			if seenInst[instKey] {
+				continue
+			}
+			seenInst[instKey] = true
+			if member.TrafficBillingMonth == month || member.TrafficBillingMonth == "" {
+				if member.TrafficAPIStatus == "fallback_cdt" {
+					if member.TrafficUsed > poolCDT {
+						poolCDT = member.TrafficUsed
+					}
+					poolAPIAvail = true
+				} else if member.TrafficAPIStatus == "ok" || (member.TrafficAPIStatus == "" && member.TrafficUsed > 0) {
+					poolCMS += member.TrafficUsed
+					poolAPIAvail = true
+				}
+			}
+		}
+		poolScope := s.Store.PoolKeyForAccount(*account)
+		cdtTTL := max(5*time.Minute, min(30*time.Minute, time.Duration(s.Store.Interval()+60)*time.Second))
+		if poolScope != "" {
+			if cached, ok := s.Store.GetSharedBillingCache(poolScope, "cdt_traffic", month, cdtTTL); ok {
+				if cdtVal := numberFloat(cached["traffic"]); cdtVal > poolCDT {
+					poolCDT = cdtVal
+				}
+				poolAPIAvail = true
+			}
+		}
+		poolBaseline := max(poolCMS, poolCDT)
+		poolGuardOK := worker.ProbeGuardValid(used, poolBaseline, quotaLimit, poolAPIAvail)
+		dedupPoolKey := poolScope
+		if dedupPoolKey == "" {
+			dedupPoolKey = fmt.Sprintf("acc:%d", account.ID)
+		}
+
 		thresholdLine := quotaLimit * threshold / 100
 		if quotaLimit > 0 {
 			headroomGB = max(0, thresholdLine-used)
 			nearPct := max(threshold-8, 50)
-			nearThreshold = used >= quotaLimit*nearPct/100
+			nearThreshold = poolGuardOK && used >= quotaLimit*nearPct/100
 		}
-		if quotaLimit > 0 && used >= thresholdLine {
+		if poolGuardOK && quotaLimit > 0 && used >= thresholdLine {
 			overThreshold = true
 			action := s.Store.GetSetting("threshold_action", "stop_and_notify")
 			if action != "notify_only" && s.Store.GetSetting("dry_run", "0") != "1" {
@@ -780,24 +1099,34 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			go func() {
-				for _, member := range peers {
-					if member.InstanceStatus == "Running" {
-						s.enforceProbeProtection(member.ID, used)
+			inFlightKey := "protect:" + dedupPoolKey
+			if _, loaded := s.probeEnforceInFlight.LoadOrStore(inFlightKey, struct{}{}); !loaded {
+				peersCopy := append([]app.Account(nil), peers...)
+				go func(key string, list []app.Account, u float64) {
+					defer s.probeEnforceInFlight.Delete(key)
+					for _, member := range list {
+						if member.InstanceStatus == "Running" {
+							s.enforceProbeProtection(member.ID, u)
+						}
 					}
-				}
-			}()
-		} else if quotaLimit > 0 && s.Store.GetSetting("auto_throttle_enabled", "0") == "1" {
+				}(inFlightKey, peersCopy, used)
+			}
+		} else if poolGuardOK && quotaLimit > 0 && s.Store.GetSetting("auto_throttle_enabled", "0") == "1" {
 			pct := used / quotaLimit * 100
 			trigPct := numberFloat(s.Store.GetSetting("auto_throttle_percent", "85"))
 			if trigPct > 0 && trigPct < threshold && pct >= trigPct {
-				go func() {
-					for _, member := range peers {
-						if member.InstanceStatus == "Running" {
-							s.enforceProbeAutoThrottle(member.ID, pct, threshold)
+				inFlightKey := "throttle:" + dedupPoolKey
+				if _, loaded := s.probeEnforceInFlight.LoadOrStore(inFlightKey, struct{}{}); !loaded {
+					peersCopy := append([]app.Account(nil), peers...)
+					go func(key string, list []app.Account, p, th float64) {
+						defer s.probeEnforceInFlight.Delete(key)
+						for _, member := range list {
+							if member.InstanceStatus == "Running" {
+								s.enforceProbeAutoThrottle(member.ID, p, th)
+							}
 						}
-					}
-				}()
+					}(inFlightKey, peersCopy, pct, threshold)
+				}
 			}
 		}
 	}

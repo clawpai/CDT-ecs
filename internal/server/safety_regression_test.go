@@ -574,10 +574,19 @@ func TestCSRFOriginAcceptsReverseProxiesAndRejectsCrossSite(t *testing.T) {
 	if code := send("172.18.0.1:43121", "panel.example.com", "https://panel.example.com:8443", ""); code != http.StatusOK {
 		t.Fatalf("expected non-standard port reverse proxy save to succeed, got %d", code)
 	}
-	// 3. Local/Docker reverse proxy forwarding X-Forwarded-Host while leaving upstream Host as 127.0.0.1:43211
-	if code := send("172.18.0.1:43122", "127.0.0.1:43211", "https://panel.example.com", "panel.example.com"); code != http.StatusOK {
-		t.Fatalf("expected private proxy X-Forwarded-Host save to succeed, got %d", code)
+	// 3. Unconfigured private peer spoofing X-Forwarded-Host must be rejected (403);
+	//    explicitly trusted proxy (127.0.0.1 or configured Docker proxy) forwarding X-Forwarded-Host succeeds (200).
+	if code := send("172.18.0.1:43122", "127.0.0.1:43211", "https://panel.example.com", "panel.example.com"); code != http.StatusForbidden {
+		t.Fatalf("expected unconfigured private peer X-Forwarded-Host to be rejected with 403, got %d", code)
 	}
+	if code := send("127.0.0.1:43122", "127.0.0.1:43211", "https://panel.example.com", "panel.example.com"); code != http.StatusOK {
+		t.Fatalf("expected trusted loopback proxy X-Forwarded-Host save to succeed, got %d", code)
+	}
+	srv.SetTrustedProxies("127.0.0.1/8,::1/128,172.18.0.0/16")
+	if code := send("172.18.0.1:43122", "127.0.0.1:43211", "https://panel.example.com", "panel.example.com"); code != http.StatusOK {
+		t.Fatalf("expected configured Docker proxy X-Forwarded-Host save to succeed, got %d", code)
+	}
+	srv.SetTrustedProxies("127.0.0.1/8,::1/128")
 	// 4. Untrusted public IP spoofing X-Forwarded-Host must still be rejected
 	if code := send("198.51.100.88:50000", "203.0.113.10:43211", "https://evil.example.com", "evil.example.com"); code != http.StatusForbidden {
 		t.Fatalf("expected untrusted public X-Forwarded-Host spoof to be rejected with 403, got %d", code)

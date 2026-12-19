@@ -20,13 +20,17 @@ var errSpotCooldown = fmt.Errorf("抢占式重建冷却中，稍后重试")
 
 func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 	var payload struct {
-		OldAccountID int64  `json:"oldAccountId"`
-		TemplateID   int64  `json:"templateId"`
-		Reason       string `json:"reason"`
-		Manual       bool   `json:"manual"`
+		OldAccountID  int64  `json:"oldAccountId"`
+		OldEIPManaged *bool  `json:"oldEIPManaged,omitempty"`
+		TemplateID    int64  `json:"templateId"`
+		Reason        string `json:"reason"`
+		Manual        bool   `json:"manual"`
 	}
 	if err := json.Unmarshal([]byte(job.Payload), &payload); err != nil {
 		return err
+	}
+	if w.DryRun() {
+		return nil
 	}
 	tpl, err := w.Store.GetSpotTemplate(payload.TemplateID)
 	if err != nil {
@@ -41,7 +45,7 @@ func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 	if !payload.Manual && w.Store.Paused(payload.OldAccountID, time.Now()) {
 		return nil
 	}
-	if !payload.Manual && (!tpl.Enabled || w.Store.Paused(tpl.AccountID, time.Now()) || w.DryRun()) {
+	if !payload.Manual && (!tpl.Enabled || w.Store.Paused(tpl.AccountID, time.Now())) {
 		return nil
 	}
 
@@ -116,18 +120,23 @@ func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 	if loginPort <= 0 {
 		loginPort = loginPortForOS(tpl.OSKey)
 	}
-	imageID := tpl.ImageID
-	if imageID == "" {
-		arch := inferArchFromInstanceType(candidateTypes[0])
+	primaryArch := inferArchFromInstanceType(candidateTypes[0])
+	archImages := map[string]string{}
+	if img := strings.TrimSpace(tpl.ImageID); img != "" {
+		archImages[primaryArch] = img
+	}
+	resolveImageForArch := func(arch string) string {
+		if img, ok := archImages[arch]; ok {
+			return img
+		}
+		resolved := ""
 		if preflight, ok := client.(cloud.PreflightClient); ok {
 			if imgs, iErr := preflight.DescribeImagesForArchitecture(ctx, region, tpl.OSKey, arch); iErr == nil && len(imgs) > 0 {
-				imageID = stringOr(imgs[0], "ImageId", stringOr(imgs[0], "imageId", ""))
+				resolved = stringOr(imgs[0], "ImageId", stringOr(imgs[0], "imageId", ""))
 			}
 		}
-	}
-	if imageID == "" {
-		_ = w.Store.RecordSpotRebuildAttempt(tpl.ID, 0, "", "", "未配置可用镜像 ID", now)
-		return fmt.Errorf("抢占式重建缺少有效镜像 ID")
+		archImages[arch] = resolved
+		return resolved
 	}
 
 	password := tpl.LoginPassword
@@ -142,9 +151,16 @@ func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 	type attemptChoice struct {
 		instType string
 		zoneID   string
+		imageID  string
 	}
 	attempts := make([]attemptChoice, 0, len(candidateTypes)*2)
+	anyImageResolved := false
 	for _, candType := range candidateTypes {
+		candImg := resolveImageForArch(inferArchFromInstanceType(candType))
+		if candImg == "" {
+			continue
+		}
+		anyImageResolved = true
 		var zones []string
 		if tpl.ZoneID != "" && candType == candidateTypes[0] {
 			zones = append(zones, tpl.ZoneID)
@@ -217,8 +233,12 @@ func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 			if i >= 2 && candType != candidateTypes[0] {
 				break
 			}
-			attempts = append(attempts, attemptChoice{instType: candType, zoneID: zid})
+			attempts = append(attempts, attemptChoice{instType: candType, zoneID: zid, imageID: candImg})
 		}
+	}
+	if !anyImageResolved {
+		_ = w.Store.RecordSpotRebuildAttempt(tpl.ID, 0, "", "", "未配置可用镜像 ID", now)
+		return fmt.Errorf("抢占式重建缺少有效镜像 ID")
 	}
 	if len(attempts) == 0 {
 		_ = w.Store.RecordSpotRebuildAttempt(tpl.ID, 0, "", "", "无可用区库存", now)
@@ -281,7 +301,7 @@ func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 			RegionID:        region,
 			ZoneID:          zoneID,
 			InstanceType:    chosenType,
-			ImageID:         imageID,
+			ImageID:         att.imageID,
 			InstanceName:    instName,
 			VPCID:           vpcID,
 			VSwitchID:       vswitchID,
@@ -338,6 +358,19 @@ func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 	publicIP := run.PublicIP
 	allocID := ""
 	eipManaged := false
+	oldEIPManaged := false
+	if payload.OldEIPManaged != nil {
+		oldEIPManaged = *payload.OldEIPManaged
+	} else if tpl.EIPAllocationID != "" {
+		if payload.OldAccountID > 0 {
+			if oldAcc, aErr := w.Store.Account(payload.OldAccountID, true); aErr == nil && oldAcc != nil && oldAcc.EIPAllocationID == tpl.EIPAllocationID {
+				oldEIPManaged = oldAcc.EIPManaged
+			}
+		}
+		if !oldEIPManaged && w.Store.GetSetting("spot_eip_managed_"+tpl.EIPAllocationID, "") == "1" {
+			oldEIPManaged = true
+		}
+	}
 	if tpl.PublicIPMode == "eip" {
 		// Try to re-associate the template's previous EIP if it became Available first.
 		rebound := false
@@ -351,6 +384,7 @@ func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 			if tpl.EIPAllocationID != "" && client.AssociateEIP(ctx, region, tpl.EIPAllocationID, run.InstanceID) == nil {
 				allocID = tpl.EIPAllocationID
 				rebound = true
+				eipManaged = oldEIPManaged
 				if netClient, ok := client.(cloud.InstancePublicNetworkClient); ok {
 					if nets, nErr := netClient.DescribeInstancePublicNetworks(ctx, region, []string{run.InstanceID}); nErr == nil {
 						if netInfo, exists := nets[run.InstanceID]; exists && netInfo.Address != "" {
@@ -369,6 +403,7 @@ func (w *Worker) rebuildSpot(ctx context.Context, job *store.Job) error {
 				w.Store.AddLog("warning", "抢占式重建实例成功但绑定 EIP 失败: "+assocErr.Error())
 			} else {
 				allocID, publicIP, eipManaged = newAlloc, newIP, true
+				_ = w.Store.SetSetting("spot_eip_managed_"+newAlloc, "1")
 			}
 		}
 	}

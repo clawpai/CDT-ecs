@@ -57,7 +57,7 @@ func computeDailyShiftSlot(rg app.RotationGroup, now time.Time) (int64, string, 
 		}
 		sm, err1 := app.ParseClockMinutes(m.StartTime, false)
 		em, err2 := app.ParseClockMinutes(m.EndTime, true)
-		if err1 != nil || err2 != nil {
+		if err1 != nil || err2 != nil || sm < 0 || em < 0 || sm >= 1440 || em > 1440 {
 			continue
 		}
 		boundaries[sm] = true
@@ -91,15 +91,22 @@ func computeDailyShiftSlot(rg app.RotationGroup, now time.Time) (int64, string, 
 	nextSwitch := dayBase.Add(time.Duration(curMin+nextOffsetMin) * time.Minute).Unix()
 	// Build a deterministic slotKey that resets each slot transition.
 	slotStartSteps := 0
+	foundChange := false
 	for back := 1; back <= 1440; back++ {
 		prev := (curMin - back + 1440) % 1440
 		if owner[prev] != curOwner {
 			slotStartSteps = back - 1
+			foundChange = true
 			break
 		}
 	}
-	slotStartTime := dayBase.Add(time.Duration(curMin-slotStartSteps) * time.Minute)
-	slotKey := fmt.Sprintf("day:%s:%d", slotStartTime.Format("2006-01-02T15:04"), curOwner)
+	var slotKey string
+	if !foundChange {
+		slotKey = fmt.Sprintf("day:%s:full:%d", bj.Format("2006-01-02"), curOwner)
+	} else {
+		slotStartTime := dayBase.Add(time.Duration(curMin-slotStartSteps) * time.Minute)
+		slotKey = fmt.Sprintf("day:%s:%d", slotStartTime.Format("2006-01-02T15:04"), curOwner)
+	}
 	return curOwner, slotKey, nextSwitch, curOwner == 0
 }
 
@@ -280,6 +287,9 @@ func (w *Worker) watchAwaitingRotations(ctx context.Context) {
 			return
 		case <-ticker.C:
 		case <-rotationFastWake:
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		w.pollAwaitingRotations(ctx)
 	}

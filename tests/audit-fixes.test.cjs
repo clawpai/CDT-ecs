@@ -278,3 +278,102 @@ test('Track 3: labeling, account distinction, quick ops, composite OR/AND rotati
   assert.equal(compileErrors.length, 0, `Vue.compile errors: ${compileErrors.map((e) => e.message).join('; ')}`);
   assert.equal(typeof fn, 'function');
 });
+
+test('Track C: privacy guards, duration/currency formatting, China/Intl parity, charts ResizeObserver & CSS fixes', () => {
+  const vm = require('node:vm');
+  const appCss = fs.readFileSync(path.join(root, 'static/css/app.css'), 'utf8');
+  const themesCss = fs.readFileSync(path.join(root, 'static/css/themes.css'), 'utf8');
+  const chartsSrc = fs.readFileSync(path.join(root, 'static/js/charts.js'), 'utf8');
+
+  // 1. Execute real formatBurnMinutes, formatHumanDurationMinutes, formatCooldownSeconds & formatMoneyPrecise
+  const burnMatch = appJs.match(/const formatBurnMinutes = [\s\S]*?const formatBurstRate =/);
+  assert.ok(burnMatch, 'formatBurnMinutes block must exist in app.js');
+  const moneyMatch = appJs.match(/const formatMoneyPrecise = [\s\S]*?const healthStateLabel =/);
+  assert.ok(moneyMatch, 'formatMoneyPrecise block must exist in app.js');
+  const helperCode = burnMatch[0].replace(/const formatBurstRate =$/, '')
+    + '\n' + moneyMatch[0].replace(/const healthStateLabel =$/, '')
+    + '\nmodule.exports = { formatBurnMinutes, formatHumanDurationMinutes, formatCooldownSeconds, formatMoneyPrecise };';
+  const helperSandbox = { module: { exports: {} } };
+  vm.runInNewContext(helperCode, helperSandbox);
+  const { formatBurnMinutes, formatCooldownSeconds, formatMoneyPrecise } = helperSandbox.module.exports;
+
+  assert.equal(formatBurnMinutes(1425), '约 1 天', '23h45m must round to 约 1 天, never 约 24 小时');
+  assert.equal(formatBurnMinutes(1439), '约 1 天', '23h59m must round to 约 1 天');
+  assert.equal(formatBurnMinutes(1410), '约 1 天', '23h30m must round to 约 1 天');
+  assert.equal(formatBurnMinutes(1380), '约 23 小时');
+  assert.equal(formatBurnMinutes(45), '约 45 分钟');
+  assert.equal(formatCooldownSeconds(45), '45 秒');
+  assert.equal(formatCooldownSeconds(300), '约 5 分钟');
+  assert.equal(formatMoneyPrecise(1.25, 'CNY'), '¥1.25');
+  assert.equal(formatMoneyPrecise(0.42, 'USD'), '$0.420');
+  assert.equal(formatMoneyPrecise(12.5, 'HKD'), 'HKD 12.50');
+  assert.equal(formatMoneyPrecise(100, 'JPY'), 'JPY 100.00');
+  assert.equal(formatMoneyPrecise(9.5, 'EUR'), 'EUR 9.50');
+
+  // 2. Charts ResizeObserver defers rendering when hidden container has 0x0 size and renders once visible
+  const observers = [];
+  let inits = 0, optionsSet = 0;
+  const chartSandbox = {
+    module: { exports: {} },
+    ResizeObserver: class {
+      constructor(cb) { this.cb = cb; this.el = null; this.disconnected = false; observers.push(this); }
+      observe(el) { this.el = el; }
+      disconnect() { this.disconnected = true; }
+    },
+    echarts: {
+      init() {
+        inits++;
+        return { isDisposed: () => false, setOption() { optionsSet++; }, resize() {}, dispose() {} };
+      }
+    },
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    matchMedia: () => ({ matches: false }),
+    document: { documentElement: { getAttribute: () => 'classic' }, querySelector: () => null }
+  };
+  chartSandbox.globalThis = chartSandbox;
+  vm.runInNewContext(chartsSrc, chartSandbox);
+  const el = { clientWidth: 0, clientHeight: 0 };
+  chartSandbox.module.exports.renderTrafficTrend(el, [{ time: '00:00', value: 1 }], '24h', false, 'classic');
+  assert.equal(inits, 0, 'should not init echarts on 0x0 hidden element');
+  assert.equal(observers.length, 1, 'should attach ResizeObserver for hidden chart container');
+  el.clientWidth = 420;
+  el.clientHeight = 180;
+  observers[0].cb();
+  assert.equal(inits, 1, 'should init echarts automatically once container becomes visible');
+  assert.equal(optionsSet, 1, 'should render chart options once container becomes visible');
+
+  // 3. Privacy guards in template.html
+  assert.ok(!tpl.includes("{'--ip-ch':i.publicIp.length}"), 'fleet tables must never leak real IP length via --ip-ch');
+  assert.equal((tpl.match(/\{'--ip-ch': privacy \? 12 : i\.publicIp\.length\}/g) || []).length, 2, 'both fleet tables must mask --ip-ch to 12 in privacy mode');
+  assert.ok(tpl.includes('v-if="releaseModal.open && !privacy"'), 'releaseModal must be gated by !privacy');
+  assert.ok(tpl.includes('label="数据卷名称已打码"') && tpl.includes('label="镜像名称已打码"') && tpl.includes('label="部署环境特征已打码"') && tpl.includes('label="升级命令已打码"'), 'about tab must mask volumeName, image, evidence, and upgrade command in privacy mode');
+  assert.ok(!tpl.includes('data-share-safe @click="saveCSV"'), 'Accounts CSV export button must not carry data-share-safe');
+  assert.ok(tpl.includes('label="代金券余额与有效期已打码"') && tpl.includes('label="资源包类型与有效期已打码"'), 'accountAssets must mask coupons and packages in privacy mode');
+
+  // 4. Double "约 约" removal, durations, parity, modals & A11y
+  assert.ok(!tpl.includes('按当前速率约 {{formatHumanDurationMinutes'), 'must not double-prefix 约 on ETA');
+  assert.ok(!tpl.includes('满速仅够撑约 {{formatBurnMinutes'), 'must not double-prefix 约 on burstBurnMin');
+  assert.ok(!tpl.includes('池内余量约够满速跑 <b>{{ formatBurnMinutes'), 'drawer must not double-prefix 约');
+  assert.ok(!tpl.includes('满速约可运行 <b style="color:var(--ink)">{{ formatBurnMinutes'), 'bwModal must not double-prefix 约');
+  assert.ok(tpl.includes('冷却 {{ formatCooldownSeconds(tpl.cooldownSeconds) }}'), 'spot template must use formatCooldownSeconds');
+  assert.ok(tpl.includes('<td>{{ formatRuntimeHours(m.runtime) }}</td>'), 'monthly ledger must use formatRuntimeHours');
+  assert.ok(tpl.includes("v-if=\"resolvedRotationCurrency === 'USD'\""), 'rotationModal USD/0.50 notices must be guarded by resolvedRotationCurrency');
+  assert.ok(tpl.includes("cp.currency || (ag.siteType === 'international' ? 'USD' : 'CNY')"), 'coupon currency fallback must respect account siteType');
+  assert.ok(tpl.includes("wizardModal.form.mode==='budget' && wizardModal.form.memberIds.length"), 'wizard Step 1 budget sim must require selected members');
+  assert.ok(tpl.includes('查看各账号账单明细'), 'wizard Step 3 billing label should be site-neutral');
+  assert.ok(tpl.includes('@click="selectSpotRadarZone(pt)"'), 'createModal Spot radar button must call selectSpotRadarZone');
+  assert.ok(tpl.includes('eipModalInst?.eipAllocationId === eipModal.task.newAllocationId'), 'eipModal Step 4 must bind live eipModalInst');
+  assert.ok(tpl.includes(':disabled="!!sgModal.form.ddnsDomain"'), 'sgModal must disable useClientIp & ttlMinutes when ddnsDomain is set');
+  assert.ok(tpl.includes('!(settingsDirty || optionsDirty)'), 'Settings save button must enable for both settingsDirty and optionsDirty');
+  assert.ok(tpl.includes('role="group" aria-label="切换部署方式查看对应升级命令"'), 'about deploy switcher must use role=group with aria-pressed');
+  assert.ok(appJs.includes('(vm?.notifyToast || vm?.$root?.notifyToast)?.(msg, \'error\')'), 'errorHandler must fall back to vm.$root.notifyToast');
+
+  // 5. CSS fixes
+  assert.doesNotMatch(appCss, /@media\(max-width:790px\)\{\s*\.tool-slot-hidden\{display:none\}/, 'mobile .tool-slot-hidden must keep slot width instead of display:none');
+  assert.ok(appCss.includes('.tool-slot-hidden{visibility:hidden;pointer-events:none}'), 'mobile .tool-slot-hidden must use visibility:hidden;pointer-events:none');
+  assert.ok(themesCss.includes('align-items: stretch; overflow: visible;'), 'themes.css must set overflow: visible on .snapshot at >=1051px');
+  assert.ok(themesCss.includes('[data-style="classic"] .app-root .overview .monthly .filter-wrap { width:55%; }'), 'classic mobile <=600px must keep .monthly .filter-wrap at 55%');
+  assert.ok(themesCss.includes('-webkit-mask-image:linear-gradient(90deg,transparent 31%,#000 58%),linear-gradient(#000 0 70%,transparent);'), 'themes.css must include -webkit-mask-image');
+  assert.ok(themesCss.includes('-webkit-mask-composite:source-in;'), 'themes.css must include -webkit-mask-composite:source-in');
+  assert.ok(!themesCss.includes('mask-image:linear-gradient(transparent,#000 0 74%,transparent)'), 'dead redundant mask-image line must be removed from themes.css');
+});

@@ -62,6 +62,22 @@ func TestBillingRefreshIsIndependentOfInstanceAndTrafficHealth(t *testing.T) {
 	}
 }
 
+func TestDomesticBillingHidesInternationalRoundDownField(t *testing.T) {
+	cached := map[string]any{
+		"monthly_cost":        12.34,
+		"currency":            "CNY",
+		"round_down_discount": -0.01,
+	}
+	china := SummaryFromBillingCacheForSite(cached, "china")
+	if china == nil || china.RoundDownDiscount != 0 {
+		t.Fatalf("domestic billing must not expose round-down discount: %+v", china)
+	}
+	international := SummaryFromBillingCacheForSite(cached, "international")
+	if international == nil || international.RoundDownDiscount != -0.01 {
+		t.Fatalf("international billing should preserve round-down discount: %+v", international)
+	}
+}
+
 func TestAmbiguousLegacyOverviewRefresh(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {

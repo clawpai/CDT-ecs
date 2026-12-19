@@ -651,19 +651,40 @@
       const protectionGradeMeta = (grade) => ({
         realtime: { label: '探针准实时兜底', cls: 'tag-live' },
         guarded: { label: '探针守护中', cls: 'tag-signal' },
-        delayed: { label: '云端延迟 · 建议装探针', cls: 'tag-warn' },
+        delayed: { label: '云端监控 (5–15m)', cls: 'tag-muted' },
         risk: { label: '高带宽缓冲风险', cls: 'tag-cutoff' },
         notify_only: { label: '仅告警 · 不停机', cls: 'tag-warn' },
         dry_run: { label: '演练模拟中 · 未保护', cls: 'tag-warn' }
       })[grade] || { label: '常规监控', cls: 'tag-muted' };
       const formatBurnMinutes = (min) => {
         if (min == null || !Number.isFinite(Number(min))) return '—';
-        const m = Number(min);
-        if (m < 1) return '< 1 分钟';
-        if (m < 60) return m.toFixed(1) + ' 分钟';
-        if (m < 1440) return (m / 60).toFixed(1) + ' 小时';
-        return (m / 1440).toFixed(1) + ' 天';
+        let minutes = Number(min);
+        if (minutes < 1) return '不到 1 分钟';
+        minutes = Math.round(minutes);
+        if (minutes < 60) return `约 ${minutes} 分钟`;
+        const days = Math.floor(minutes / 1440);
+        const hours = Math.round((minutes - days * 1440) / 60);
+        if (days > 0) return hours >= 24 ? `约 ${days + 1} 天` : `约 ${days} 天${hours ? ` ${hours} 小时` : ''}`;
+        if (hours >= 24) return '约 1 天';
+        return `约 ${Math.max(1, hours)} 小时`;
       };
+      const formatHumanDurationMinutes = (min) => formatBurnMinutes(min);
+      const formatCooldownSeconds = (sec) => {
+        const s = Number(sec);
+        if (!Number.isFinite(s) || s <= 0) return '0 秒';
+        if (s < 60) return `${Math.round(s)} 秒`;
+        return formatHumanDurationMinutes(s / 60);
+      };
+      const formatBurstRate = (gbPerHour) => {
+        const value = Number(gbPerHour);
+        if (!Number.isFinite(value) || value <= 0) return '—';
+        return value >= 1024 ? `约 ${(value / 1024).toFixed(2)} TB/小时` : `约 ${value.toFixed(1)} GB/小时`;
+      };
+      const formatRuntimeHours = (hours) => {
+        const value = Number(hours);
+        return !Number.isFinite(value) || value <= 0 ? '0 小时' : formatBurnMinutes(value * 60);
+      };
+      const isInternationalSite = (site, currency) => String(site || '').toLowerCase() === 'international' || (!site && String(currency || '').toUpperCase() === 'USD');
       const bandwidthBurstPreview = (mbps, inst) => {
         const bw = Number(mbps) || 0;
         const gbPerMin = bw > 0 ? (bw * 60) / (8 * 1073.741824) : 0;
@@ -704,7 +725,7 @@
           worstGrade = config.value.dry_run ? 'dry_run' : 'guarded';
         }
         const ageSec = newestTs > 0 ? Math.max(0, nowTick.value - newestTs) : null;
-        const ageText = ageSec == null ? '' : (ageSec < 60 ? `${ageSec} 秒前` : ageSec < 3600 ? `${Math.floor(ageSec / 60)} 分钟前` : `${(ageSec / 3600).toFixed(1)} 小时前`);
+        const ageText = ageSec == null ? '' : (ageSec < 10 ? '刚刚' : ageSec < 60 ? `${Math.max(1, Math.floor(ageSec / 10) * 10)} 秒前` : ageSec < 3600 ? `${Math.floor(ageSec / 60)} 分钟前` : ageSec < 86400 ? `${Math.floor(ageSec / 3600)} 小时前` : `${Math.floor(ageSec / 86400)} 天前`);
         return { dominantSource, probeOnline, running, throttled, worstGrade, note, maxBwMbps, minBurstBurnMin, ageText };
       });
       const fleetProtectionAudit = computed(() => {
@@ -1203,7 +1224,7 @@
         if (val == null || !Number.isFinite(Number(val))) return '—';
         const n = Number(val);
         const cur = String(currency || 'USD').toUpperCase();
-        const sym = cur === 'CNY' ? '¥' : '$';
+        const sym = cur === 'CNY' ? '¥' : cur === 'USD' ? '$' : (cur ? cur + ' ' : '');
         const sign = n < 0 ? '-' : '';
         const abs = Math.abs(n);
         const digits = (abs > 0 && abs < 0.01) ? 4 : (cur === 'USD' && abs < 10 ? 3 : 2);
@@ -1266,8 +1287,14 @@
         merged.Accounts = Array.isArray(data.Accounts) ? data.Accounts : [];
 
         if (preserveDirtySettings && settingsDirty.value) {
-          config.value.dry_run=merged.dry_run;
-          configBaseline.value=JSON.stringify({...JSON.parse(configBaseline.value),dry_run:merged.dry_run});
+          const baseObj = JSON.parse(configBaseline.value || '{}');
+          config.value.dry_run = merged.dry_run;
+          config.value.passkey_count = merged.passkey_count;
+          passkeyEnabled.value = (merged.passkey_count || 0) > 0;
+          if (config.value.enable_billing === baseObj.enable_billing) {
+            config.value.enable_billing = merged.enable_billing;
+          }
+          configBaseline.value = JSON.stringify({ ...baseObj, dry_run: merged.dry_run, enable_billing: merged.enable_billing });
           config.value.Accounts = merged.Accounts;
         } else {
           config.value = merged;
@@ -1480,6 +1507,9 @@
         newPasskeyName.value = '';
         editingPasskeyId.value = 0;
         editingPasskeyName.value = '';
+        Object.assign(versionInfo, { version: 'dev', commit: 'dev', build_date: '', deployment: null, release: null, checking: false });
+        Object.assign(releaseModal, { open: false, selectedMode: '' });
+        Object.assign(eipModal, { open: false, step: 1, loading: false, busy: false, inst: null, instId: 0, preview: null, keepOld: true, confirmedConfig: false, task: null });
         Object.assign(orphanAudit, { scanning: false, scannedAt: 0, items: [], wasteByCurrency: {}, warnings: [], error: '', cleaningKey: '' });
         Object.assign(dnsTestState, { busy: false, ok: false, message: '' });
         backupState.preview = null;
@@ -1489,7 +1519,8 @@
         Object.assign(budgetSim, { open: false, loading: false, title: '', data: null, error: '' });
         Object.assign(priceQuote, { loading: false, data: null, error: '' });
         Object.assign(spotRadar, { loading: false, items: [], error: '' });
-        Object.assign(sgModal, { open: false, inst: null, loading: false, busy: false, sgId: '', clientIp: '', rules: [] });
+        Object.assign(sgModal, { open: false, inst: null, direction: 'ingress', loading: false, busy: false, sgId: '', clientIp: '', rules: [] });
+        Object.assign(sgModal.form, { ipProtocol: 'tcp', portRange: '22', cidr: '', useClientIp: true, ttlMinutes: 60, ddnsDomain: '', description: '' });
         Object.assign(opsModal, { open: false, inst: null, instId: 0, busy: false, loadingSnaps: false, disks: [], snapshots: [] });
         Object.assign(caModal, { open: false, inst: null, loading: false, running: '', status: null, output: null, error: '' });
         labelModal.open = false;
@@ -1818,8 +1849,9 @@
       // --- 4-Step One-Click EIP Replacement Wizard ---
       const eipModal = reactive({
         open: false, step: 1, loading: false, busy: false,
-        inst: null, preview: null, keepOld: true, confirmedConfig: false, task: null
+        inst: null, instId: 0, preview: null, keepOld: true, confirmedConfig: false, task: null
       });
+      const eipModalInst = computed(() => instances.value.find((x) => x.id === eipModal.instId) || eipModal.inst);
       let eipPollTimer = null;
       const stopEipPoll = () => { clearTimeout(eipPollTimer); eipPollTimer = null; };
       const isTerminalEipState = (st) => ['old_kept', 'completed', 'rolled_back', 'failed'].includes(st);
@@ -1837,7 +1869,7 @@
           try {
             const res = await API.getJSON('get_eip_replace', { accountId });
             if (res.data) {
-              if (eipModal.open && eipModal.inst?.id === accountId) eipModal.task = res.data;
+              if (eipModal.open && (eipModal.instId === accountId || eipModal.inst?.id === accountId)) eipModal.task = res.data;
               if (isTerminalEipState(res.data.state)) {
                 await fetchStatusData();
                 if (activeTab.value === 'rotation' || settingsSubTab.value === 'ddns') await fetchDNSRecords().catch(() => {});
@@ -1845,41 +1877,52 @@
               }
             }
           } catch (_) {}
-          if (eipModal.open && eipModal.inst?.id === accountId) {
+          if (eipModal.open && (eipModal.instId === accountId || eipModal.inst?.id === accountId)) {
             eipPollTimer = setTimeout(tick, 1800);
           }
         };
         eipPollTimer = setTimeout(tick, 1200);
       };
 
+      let eipPreviewSeq = 0;
       const closeEipModal = () => {
+        eipPreviewSeq++;
         stopEipPoll();
+        eipModal.loading = false;
         eipModal.open = false;
       };
 
       const replaceInstanceIP = async (inst, forceFresh = false) => {
+        if (!inst) return;
+        const seq = ++eipPreviewSeq;
+        const targetId = inst.id;
         stopEipPoll();
         eipModal.inst = inst;
+        eipModal.instId = targetId;
         eipModal.preview = null;
         eipModal.keepOld = true;
         eipModal.confirmedConfig = false;
         eipModal.task = inst.eipTask || null;
         eipModal.open = true;
         if (!forceFresh && inst.eipTask && !['completed', 'rolled_back'].includes(inst.eipTask.state)) {
+          eipModal.loading = false;
           eipModal.step = 4;
-          if (!isTerminalEipState(inst.eipTask.state)) pollEipTask(inst.id);
+          if (!isTerminalEipState(inst.eipTask.state)) pollEipTask(targetId);
           return;
         }
         eipModal.step = 1;
         eipModal.loading = true;
         try {
-          const res = await API.getJSON('preview_eip_replace', { accountId: inst.id });
+          const res = await API.getJSON('preview_eip_replace', { accountId: targetId });
+          if (seq !== eipPreviewSeq || !eipModal.open || eipModal.instId !== targetId) return;
           eipModal.preview = res.data || null;
           if (res.data?.profile?.deletionProtection) eipModal.keepOld = true;
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === eipPreviewSeq && eipModal.open && eipModal.instId === targetId) {
+            notifyToast(err.message, 'error');
+          }
         } finally {
-          eipModal.loading = false;
+          if (seq === eipPreviewSeq) eipModal.loading = false;
         }
       };
 
@@ -1890,7 +1933,10 @@
         busyIds[inst.id] = true;
         try {
           const res = await API.postJSON('retry_eip_replace', { accountId: inst.id });
+          eipPreviewSeq++;
+          eipModal.loading = false;
           eipModal.inst = inst;
+          eipModal.instId = inst.id;
           eipModal.task = res.data;
           eipModal.step = 4;
           eipModal.open = true;
@@ -1904,32 +1950,42 @@
       };
 
       const refreshEipPreview = async () => {
-        if (!eipModal.inst) return;
+        const target = eipModalInst.value;
+        if (!target) return;
+        const seq = ++eipPreviewSeq;
+        const targetId = target.id;
         eipModal.loading = true;
         try {
-          const res = await API.getJSON('preview_eip_replace', { accountId: eipModal.inst.id });
+          const res = await API.getJSON('preview_eip_replace', { accountId: targetId });
+          if (seq !== eipPreviewSeq || !eipModal.open || eipModal.instId !== targetId) return;
           eipModal.preview = res.data || null;
           eipModal.confirmedConfig = false;
           notifyToast('已刷新云端 EIP 配置核对单', 'success', 1800);
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === eipPreviewSeq && eipModal.open && eipModal.instId === targetId) {
+            notifyToast(err.message, 'error');
+          }
         } finally {
-          eipModal.loading = false;
+          if (seq === eipPreviewSeq) eipModal.loading = false;
         }
       };
 
       const submitEipReplace = async () => {
+        const target = eipModalInst.value;
+        if (!target) return;
         if (!eipModal.preview?.confirmToken) { notifyToast('请先完成配置核对', 'warning'); return; }
         eipModal.busy = true;
         try {
           const res = await API.postJSON('start_eip_replace', {
-            accountId: eipModal.inst.id,
+            accountId: target.id,
             keepOld: !!eipModal.keepOld,
             confirmToken: eipModal.preview.confirmToken
           });
+          eipPreviewSeq++;
+          eipModal.loading = false;
           eipModal.task = res.data;
           eipModal.step = 4;
-          pollEipTask(eipModal.inst.id);
+          pollEipTask(target.id);
         } catch (err) {
           notifyToast(err.message, 'error');
         } finally {
@@ -1938,8 +1994,10 @@
       };
 
       const rollbackRetainedEip = async (inst) => {
-        const oldIp = inst.eipTask?.oldIp || '原 IP';
-        const newIp = inst.eipTask?.newIp || inst.publicIp || '新 IP';
+        if (!inst) return;
+        const modalTask = (eipModal.open && (eipModal.instId === inst.id || eipModal.inst?.id === inst.id)) ? eipModal.task : null;
+        const oldIp = inst.eipTask?.oldIp || modalTask?.oldIp || '原 IP';
+        const newIp = inst.eipTask?.newIp || modalTask?.newIp || inst.publicIp || '新 IP';
         const ok = await askConfirm({
           title: '确认回退至旧公网 IP',
           message: `将把实例 ${inst.instanceName || inst.instanceId} 重新绑定回保留的旧 EIP (${oldIp})，恢复域名解析，并自动移出共享带宽包、释放新申请的 EIP (${newIp})。`,
@@ -1950,7 +2008,10 @@
         busyIds[inst.id] = true;
         try {
           const res = await API.postJSON('rollback_eip_replace', { accountId: inst.id });
+          eipPreviewSeq++;
+          eipModal.loading = false;
           eipModal.inst = inst;
+          eipModal.instId = inst.id;
           eipModal.task = res.data;
           eipModal.step = 4;
           eipModal.open = true;
@@ -1964,7 +2025,9 @@
       };
 
       const releaseRetainedEip = async (inst) => {
-        const oldIp = inst.eipTask?.oldIp || '旧 IP';
+        if (!inst) return;
+        const modalTask = (eipModal.open && (eipModal.instId === inst.id || eipModal.inst?.id === inst.id)) ? eipModal.task : null;
+        const oldIp = inst.eipTask?.oldIp || modalTask?.oldIp || '旧 IP';
         const ok = await askConfirm({
           title: '确认释放保留的旧 EIP',
           message: `确认新 IP 业务正常后，将从云端彻底释放保留的旧 EIP (${oldIp}) 以停止空置占压费。释放后不可再找回该旧 IP。`,
@@ -1975,7 +2038,7 @@
         busyIds[inst.id] = true;
         try {
           const res = await API.postJSON('release_old_eip', { accountId: inst.id });
-          if (eipModal.open && eipModal.inst?.id === inst.id) {
+          if (eipModal.open && (eipModal.instId === inst.id || eipModal.inst?.id === inst.id)) {
             eipModal.task = res.data;
             pollEipTask(inst.id);
           } else {
@@ -2084,6 +2147,11 @@
 
       // --- Explicit Multi-Record DNS Management ---
       const dnsForm = reactive({ id: 0, record: '', targetValue: '', note: '', proxied: false, ttl: 120, busy: false, syncingAll: false });
+      watch(() => config.value.Ddns?.provider, (provider) => {
+        if (provider !== 'cloudflare' && Number(dnsForm.ttl) === 1) {
+          dnsForm.ttl = 120;
+        }
+      });
       const draggingDnsId = ref(null);
       const parseDnsTargetValue = (val) => {
         if (!val || !val.includes(':')) return { targetKind: '', targetId: 0 };
@@ -2343,7 +2411,7 @@
         try {
           await API.postJSON('restore_schedule_block', { groupKey: inst.groupKey });
           notifyToast('已解除流量保护锁定', 'success');
-          await Promise.all([fetchStatusData(), fetchOverviewCharts()]);
+          await Promise.all([fetchConfig(true), fetchStatusData(), fetchOverviewCharts()]);
         } catch (err) {
           notifyToast(err.message, 'error');
         } finally {
@@ -2357,7 +2425,22 @@
         netMode: 'eip', offsetGb: 0, apiGb: 0,
         installCmd: '', headerInstallCmd: '', uninstallCmd: ''
       });
+      let probeSeq = 0;
+      const closeProbeModal = () => {
+        probeSeq++;
+        probeModal.open = false;
+        probeModal.loading = false;
+      };
+      watch(() => probeModal.open, (v) => {
+        if (!v) {
+          probeSeq++;
+          probeModal.loading = false;
+        }
+      });
       const openProbeModal = async (inst) => {
+        if (!inst) return;
+        const seq = ++probeSeq;
+        const targetId = inst.id;
         probeModal.inst = inst;
         probeModal.open = true;
         probeModal.loading = true;
@@ -2369,7 +2452,8 @@
         probeModal.headerInstallCmd = '';
         probeModal.uninstallCmd = '';
         try {
-          const res = await API.getJSON('get_probe', { accountId: inst.id });
+          const res = await API.getJSON('get_probe', { accountId: targetId });
+          if (seq !== probeSeq || !probeModal.open || probeModal.inst?.id !== targetId) return;
           probeModal.probe = res.data || null;
           probeModal.apiGb = Number(res.apiGb ?? inst.trafficUsed ?? 0);
           probeModal.netMode = res.data?.netMode || 'eip';
@@ -2382,35 +2466,46 @@
           probeModal.headerInstallCmd = res.headerInstallCmd || '';
           probeModal.uninstallCmd = res.uninstallCmd || '';
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === probeSeq && probeModal.open && probeModal.inst?.id === targetId) {
+            notifyToast(err.message, 'error');
+          }
         } finally {
-          probeModal.loading = false;
+          if (seq === probeSeq) probeModal.loading = false;
         }
       };
       const generateProbeToken = async (rotate = false) => {
+        const targetId = probeModal.inst?.id;
+        if (!targetId || probeModal.loading) return;
+        const seq = ++probeSeq;
+        const netMode = probeModal.netMode;
         probeModal.loading = true;
         try {
           const initialOffset = Number(probeModal.offsetGb) || 0;
-          const res = await API.postJSON('create_probe_token', { accountId: probeModal.inst.id, rotate, netMode: probeModal.netMode });
-          probeModal.probe = res.data;
-          probeModal.netMode = res.data?.netMode || probeModal.netMode;
-          probeModal.installCmd = res.installCmd || '';
-          probeModal.headerInstallCmd = res.headerInstallCmd || '';
-          probeModal.uninstallCmd = res.uninstallCmd || '';
+          const res = await API.postJSON('create_probe_token', { accountId: targetId, rotate, netMode });
+          let nextProbe = res.data;
           if (!rotate && initialOffset > 0) {
             const modeRes = await API.postJSON('set_probe_mode', {
-              accountId: probeModal.inst.id,
-              netMode: probeModal.netMode,
+              accountId: targetId,
+              netMode: res.data?.netMode || netMode,
               calibrationOffsetGb: initialOffset
             }).catch(() => null);
-            if (modeRes?.data) probeModal.probe = modeRes.data;
+            if (modeRes?.data) nextProbe = modeRes.data;
+          }
+          if (seq === probeSeq && probeModal.open && probeModal.inst?.id === targetId) {
+            probeModal.probe = nextProbe;
+            probeModal.netMode = nextProbe?.netMode || netMode;
+            probeModal.installCmd = res.installCmd || '';
+            probeModal.headerInstallCmd = res.headerInstallCmd || '';
+            probeModal.uninstallCmd = res.uninstallCmd || '';
           }
           notifyToast(rotate ? '探针密钥已重置，请重新运行安装命令' : '探针安装命令已生成', 'success');
           await fetchStatusData();
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === probeSeq && probeModal.open && probeModal.inst?.id === targetId) {
+            notifyToast(err.message, 'error');
+          }
         } finally {
-          probeModal.loading = false;
+          if (seq === probeSeq) probeModal.loading = false;
         }
       };
       const saveProbeSettings = async () => {
@@ -2432,19 +2527,28 @@
         }
       };
       const removeProbe = async () => {
+        const targetId = probeModal.inst?.id;
+        if (!targetId || probeModal.loading) return;
         const res = await askConfirm({ title: '停用并删除探针记录', message: '删除后该实例的旧探针 Token 将立即失效。', confirmText: '删除探针', danger: true });
-        if (!res.ok) return;
+        if (!res.ok || !probeModal.open || probeModal.inst?.id !== targetId) return;
+        const seq = ++probeSeq;
         probeModal.loading = true;
         try {
-          await API.postJSON('delete_probe', { accountId: probeModal.inst.id });
-          probeModal.probe = null;
-          probeModal.installCmd = '';
+          await API.postJSON('delete_probe', { accountId: targetId });
+          if (seq === probeSeq && probeModal.open && probeModal.inst?.id === targetId) {
+            probeModal.probe = null;
+            probeModal.installCmd = '';
+            probeModal.headerInstallCmd = '';
+            probeModal.uninstallCmd = '';
+          }
           notifyToast('探针记录已删除', 'success');
           await fetchStatusData();
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === probeSeq && probeModal.open && probeModal.inst?.id === targetId) {
+            notifyToast(err.message, 'error');
+          }
         } finally {
-          probeModal.loading = false;
+          if (seq === probeSeq) probeModal.loading = false;
         }
       };
 
@@ -2474,6 +2578,7 @@
         }
         createModal.consumed=false;
         createModal.step = 1;
+        createModal.diskOptions = [{ value: 'cloud_essd_entry', label: 'ESSD Entry', min: 20, max: 32768 }];
         priceQuote.data = null; priceQuote.error = '';
         spotRadar.items = []; spotRadar.error = '';
         createModal.previewId = '';
@@ -2505,15 +2610,39 @@
         createModal.open = true;
       };
 
+      let pickingSpotRadar = false;
       const onCreateAccountChange = () => {
         const acc = (config.value.Accounts || []).find((a) => a.groupKey === createModal.form.accountGroupKey);
         if (acc) createModal.form.regionId = acc.regionId;
         createModal.form.zoneId = '';
+        createModal.diskOptions = [{ value: 'cloud_essd_entry', label: 'ESSD Entry', min: 20, max: 32768 }];
+        createModal.form.systemDiskCategory = 'cloud_essd_entry';
+        priceQuote.data = null; priceQuote.error = '';
+        spotRadar.items = []; spotRadar.error = '';
       };
 
       watch(() => [createModal.form.regionId, createModal.form.instanceType, createModal.form.spotStrategy], () => {
         createModal.form.zoneId = '';
+        priceQuote.data = null; priceQuote.error = '';
+        if (!pickingSpotRadar) {
+          createModal.diskOptions = [{ value: 'cloud_essd_entry', label: 'ESSD Entry', min: 20, max: 32768 }];
+          createModal.form.systemDiskCategory = 'cloud_essd_entry';
+          spotRadar.items = []; spotRadar.error = '';
+        }
       });
+
+      const selectSpotRadarZone = async (pt) => {
+        if (!pt) return;
+        pickingSpotRadar = true;
+        try {
+          createModal.form.spotStrategy = 'SpotWithPriceLimit';
+          createModal.form.spotPriceLimit = Number((Number(pt.spotPrice || 0) * 1.15).toFixed(4));
+          await nextTick();
+          createModal.form.zoneId = pt.zoneId || '';
+        } finally {
+          pickingSpotRadar = false;
+        }
+      };
 
       const fetchCreateDiskOptions = async () => {
         createModal.loadingDisks = true;
@@ -2636,6 +2765,7 @@
         spotModal.open = true;
       };
       const editSpotTemplate = (tpl) => {
+        spotRadar.items = []; spotRadar.error = '';
         Object.assign(spotModal.form, { ...tpl, fallbackInstanceTypesText: (tpl.fallbackInstanceTypes || []).join(', '), loginPassword: '' });
         spotModal.open = true;
       };
@@ -2768,7 +2898,47 @@
           : '；若全员均触及月度红线，全组省钱停机保护。';
         return `当前规则：当值班账号满足 ${parts.join(joiner)} 时，自动省钱停机并切换下一台健康备机${tail}`;
       };
-      const compositeRuleSummary = computed(() => buildCompositeRuleSummary(rotationModal.form, rotationModal.form.budgetCurrency || 'USD'));
+      const siteDefaultCurrency = (siteType) => (siteType === 'china' || siteType === 'domestic') ? 'CNY' : 'USD';
+      const rotationGroupCurrency = (rg) => {
+        const explicit = String(rg?.plan?.budgetCurrency || rg?.poolSummary?.budgetCurrency || '').toUpperCase();
+        if (explicit === 'USD' || explicit === 'CNY') return explicit;
+        const accs = config.value.Accounts || [];
+        const accByKey = new Map(accs.map((a) => [a.groupKey, a]));
+        for (const m of (rg?.members || [])) {
+          const cur = String(m.costCurrency || '').toUpperCase();
+          if (cur === 'USD' || cur === 'CNY') return cur;
+          const inst = instances.value.find((i) => i.id === m.accountId);
+          const g = inst && accByKey.get(inst.groupKey);
+          const st = m.siteType || g?.siteType;
+          if (st) return siteDefaultCurrency(st);
+        }
+        if (accs.length > 0 && accs.every((a) => a.siteType === 'china' || a.siteType === 'domestic')) return 'CNY';
+        return 'USD';
+      };
+      const resolvedRotationCurrency = computed(() => {
+        const raw = (rotationModal.form.budgetCurrency || '').toUpperCase();
+        if (raw === 'USD' || raw === 'CNY') return raw;
+        const accs = config.value.Accounts || [];
+        const accByKey = new Map(accs.map((a) => [a.groupKey, a]));
+        for (const id of rotationModal.form.memberIds) {
+          const inst = instances.value.find((i) => i.id === id);
+          const g = inst && accByKey.get(inst.groupKey);
+          if (g) return (g.siteType === 'china' || g.siteType === 'domestic') ? 'CNY' : 'USD';
+        }
+        if (accs.length > 0 && accs.every((a) => a.siteType === 'china' || a.siteType === 'domestic')) return 'CNY';
+        return 'USD';
+      });
+      watch(resolvedRotationCurrency, (next, prev) => {
+        if (!rotationModal.open || !prev || next === prev) return;
+        if (next === 'CNY' && prev === 'USD') {
+          if (Number(rotationModal.form.budgetLimit) === 0.42) rotationModal.form.budgetLimit = 5;
+          if (Number(rotationModal.form.triggerBudgetLimit) === 0.42) rotationModal.form.triggerBudgetLimit = 5;
+        } else if (next === 'USD' && prev === 'CNY') {
+          if (Number(rotationModal.form.budgetLimit) === 5) rotationModal.form.budgetLimit = 0.42;
+          if (Number(rotationModal.form.triggerBudgetLimit) === 5) rotationModal.form.triggerBudgetLimit = 0.42;
+        }
+      }, { flush: 'sync' });
+      const compositeRuleSummary = computed(() => buildCompositeRuleSummary(rotationModal.form, resolvedRotationCurrency.value));
       const wizardCompositeRuleSummary = computed(() => buildCompositeRuleSummary(wizardModal.form, resolvedWizardCurrency.value));
 
       const syncRotationMemberConfigs = () => {
@@ -2944,6 +3114,7 @@
           const durUnpacked = unpackDurationHours(rg.plan?.triggerDurationHours);
           const tTraffic = Number(rg.plan?.triggerTrafficGb) || 0;
           const tBudget = Number(rg.plan?.triggerBudgetLimit) || 0;
+          const defaultBudget = rotationGroupCurrency(rg) === 'CNY' ? 5 : 0.42;
           Object.assign(rotationModal.form, {
             id: rg.id, name: rg.name, note: rg.plan?.note || '', mode: rg.mode || 'shift', enabled: !!rg.enabled,
             shiftHours: rg.shiftHours || 6, balanceDiffGb: rg.balanceDiffGb || 10,
@@ -2953,7 +3124,7 @@
             windowEnd: we || '24:00',
             evalIntervalHours: rg.evalIntervalHours ?? rg.plan?.evalIntervalHours ?? 0,
             failoverEnabled: rg.plan?.failoverEnabled !== false,
-            budgetLimit: Number(rg.plan?.budgetLimit) || 0.42,
+            budgetLimit: Number(rg.plan?.budgetLimit) || defaultBudget,
             budgetCurrency: rg.plan?.budgetCurrency || '',
             budgetStrategy: rg.plan?.budgetStrategy || 'relay',
             budgetDiff: Number(rg.plan?.budgetDiff) || 0.05,
@@ -2968,7 +3139,7 @@
             triggerDurationValue: durUnpacked.value,
             triggerDurationUnit: durUnpacked.unit,
             triggerBudgetEnabled: tBudget > 0,
-            triggerBudgetLimit: tBudget > 0 ? tBudget : 0.42,
+            triggerBudgetLimit: tBudget > 0 ? tBudget : defaultBudget,
             compositeExhaustedAction: rg.plan?.compositeExhaustedAction || 'stop_all',
             hcEnabled: !!hc.enabled,
             hcProtocol: hc.protocol || 'tcp',
@@ -2993,17 +3164,19 @@
             }))
           });
         } else {
+          const accs = config.value.Accounts || [];
+          const defaultBudget = (accs.length > 0 && accs.every((a) => a.siteType === 'china' || a.siteType === 'domestic')) ? 5 : 0.42;
           Object.assign(rotationModal.form, {
             id: 0, name: '', note: '', mode: presetMode || 'shift', enabled: true, shiftHours: 12, balanceDiffGb: 5,
             shiftScheduleType: 'timetable',
             windowAllDay: true, windowStart: '08:00', windowEnd: '24:00',
             evalIntervalHours: 1, failoverEnabled: true,
-            budgetLimit: 0.42, budgetCurrency: presetMode === 'composite' ? '' : 'USD', budgetStrategy: 'relay', budgetDiff: 0.05,
+            budgetLimit: defaultBudget, budgetCurrency: '', budgetStrategy: 'relay', budgetDiff: 0.05,
             budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetExhaustedAction: 'stop_all', budgetRefreshMinutes: 15,
             triggerLogic: 'or',
             triggerTrafficEnabled: true, triggerTrafficGb: 180,
             triggerDurationEnabled: true, triggerDurationValue: 3, triggerDurationUnit: 'day',
-            triggerBudgetEnabled: false, triggerBudgetLimit: 0.42,
+            triggerBudgetEnabled: false, triggerBudgetLimit: defaultBudget,
             compositeExhaustedAction: 'stop_all',
             hcEnabled: false, hcProtocol: 'tcp', hcPort: 443, hcPath: '/', hcIntervalSec: 60, hcTimeoutSec: 5, hcFailThreshold: 3, hcAction: 'alert_only',
             plan:{port:0,warm:0,grace:30,cooldown:60,simulate:false,hours:[]},
@@ -3259,9 +3432,23 @@
           wizardModal.form.memberIds = [];
         }
       };
+      let hydratingWizard = false;
+      let wizardPreflightSeq = 0;
+      watch(() => wizardModal.open, (v) => {
+        if (!v) {
+          wizardPreflightSeq++;
+          wizardModal.preflighting = false;
+          wizardModal.testingBss = false;
+        }
+      });
       const selectWizardScenario = (id) => {
+        hydratingWizard = true;
+        try {
+        wizardPreflightSeq++;
         wizardModal.scenario = id;
         wizardModal.preflight = null;
+        wizardModal.preflighting = false;
+        wizardModal.testingBss = false;
         const f = wizardModal.form;
         const replaceName = WIZARD_DEFAULT_NAMES.has((f.name || '').trim());
         if (id === 'intl_budget_05') {
@@ -3287,12 +3474,14 @@
             enableBilling: false, applyStopCharging: true, grace: 30
           });
         } else if (id === 'composite_or_and') {
+          const accs = config.value.Accounts || [];
+          const allChina = accs.length > 0 && accs.every((a) => a.siteType === 'china' || a.siteType === 'domestic');
           Object.assign(f, {
             name: replaceName ? '复合条件轮换池' : f.name,
             mode: 'composite', triggerLogic: 'or',
             triggerTrafficEnabled: true, triggerTrafficGb: 180,
             triggerDurationEnabled: true, triggerDurationValue: 3, triggerDurationUnit: 'day',
-            triggerBudgetEnabled: true, triggerBudgetLimit: 0.42,
+            triggerBudgetEnabled: true, triggerBudgetLimit: allChina ? 5 : 0.42,
             budgetCurrency: '', budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetRefreshMinutes: 15,
             compositeExhaustedAction: 'stop_all',
             enableBilling: true, applyStopCharging: true, grace: 30
@@ -3305,11 +3494,20 @@
           });
         }
         if (!wizardModal.membersTouched) applyWizardAutoMembers(id);
+        } finally {
+          hydratingWizard = false;
+        }
       };
       const openRotationWizard = (scenarioId = 'intl_budget_05') => {
+        const accs = config.value.Accounts || [];
+        const allChina = accs.length > 0 && accs.every((a) => a.siteType === 'china' || a.siteType === 'domestic');
+        const rawScenario = scenarioId || 'intl_budget_05';
+        const effectiveScenario = (rawScenario === 'intl_budget_05' && allChina) ? 'custom_budget' : rawScenario;
+        wizardPreflightSeq++;
         wizardModal.step = 1;
         wizardModal.preflight = null;
         wizardModal.preflighting = false;
+        wizardModal.testingBss = false;
         wizardModal.membersTouched = false;
         wizardModal.form.name = '';
         wizardModal.form.note = '';
@@ -3325,12 +3523,15 @@
         wizardModal.form.hcIntervalSec = 60;
         wizardModal.form.hcFailThreshold = 3;
         wizardModal.form.hcAction = 'failover';
-        selectWizardScenario(scenarioId);
+        selectWizardScenario(effectiveScenario);
         wizardModal.open = true;
       };
       const runWizardPreflight = async (checkBss = false) => {
+        const seq = ++wizardPreflightSeq;
         if (!wizardModal.form.memberIds.length) {
           wizardModal.preflight = null;
+          wizardModal.preflighting = false;
+          wizardModal.testingBss = false;
           return;
         }
         if (checkBss) wizardModal.testingBss = true;
@@ -3338,7 +3539,7 @@
         try {
           const f = wizardModal.form;
           const payload = {
-            memberIds: f.memberIds,
+            memberIds: [...f.memberIds],
             checkBss,
             mode: f.mode
           };
@@ -3350,6 +3551,7 @@
             payload.compositeExhaustedAction = f.compositeExhaustedAction || 'stop_all';
           }
           const res = await API.postJSON('rotation_wizard_preflight', payload);
+          if (seq !== wizardPreflightSeq || !wizardModal.open) return;
           wizardModal.preflight = res.data;
           if (checkBss) {
             const okCnt = (res.data?.bssChecks || []).filter((c) => c.ok).length;
@@ -3357,10 +3559,14 @@
             notifyToast(`BSS 账单权限检测完成：${okCnt}/${totalCnt} 个账号通过`, okCnt === totalCnt ? 'success' : 'warning');
           }
         } catch (err) {
-          notifyToast(err.message || '预检请求失败，请重试', 'error');
+          if (seq === wizardPreflightSeq && wizardModal.open) {
+            notifyToast(err.message || '预检请求失败，请重试', 'error');
+          }
         } finally {
-          wizardModal.testingBss = false;
-          wizardModal.preflighting = false;
+          if (seq === wizardPreflightSeq) {
+            wizardModal.testingBss = false;
+            wizardModal.preflighting = false;
+          }
         }
       };
       const toggleWizardMember = (accId) => {
@@ -3373,14 +3579,26 @@
       const resolvedWizardCurrency = computed(() => {
         const raw = (wizardModal.form.budgetCurrency || '').toUpperCase();
         if (raw === 'USD' || raw === 'CNY') return raw;
-        const accByKey = new Map((config.value.Accounts || []).map((a) => [a.groupKey, a]));
+        const accs = config.value.Accounts || [];
+        const accByKey = new Map(accs.map((a) => [a.groupKey, a]));
         for (const id of wizardModal.form.memberIds) {
           const inst = instances.value.find((i) => i.id === id);
           const g = inst && accByKey.get(inst.groupKey);
           if (g) return (g.siteType === 'china' || g.siteType === 'domestic') ? 'CNY' : 'USD';
         }
+        if (accs.length > 0 && accs.every((a) => a.siteType === 'china' || a.siteType === 'domestic')) return 'CNY';
         return 'USD';
       });
+      watch(resolvedWizardCurrency, (next, prev) => {
+        if (!wizardModal.open || hydratingWizard || !prev || next === prev) return;
+        if (next === 'CNY' && prev === 'USD') {
+          if (Number(wizardModal.form.budgetLimit) === 0.42) wizardModal.form.budgetLimit = 5;
+          if (Number(wizardModal.form.triggerBudgetLimit) === 0.42) wizardModal.form.triggerBudgetLimit = 5;
+        } else if (next === 'USD' && prev === 'CNY') {
+          if (Number(wizardModal.form.budgetLimit) === 5) wizardModal.form.budgetLimit = 0.42;
+          if (Number(wizardModal.form.triggerBudgetLimit) === 5) wizardModal.form.triggerBudgetLimit = 0.42;
+        }
+      }, { flush: 'sync' });
       const wizardCoverageEstimate = computed(() => {
         const picked = instances.value.filter((i) => wizardModal.form.memberIds.includes(i.id));
         const accByKey = new Map((config.value.Accounts || []).map((a) => [a.groupKey, a]));
@@ -3391,15 +3609,16 @@
         const poolSeen = new Set();
         const dayOfMonth = Math.max(1, new Date(Date.now() + 8 * 3600 * 1000).getUTCDate());
         const curr = resolvedWizardCurrency.value;
-        const usdRate = Number(config.value?.usd_rate) || 7.0;
+        const usdRate = Number(extra.insights.rate?.usd) || Number(config.value.Accounts?.find((a) => a.rate?.usd > 0)?.rate?.usd) || window.ECSDashboard.referenceRate.usd;
         for (const inst of picked) {
           const g = accByKey.get(inst.groupKey);
-          const bid = g?.ownerKey ? `owner:${g.ownerKey}|${g.siteType}` : `${g?.AccessKeyId || inst.groupKey}|${g?.siteType || 'international'}`;
+          const site = g?.siteType || inst.siteType || '';
+          const bid = g?.ownerKey ? `owner:${g.ownerKey}|${site}` : `${g?.AccessKeyId || inst.groupKey}|${site}`;
           if (!billingIds.has(bid)) {
             billingIds.add(bid);
             if (g?.billing?.monthly_cost != null) {
               const raw = Number(g.billing.monthly_cost) || 0;
-              const billCurr = String(g.billing.cost_currency || g.billing.currency || '').toUpperCase();
+              const billCurr = String(g.billing.cost_currency || g.billing.currency || siteDefaultCurrency(site)).toUpperCase();
               const conv = (billCurr && billCurr !== curr)
                 ? (billCurr === 'USD' && curr === 'CNY' ? raw * usdRate : billCurr === 'CNY' && curr === 'USD' ? raw / usdRate : raw)
                 : raw;
@@ -3660,7 +3879,8 @@
           const nextWaste = {};
           for (const rem of orphanAudit.items) {
             if (rem.estMonthlyWaste > 0) {
-              const c = rem.currency || 'USD';
+              const acc = (config.value.Accounts || []).find((a) => a.groupKey === rem.groupKey);
+              const c = rem.currency || siteDefaultCurrency(acc?.siteType);
               nextWaste[c] = (nextWaste[c] || 0) + Number(rem.estMonthlyWaste);
             }
           }
@@ -3759,11 +3979,20 @@
           ? instances.value.filter((i) => selectedInstanceIds.value.includes(i.id))
           : visibleInstances.value;
         const lines = ['# Generated by ECS Controller', ''];
+        const usedAliases = new Set();
         let count = 0;
         for (const inst of source) {
           if (!inst.publicIp) continue;
-          const alias = String(instDisplayName(inst) || inst.remark || inst.instanceId || ('ecs-' + inst.id))
+          const base = String(instDisplayName(inst) || inst.remark || inst.instanceId || ('ecs-' + inst.id))
             .replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || ('ecs-' + inst.id);
+          let alias = base;
+          if (usedAliases.has(alias.toLowerCase())) {
+            let n = 2;
+            while (usedAliases.has(`${base}-${n}`.toLowerCase())) n++;
+            alias = `${base}-${n}`;
+            if (usedAliases.has(alias.toLowerCase())) alias = `${base}-${inst.id}`;
+          }
+          usedAliases.add(alias.toLowerCase());
           lines.push(`Host ${alias}`);
           lines.push(`    HostName ${inst.publicIp}`);
           lines.push(`    User root`);
@@ -4148,6 +4377,7 @@
         validateAccounts,
         fetchImpl: API.request,
         fetchConfig: () => fetchConfig(false),
+        syncSettings: () => fetchConfig(false),
         fetchStatusData,
         fetchAllInstances: () => Promise.all([fetchOverviewCharts(), fetchRotationGroups()]),
         openAlert: (msg, type) => notifyToast(msg, type === 'info' ? 'warning' : (type || 'success')),
@@ -4231,7 +4461,7 @@
         try {
           await API.postJSON('restore_schedule_block', { groupKey: acc.groupKey });
           notifyToast('已解除定时任务流量封锁', 'success');
-          await fetchConfig(true);
+          await Promise.all([fetchConfig(true), fetchStatusData()]);
         } catch (err) {
           notifyToast(err.message, 'error');
         }
@@ -4293,19 +4523,24 @@
       // --- Settings Actions ---
       const savingSettings = ref(false);
       const saveSystemSettings = async () => {
+        if (!settingsDirty.value && !extra.optionsDirty.value) return;
         savingSettings.value = true;
         try {
-          await persistConfig('系统设置已保存', 'settings');
-          savedThreshold.value=config.value.traffic_threshold;
-          savedAction.value=config.value.threshold_action;
-          passwordLoginEnabled.value = config.value.password_login_enabled !== false;
-          passkeyEnabled.value = (config.value.passkey_count || 0) > 0;
-          sim.result=null;
-          brand.name = config.value.AppBrand?.name || 'ECS 控制台';
-          brand.logo_url = config.value.AppBrand?.logo_url || '';
-          brand.logo_preset = config.value.AppBrand?.logo_preset || logoChoice.value || 'umaru';
-          persistBrandCache(brand);
-
+          if (settingsDirty.value) {
+            await persistConfig('系统设置已保存', 'settings');
+            savedThreshold.value = config.value.traffic_threshold;
+            savedAction.value = config.value.threshold_action;
+            passwordLoginEnabled.value = config.value.password_login_enabled !== false;
+            passkeyEnabled.value = (config.value.passkey_count || 0) > 0;
+            sim.result = null;
+            brand.name = config.value.AppBrand?.name || 'ECS 控制台';
+            brand.logo_url = config.value.AppBrand?.logo_url || '';
+            brand.logo_preset = config.value.AppBrand?.logo_preset || logoChoice.value || 'umaru';
+            persistBrandCache(brand);
+          }
+          if (extra.optionsDirty.value) {
+            await extra.saveInsights();
+          }
         } catch (err) {
           notifyToast(err.message, 'error');
         } finally {
@@ -4414,6 +4649,7 @@
           const url = `${res.url}&v=${Date.now()}`;
           config.value.AppBrand.logo_url = url;
           brand.logo_url = url;
+          persistBrandCache(brand);
           try {
             const base = JSON.parse(configBaseline.value || '{}');
             if (base && typeof base === 'object') {
@@ -4491,28 +4727,43 @@
         sgId: '', clientIp: '', rules: [],
         form: { ipProtocol: 'tcp', portRange: '22', cidr: '', useClientIp: true, ttlMinutes: 60, ddnsDomain: '', description: '' }
       });
+      let sgSeq = 0;
+      watch(() => sgModal.open, (v) => {
+        if (!v) {
+          sgSeq++;
+          sgModal.loading = false;
+        }
+      });
       const openSGModal = async (inst) => {
         if (!inst) return;
+        sgSeq++;
         sgModal.inst = inst;
         sgModal.direction = 'ingress';
         sgModal.sgId = inst.securityGroupId || '';
         sgModal.clientIp = '';
         sgModal.rules = [];
+        Object.assign(sgModal.form, { ipProtocol: 'tcp', portRange: '22', cidr: '', useClientIp: true, ttlMinutes: 60, ddnsDomain: '', description: '' });
         sgModal.open = true;
         await loadSGRules();
       };
       const loadSGRules = async () => {
         if (!sgModal.inst) return;
+        const seq = ++sgSeq;
+        const targetId = sgModal.inst.id;
+        const dir = sgModal.direction;
         sgModal.loading = true;
         try {
-          const res = await API.postJSON('get_security_group_rules', { accountId: sgModal.inst.id, direction: sgModal.direction });
+          const res = await API.postJSON('get_security_group_rules', { accountId: targetId, direction: dir });
+          if (seq !== sgSeq || !sgModal.open || sgModal.inst?.id !== targetId || sgModal.direction !== dir) return;
           sgModal.sgId = res.securityGroupId || sgModal.inst.securityGroupId || '';
           sgModal.clientIp = res.clientIp || '';
           sgModal.rules = res.rules || [];
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === sgSeq && sgModal.open && sgModal.inst?.id === targetId && sgModal.direction === dir) {
+            notifyToast(err.message, 'error');
+          }
         } finally {
-          sgModal.loading = false;
+          if (seq === sgSeq) sgModal.loading = false;
         }
       };
       const addSGRule = async () => {
@@ -4570,8 +4821,17 @@
         reinstall: { osKey: 'debian_12', password: '', systemDiskSize: 0, confirmInstanceId: '' }
       });
       const opsModalInst = computed(() => instances.value.find((x) => x.id === opsModal.instId) || opsModal.inst);
+      let opsSnapSeq = 0;
+      watch(() => opsModal.open, (v) => {
+        if (!v) {
+          opsSnapSeq++;
+          opsModal.loadingSnaps = false;
+        }
+      });
       const openOpsModal = async (inst, tab = 'attr') => {
         if (!inst) return;
+        opsSnapSeq++;
+        opsModal.loadingSnaps = false;
         opsModal.inst = inst;
         opsModal.instId = inst.id;
         opsModal.tab = tab;
@@ -4579,10 +4839,14 @@
         opsModal.snapshots = [];
         opsModal.snap.diskId = '';
         opsModal.snap.snapshotName = '';
+        opsModal.snap.retentionDays = 3;
         opsModal.attr.instanceName = inst.instanceName || '';
         opsModal.attr.password = '';
         opsModal.attr.deletionProtection = !!inst.deletionProtection;
+        opsModal.release.afterHours = 6;
         opsModal.release.customTime = '';
+        opsModal.reinstall.osKey = 'debian_12';
+        opsModal.reinstall.systemDiskSize = 0;
         opsModal.reinstall.confirmInstanceId = '';
         opsModal.reinstall.password = '';
         opsModal.open = true;
@@ -4609,11 +4873,12 @@
         opsModal.busy = true;
         try {
           const payload = { accountId: opsModal.inst.id };
+          const usingAfterHours = !clear && !opsModal.release.customTime;
           if (clear) payload.autoReleaseTime = '';
           else if (opsModal.release.customTime) payload.autoReleaseTime = opsModal.release.customTime;
           else payload.afterHours = Number(opsModal.release.afterHours) || 6;
           const res = await API.postJSON('set_auto_release_time', payload);
-          opsModal.release.customTime = res.autoReleaseTime || '';
+          opsModal.release.customTime = (clear || usingAfterHours) ? '' : (res.autoReleaseTime || '');
           notifyToast(res.message || '定时释放设置已更新', 'success');
           await fetchStatusData();
         } catch (err) {
@@ -4624,18 +4889,23 @@
       };
       const loadOpsSnapshots = async () => {
         if (!opsModal.inst) return;
+        const seq = ++opsSnapSeq;
+        const targetId = opsModal.inst.id;
         opsModal.loadingSnaps = true;
         try {
-          const res = await API.postJSON('list_instance_snapshots', { accountId: opsModal.inst.id });
+          const res = await API.postJSON('list_instance_snapshots', { accountId: targetId });
+          if (seq !== opsSnapSeq || !opsModal.open || opsModal.instId !== targetId) return;
           opsModal.disks = res.disks || [];
           opsModal.snapshots = res.snapshots || [];
           if (!opsModal.disks.some((d) => d.diskId === opsModal.snap.diskId)) {
             opsModal.snap.diskId = opsModal.disks[0]?.diskId || '';
           }
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === opsSnapSeq && opsModal.open && opsModal.instId === targetId) {
+            notifyToast(err.message, 'error');
+          }
         } finally {
-          opsModal.loadingSnaps = false;
+          if (seq === opsSnapSeq) opsModal.loadingSnaps = false;
         }
       };
       const createTempSnapshotNow = async () => {
@@ -4690,6 +4960,7 @@
           notifyToast(res.message || '重装系统已提交', 'success', 6000);
           opsModal.reinstall.confirmInstanceId = '';
           opsModal.reinstall.password = '';
+          await fetchStatusData();
         } catch (err) {
           notifyToast(err.message, 'error');
         } finally {
@@ -4698,8 +4969,17 @@
       };
 
       const caModal = reactive({ open: false, inst: null, loading: false, running: '', status: null, output: null, error: '' });
+      let caSeq = 0;
+      watch(() => caModal.open, (v) => {
+        if (!v) {
+          caSeq++;
+          caModal.loading = false;
+        }
+      });
       const openCAModal = async (inst) => {
         if (!inst) return;
+        const seq = ++caSeq;
+        const targetId = inst.id;
         caModal.inst = inst;
         caModal.output = null;
         caModal.status = null;
@@ -4707,13 +4987,16 @@
         caModal.open = true;
         caModal.loading = true;
         try {
-          const res = await API.postJSON('cloud_assistant_status', { accountId: inst.id });
+          const res = await API.postJSON('cloud_assistant_status', { accountId: targetId });
+          if (seq !== caSeq || !caModal.open || caModal.inst?.id !== targetId) return;
           caModal.status = res;
         } catch (err) {
-          caModal.error = err.message || '无法查询云助手 Agent 状态';
-          notifyToast(caModal.error, 'error');
+          if (seq === caSeq && caModal.open && caModal.inst?.id === targetId) {
+            caModal.error = err.message || '无法查询云助手 Agent 状态';
+            notifyToast(caModal.error, 'error');
+          }
         } finally {
-          caModal.loading = false;
+          if (seq === caSeq) caModal.loading = false;
         }
       };
       const runCATemplate = async (template) => {
@@ -4724,6 +5007,9 @@
           const res = await API.postJSON('cloud_assistant_exec', { accountId: caModal.inst.id, template });
           caModal.output = res;
           notifyToast(`云助手「${res.label || template}」已执行完成`, 'success');
+          if (template === 'install_probe' || template === 'uninstall_probe') {
+            await fetchStatusData();
+          }
         } catch (err) {
           notifyToast(err.message, 'error');
         } finally {
@@ -4823,7 +5109,11 @@
         try {
           const payload = rgOrDraft?.id
             ? { id: rgOrDraft.id }
-            : { memberIds: wizardModal.form.memberIds, budgetLimit: wizardModal.form.budgetLimit, budgetCurrency: wizardModal.form.budgetCurrency || resolvedWizardCurrency.value };
+            : {
+                memberIds: wizardModal.form.memberIds,
+                budgetLimit: wizardModal.form.mode === 'composite' ? wizardModal.form.triggerBudgetLimit : wizardModal.form.budgetLimit,
+                budgetCurrency: wizardModal.form.budgetCurrency || resolvedWizardCurrency.value
+              };
           const res = await API.postJSON('simulate_budget_rotation', payload);
           budgetSim.data = res.data || null;
         } catch (err) {
@@ -4870,7 +5160,7 @@
           a.href = URL.createObjectURL(blob);
           a.download = filename;
           a.click();
-          URL.revokeObjectURL(a.href);
+          setTimeout(() => URL.revokeObjectURL(a.href), 15000);
           backupState.exportPassword = '';
           backupCurrentPassword.value = '';
           notifyToast('加密备份文件已导出', 'success');
@@ -4896,11 +5186,15 @@
           const fd = new FormData();
           fd.append('backup', backupState.restoreFile);
           fd.append('password', backupState.restorePassword);
+          if (config.value.password_login_enabled !== false && backupCurrentPassword.value) {
+            fd.append('current_password', backupCurrentPassword.value);
+          }
           if (backupState.preview?.archiveSha256) {
             fd.append('expectedSha256', backupState.preview.archiveSha256);
           }
           const res = await API.postForm('restore_backup', fd);
           backupState.restorePassword = '';
+          backupCurrentPassword.value = '';
           backupState.restoreFile = null;
           backupState.preview = null;
           notifyToast(res.message || '恢复成功，请重新登录', 'success', 6000);
@@ -4916,10 +5210,16 @@
       const closeAllModals = () => {
         bwModal.open = false;
         releaseModal.open = false;
-        probeModal.open = false;
+        closeProbeModal();
+        sgSeq++;
         sgModal.open = false;
+        sgModal.loading = false;
+        opsSnapSeq++;
         opsModal.open = false;
+        opsModal.loadingSnaps = false;
+        caSeq++;
         caModal.open = false;
+        caModal.loading = false;
         batchAudit.open = false;
         budgetSim.open = false;
         labelModal.open = false;
@@ -4930,7 +5230,10 @@
         closeCreateModal();
         spotModal.open = false;
         rotationModal.open = false;
+        wizardPreflightSeq++;
         wizardModal.open = false;
+        wizardModal.preflighting = false;
+        wizardModal.testingBss = false;
         selectedInstanceIds.value = [];
         accountModal.open = false;
         closeBillingDetails();
@@ -4961,20 +5264,22 @@
           await fetchOverviewCharts().catch(e=>{readError.value=e.message});
           nextTick(() => renderDashboardCharts());
         } else if (tab === 'rotation') {
-          await Promise.all([fetchRotationGroups(), fetchSpotTemplates(), fetchKeepalives(), fetchDNSRecords()]);
+          await Promise.allSettled([fetchRotationGroups(), fetchSpotTemplates(), fetchKeepalives(), fetchDNSRecords()]);
         } else if (tab === 'settings') {
-          if (settingsSubTab.value === 'ddns') await Promise.all([fetchDNSRecords(), fetchRotationGroups()]);
-          if (settingsSubTab.value === 'apikeys') await fetchAPIKeys();
-          if (settingsSubTab.value === 'security') await Promise.all([fetchSessions(), fetchPasskeys()]);
+          if (settingsSubTab.value === 'ddns') await Promise.allSettled([fetchDNSRecords(), fetchRotationGroups()]);
+          if (settingsSubTab.value === 'apikeys') await fetchAPIKeys().catch(() => {});
+          if (settingsSubTab.value === 'security') await Promise.allSettled([fetchSessions(), fetchPasskeys()]);
+        } else if (tab === 'about' && (!versionInfo.deployment || versionInfo.version === 'dev')) {
+          await fetchVersionInfo({ remote: true, silent: true }).catch(() => {});
         }
       });
 
       watch(settingsSubTab, async (sub) => {
         try { if (VALID_SETTINGS_TABS.has(sub)) sessionStore.setItem('ecs_settings_sub_tab', sub); } catch (_) {}
         if (!loggedIn.value) return;
-        if (sub === 'ddns') await Promise.all([fetchDNSRecords(), fetchRotationGroups()]);
-        if (sub === 'apikeys') await fetchAPIKeys();
-        if (sub === 'security') await Promise.all([fetchSessions(), fetchPasskeys()]);
+        if (sub === 'ddns') await Promise.allSettled([fetchDNSRecords(), fetchRotationGroups()]);
+        if (sub === 'apikeys') await fetchAPIKeys().catch(() => {});
+        if (sub === 'security') await Promise.allSettled([fetchSessions(), fetchPasskeys()]);
       });
 
       watch(poolKey,()=>{ if(loggedIn.value)fetchOverviewCharts().catch(e=>{readError.value=e.message}) });
@@ -5141,7 +5446,7 @@
       });
 
       const currentOrigin = window.location.origin;
-      const extra=window.ECSInsights.setup({API,activeTab,loggedIn,notifyToast,askConfirm,fetchConfig,fetchStatusData,summary,billingSummary,scopeInstances,isDark,config,pools});
+      const extra=window.ECSInsights.setup({API,activeTab,loggedIn,notifyToast,askConfirm,fetchConfig,fetchStatusData,summary,billingSummary,scopeInstances,isDark,config,pools,privacy});
 
 
       return {
@@ -5151,7 +5456,7 @@
         REGIONS, OS_OPTIONS, INSTANCE_TYPES, WEEKDAYS, WEBHOOK_PRESETS, COLOR_TAGS, QUICK_TAG_PRESETS, currentOrigin,
         themeMode, isDark, setTheme, cycleTheme, themeText, uiStyle, setUiStyle, styleMenuOpen, themeList, currentThemeMeta, motion, allowMotion, nav, privacy, togglePrivacy, showBrand, displayedLogo, logoChoice, logos, logo, bandwidth, poolIndex, rowPool, shortcutKey, pageTitle,
         readError,backupStatus,activity,pools,poolKey,summary,displayUsedGb,multiPool,protectionLabel,poolProtection,gb,issue,regionName,meterState,poolWarning,poolWarnings,
-        trafficSourceLabel,trafficSourceShort,protectionGradeMeta,formatBurnMinutes,bandwidthBurstPreview,overviewTrafficCertainty,fleetProtectionAudit,
+        trafficSourceLabel,trafficSourceShort,protectionGradeMeta,formatBurnMinutes,formatHumanDurationMinutes,formatCooldownSeconds,formatBurstRate,formatRuntimeHours,isInternationalSite,bandwidthBurstPreview,overviewTrafficCertainty,fleetProtectionAudit,
         alertList,visibleInstances,groupedVisibleInstances,sparkline,lastSample,costLabel,trendPoints,
         privateText,protectedLabel,safeLog,accountTotal,protectedName,protectClick,localGif,gifSelected,useGif,selectPortrait,importLogoGif,removeLogoGif,savedThreshold,savedAction,savedBillingEnabled,openInstanceLogs,
         colorTagHex,colorTagLabel,accountGroupColor,accountIndexOf,instDisplayName,instAccountLabel,instAccountSite,instAccountColor,instOptionLabel,
@@ -5188,13 +5493,13 @@
         accountLabelModal, openAccountLabelModal, saveAccountGroupLabel,
         // modals & wizard & F1/F3/F4/F6
         bwModal, openBandwidthModal, openBatchBandwidthModal, saveBandwidth, restoreThrottledBandwidth, unlockTrafficBlock,
-        probeModal, openProbeModal, generateProbeToken, saveProbeSettings, removeProbe,
-        eipModal, closeEipModal, refreshEipPreview, submitEipReplace, retryFailedEip, rollbackRetainedEip, releaseRetainedEip, isTerminalEipState, eipStateLabel,
+        probeModal, openProbeModal, closeProbeModal, generateProbeToken, saveProbeSettings, removeProbe,
+        eipModal, eipModalInst, closeEipModal, refreshEipPreview, submitEipReplace, retryFailedEip, rollbackRetainedEip, releaseRetainedEip, isTerminalEipState, eipStateLabel,
         keepaliveModal, openKeepaliveModal, onKeepaliveAccountChange, saveKeepaliveModal, toggleKeepaliveEnabled, removeKeepaliveRule,
         dnsForm, dnsTestState, testDNSConnection, draggingDnsId, formatDnsTargetValue, editDNSRecord, cancelEditDNSRecord, saveDNSRecordForm, quickBindDNSRecord, syncOneDNSRecord, syncAllDNSRecordsNow, removeDNSRecord, onDnsDragStart, onDnsDrop,
-        createModal, openCreateModal, onCreateAccountChange, fetchCreateDiskOptions, previewCreateECS, submitCreateECS, closeCreateModal,
+        createModal, openCreateModal, onCreateAccountChange, selectSpotRadarZone, fetchCreateDiskOptions, previewCreateECS, submitCreateECS, closeCreateModal,
         spotModal, openSpotModalForInstance, editSpotTemplate, onSpotOsChange, saveSpotTemplate, deleteSpotTemplate, triggerSpotRebuild,
-        rotationModal, draggingRotMemberIdx, openRotationModal, toggleRotationMember, moveRotationMember, onRotMemberDrop, equalSplitShiftHours, equalSplitShiftDays, shiftSchedulePreview, rotationTimelineSegments, saveRotationGroup, switchRotationNow, probeRotationHealthNow, deleteRotationGroup,
+        rotationModal, siteDefaultCurrency, rotationGroupCurrency, resolvedRotationCurrency, draggingRotMemberIdx, openRotationModal, toggleRotationMember, moveRotationMember, onRotMemberDrop, equalSplitShiftHours, equalSplitShiftDays, shiftSchedulePreview, rotationTimelineSegments, saveRotationGroup, switchRotationNow, probeRotationHealthNow, deleteRotationGroup,
         setCompositeDurationPreset, setWizardDurationPreset, onDurationUnitSwitch, compositeRuleSummary, wizardCompositeRuleSummary,
         WIZARD_SCENARIOS, wizardModal, wizardSelectableInstances, resolvedWizardCurrency, openRotationWizard, selectWizardScenario, toggleWizardMember, runWizardPreflight, wizardCoverageEstimate, wizardNextStep, copyBssRamPolicy, submitRotationWizard,
         refreshingBilling, refreshAllBilling, orphanAudit, scanOrphanResources, cleanupOrphanItem,
@@ -5239,7 +5544,7 @@
     if (msg === lastErrMsg && now - lastErrAt < 3000) return;
     lastErrMsg = msg;
     lastErrAt = now;
-    setTimeout(() => vm?.notifyToast?.(msg, 'error'), 0);
+    setTimeout(() => (vm?.notifyToast || vm?.$root?.notifyToast)?.(msg, 'error'), 0);
   };
   if (LogMotion?.directive) {
     app.directive('log-motion', LogMotion.directive);

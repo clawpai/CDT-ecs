@@ -97,6 +97,7 @@ func SyncGroup(ctx context.Context, st *store.Store, group app.AccountGroup, cli
 			PublicIPMode: "ecs_public_ip", PrivateIP: instance.PrivateIP,
 			VPCID: instance.VPCID, VSwitchID: instance.VSwitchID, SecurityGroupID: instance.SecurityGroupID, ZoneID: instance.ZoneID,
 			CPU: instance.CPU, Memory: instance.Memory, OSName: instance.OSName, StoppedMode: instance.StoppedMode,
+			ExpiredTime: instance.ExpiredTime, AutoReleaseTime: instance.AutoReleaseTime, DeletionProtection: instance.DeletionProtection,
 			InstanceStatus: instance.Status, HealthStatus: "ok", UpdatedAt: now.Unix(),
 			LastSeenAt: now.Unix(), CloudPresence: "present",
 		}
@@ -144,16 +145,24 @@ func SyncGroup(ctx context.Context, st *store.Store, group app.AccountGroup, cli
 					a.ProtectionSuspended, a.ProtectionSuspendReason = false, ""
 				}
 			}
-			if network, hasEIP := publicNetworks[instance.ID]; hasEIP {
+			criticalEIPSwitch := st.AccountHasCriticalEIPSwitch(existing.ID)
+			if criticalEIPSwitch {
+				a.PublicIP = existing.PublicIP
+				a.PublicIPMode = existing.PublicIPMode
+				a.EIPAllocationID = existing.EIPAllocationID
+				a.EIPAddress = existing.EIPAddress
+				a.EIPManaged = existing.EIPManaged
+				a.InternetBandwidth = existing.InternetBandwidth
+			} else if network, hasEIP := publicNetworks[instance.ID]; hasEIP {
 				a.EIPManaged = existing.EIPManaged && existing.EIPAllocationID == network.AllocationID
-			} else if !publicNetworkSynced || existing.SoftBreakerState == "eip_unbound" || st.AccountHasCriticalEIPSwitch(existing.ID) {
+			} else if !publicNetworkSynced || existing.SoftBreakerState == "eip_unbound" {
 				a.EIPAllocationID, a.EIPAddress, a.EIPManaged = existing.EIPAllocationID, existing.EIPAddress, existing.EIPManaged
 				a.PublicIPMode = existing.PublicIPMode
 				if a.InternetBandwidth < 1 {
 					a.InternetBandwidth = existing.InternetBandwidth
 				}
 			}
-			if a.PublicIPMode == "eip" && a.EIPAddress != "" && existing.SoftBreakerState != "eip_unbound" {
+			if !criticalEIPSwitch && a.PublicIPMode == "eip" && a.EIPAddress != "" && existing.SoftBreakerState != "eip_unbound" {
 				a.PublicIP = a.EIPAddress
 			}
 		}
@@ -298,8 +307,8 @@ func purgeIfGone(ctx context.Context, st *store.Store, account app.Account, grou
 		return false, nil
 	}
 	// If this instance had an enabled Spot auto-rebuild template and was NOT
-	// blocked by traffic protection, enqueue a rebuild job automatically.
-	if st.GetSetting("dry_run", "0") != "1" && !st.Paused(account.ID, now) && !account.ScheduleBlockedByTraffic && !account.AutoStartBlocked {
+	// blocked by traffic protection or explicitly releasing, enqueue a rebuild job automatically.
+	if st.GetSetting("dry_run", "0") != "1" && !st.Paused(account.ID, now) && !account.ScheduleBlockedByTraffic && !account.AutoStartBlocked && account.InstanceStatus != "Releasing" && account.InstanceStatus != "ReleaseFailed" {
 		if tpl, tplErr := st.FindSpotTemplateForInstance(account.GroupKey, account.InstanceID, account.ID); tplErr == nil && tpl != nil && tpl.Enabled {
 			jobID := fmt.Sprintf("spot-rebuild-%d-%d", tpl.ID, now.UnixNano())
 			if err := st.EnqueueJob(jobID, "rebuild_spot", strconv.FormatInt(tpl.ID, 10), map[string]any{"templateId": tpl.ID, "oldAccountId": account.ID, "reason": "云端检测到抢占式实例被回收/消失"}); err != nil {

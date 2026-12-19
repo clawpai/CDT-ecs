@@ -21,10 +21,12 @@ if [ ! -L /migration-data ] \
     && [ ! -e "$data_dir/data.sqlite" ] && [ ! -L "$data_dir/data.sqlite" ] \
     && [ -f /migration-data/data.sqlite ] && [ ! -L /migration-data/data.sqlite ]; then
     su-exec ecs-controller:ecs-controller sh -eu -c 'umask 077; cat > "$1/data.sqlite"' sh "$data_dir" < /migration-data/data.sqlite
-    if [ ! -e "$data_dir/.secret_encryption.key" ] && [ ! -L "$data_dir/.secret_encryption.key" ] \
-        && [ -f /migration-data/.secret_encryption.key ] && [ ! -L /migration-data/.secret_encryption.key ]; then
-        su-exec ecs-controller:ecs-controller sh -eu -c 'umask 077; cat > "$1/.secret_encryption.key"' sh "$data_dir" < /migration-data/.secret_encryption.key
-    fi
+    for aux_name in data.sqlite-wal data.sqlite-shm .secret_encryption.key; do
+        if [ ! -e "$data_dir/$aux_name" ] && [ ! -L "$data_dir/$aux_name" ] \
+            && [ -f "/migration-data/$aux_name" ] && [ ! -L "/migration-data/$aux_name" ]; then
+            su-exec ecs-controller:ecs-controller sh -eu -c 'umask 077; cat > "$1/$2"' sh "$data_dir" "$aux_name" < "/migration-data/$aux_name"
+        fi
+    done
 fi
 
 for state_file in "$data_dir/.secret_encryption.key" "$data_dir/data.sqlite" "$data_dir/data.sqlite-wal" "$data_dir/data.sqlite-shm" "$data_dir/brand_logo" "$data_dir/brand-logo.png" "$data_dir/brand-logo.jpg" "$data_dir/brand-logo.webp" "$data_dir/brand-logo.gif"; do

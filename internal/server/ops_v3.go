@@ -7,6 +7,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -416,6 +417,10 @@ func (s *Server) addSecurityGroupRule(w http.ResponseWriter, r *http.Request, da
 		s.error(w, http.StatusNotFound, "实例不存在")
 		return
 	}
+	if s.isOperationLocked(*acc) {
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持修改安全组规则")
+		return
+	}
 	if strings.TrimSpace(acc.SecurityGroupID) == "" {
 		s.error(w, http.StatusBadRequest, "实例缺少安全组 ID")
 		return
@@ -445,6 +450,10 @@ func (s *Server) addSecurityGroupRule(w http.ResponseWriter, r *http.Request, da
 			s.error(w, http.StatusBadRequest, "无法识别当前客户端公网 IP")
 			return
 		}
+		if !app.IsPublicRoutableIP(parsed) {
+			s.error(w, http.StatusBadRequest, fmt.Sprintf("检测到当前客户端 IP (%s) 为内网或本机地址，无法添加公网白名单；如通过反向代理访问，请在配置中设置受信任代理 (ECS_TRUSTED_PROXIES) 并透传 X-Forwarded-For，或手动填写公网 CIDR", clientIP))
+			return
+		}
 		if parsed.To4() != nil {
 			cidr = parsed.To4().String() + "/32"
 		} else {
@@ -457,14 +466,19 @@ func (s *Server) addSecurityGroupRule(w http.ResponseWriter, r *http.Request, da
 		var resolved string
 		if dErr == nil && doh != nil {
 			for _, rep := range doh.Resolvers {
-				if len(rep.ResolvedIPs) > 0 {
-					resolved = rep.ResolvedIPs[0]
+				for _, cand := range rep.ResolvedIPs {
+					if ip := net.ParseIP(strings.TrimSpace(cand)); ip != nil && ip.To4() != nil && app.IsPublicRoutableIP(ip) {
+						resolved = ip.To4().String()
+						break
+					}
+				}
+				if resolved != "" {
 					break
 				}
 			}
 		}
 		if resolved == "" {
-			s.error(w, http.StatusBadRequest, fmt.Sprintf("未能通过 DoH 解析家庭 DDNS 域名 %s 的公网 IPv4 地址", ddnsDomain))
+			s.error(w, http.StatusBadRequest, fmt.Sprintf("未能通过 DoH 解析家庭 DDNS 域名 %s 的公网可路由 IPv4 地址", ddnsDomain))
 			return
 		}
 		cidr = resolved + "/32"
@@ -509,12 +523,13 @@ func (s *Server) addSecurityGroupRule(w http.ResponseWriter, r *http.Request, da
 			fallbackID := ""
 			for _, lr := range live {
 				c := lr.EffectiveCIDR(direction)
-				if strings.EqualFold(lr.IPProtocol, proto) && lr.PortRange == portRange && c == cidr {
-					if lr.Description == desc {
+				if strings.EqualFold(lr.IPProtocol, proto) && lr.PortRange == portRange && c == cidr && strings.EqualFold(lr.Policy, policy) {
+					gotDesc := strings.TrimSpace(lr.Description)
+					if gotDesc == desc {
 						ruleID = lr.RuleID
 						break
 					}
-					if fallbackID == "" {
+					if gotDesc == "" && fallbackID == "" {
 						fallbackID = lr.RuleID
 					}
 				}
@@ -560,6 +575,10 @@ func (s *Server) revokeSecurityGroupRule(w http.ResponseWriter, r *http.Request,
 		s.error(w, http.StatusNotFound, "实例不存在")
 		return
 	}
+	if s.isOperationLocked(*acc) {
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持撤销安全组规则")
+		return
+	}
 	ruleID := strings.TrimSpace(stringValue(data["ruleId"]))
 	if ruleID == "" {
 		s.error(w, http.StatusBadRequest, "缺少安全组规则 ID (ruleId)")
@@ -592,6 +611,10 @@ func (s *Server) modifyInstanceAttr(w http.ResponseWriter, r *http.Request, data
 	acc, err := s.Store.Account(id, false)
 	if err != nil || acc == nil {
 		s.error(w, http.StatusNotFound, "实例不存在")
+		return
+	}
+	if s.isOperationLocked(*acc) {
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持修改实例属性")
 		return
 	}
 	svc := s.serviceForAccount(*acc)
@@ -644,6 +667,10 @@ func (s *Server) setAutoReleaseTime(w http.ResponseWriter, r *http.Request, data
 	acc, err := s.Store.Account(id, false)
 	if err != nil || acc == nil {
 		s.error(w, http.StatusNotFound, "实例不存在")
+		return
+	}
+	if s.isOperationLocked(*acc) {
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持设置定时释放")
 		return
 	}
 	if strings.EqualFold(acc.InstanceChargeType, "PrePaid") {
@@ -718,6 +745,10 @@ func (s *Server) createTempSnapshot(w http.ResponseWriter, r *http.Request, data
 		s.error(w, http.StatusNotFound, "实例不存在")
 		return
 	}
+	if s.isOperationLocked(*acc) {
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持创建快照")
+		return
+	}
 	svc := s.serviceForAccount(*acc)
 	if svc == nil {
 		s.cloudUnavailable(w)
@@ -734,12 +765,16 @@ func (s *Server) createTempSnapshot(w http.ResponseWriter, r *http.Request, data
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
+	disks, dErr := svc.DescribeInstanceDisks(ctx, acc.RegionID, acc.InstanceID)
+	if dErr != nil {
+		s.error(w, http.StatusBadRequest, "读取实例云盘失败: "+dErr.Error())
+		return
+	}
+	if len(disks) == 0 {
+		s.error(w, http.StatusBadRequest, "未能找到实例云盘")
+		return
+	}
 	if diskID == "" {
-		disks, dErr := svc.DescribeInstanceDisks(ctx, acc.RegionID, acc.InstanceID)
-		if dErr != nil || len(disks) == 0 {
-			s.error(w, http.StatusBadRequest, "未能找到实例系统盘")
-			return
-		}
 		for _, d := range disks {
 			if strings.EqualFold(d.Type, "system") {
 				diskID = d.DiskID
@@ -748,6 +783,18 @@ func (s *Server) createTempSnapshot(w http.ResponseWriter, r *http.Request, data
 		}
 		if diskID == "" {
 			diskID = disks[0].DiskID
+		}
+	} else {
+		attached := false
+		for _, d := range disks {
+			if d.DiskID == diskID {
+				attached = true
+				break
+			}
+		}
+		if !attached {
+			s.error(w, http.StatusBadRequest, "指定云盘不属于当前实例，已拒绝创建快照")
+			return
 		}
 	}
 	snapID, err := svc.CreateSnapshot(ctx, acc.RegionID, diskID, name, "ecs-controller temporary auto-expiring snapshot", retention)
@@ -770,6 +817,10 @@ func (s *Server) resetDiskSnapshot(w http.ResponseWriter, r *http.Request, data 
 		s.error(w, http.StatusNotFound, "实例不存在")
 		return
 	}
+	if s.isOperationLocked(*acc) {
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持回滚云盘")
+		return
+	}
 	if !strings.EqualFold(acc.InstanceStatus, "Stopped") {
 		s.error(w, http.StatusConflict, "回滚云盘快照前必须先将实例关机（Stopped）")
 		return
@@ -787,6 +838,38 @@ func (s *Server) resetDiskSnapshot(w http.ResponseWriter, r *http.Request, data 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
+	disks, dErr := svc.DescribeInstanceDisks(ctx, acc.RegionID, acc.InstanceID)
+	if dErr != nil {
+		s.error(w, http.StatusBadRequest, "读取实例云盘失败: "+dErr.Error())
+		return
+	}
+	attached := false
+	for _, d := range disks {
+		if d.DiskID == diskID {
+			attached = true
+			break
+		}
+	}
+	if !attached {
+		s.error(w, http.StatusBadRequest, "指定云盘不属于当前实例，已拒绝回滚云盘")
+		return
+	}
+	snaps, sErr := svc.DescribeDiskSnapshots(ctx, acc.RegionID, acc.InstanceID, diskID)
+	if sErr != nil {
+		s.error(w, http.StatusBadRequest, "校验快照归属失败: "+sErr.Error())
+		return
+	}
+	snapMatched := false
+	for _, sn := range snaps {
+		if sn.SnapshotID == snapID && sn.SourceDiskID == diskID {
+			snapMatched = true
+			break
+		}
+	}
+	if !snapMatched {
+		s.error(w, http.StatusBadRequest, "指定快照不存在或不属于该云盘，已拒绝回滚云盘")
+		return
+	}
 	if err := svc.ResetDisk(ctx, acc.RegionID, diskID, snapID); err != nil {
 		s.error(w, http.StatusBadRequest, "回滚云盘失败: "+err.Error())
 		return
@@ -804,6 +887,10 @@ func (s *Server) replaceSystemDiskAction(w http.ResponseWriter, r *http.Request,
 	acc, err := s.Store.Account(id, false)
 	if err != nil || acc == nil {
 		s.error(w, http.StatusNotFound, "实例不存在")
+		return
+	}
+	if s.isOperationLocked(*acc) {
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持重装系统")
 		return
 	}
 	if strings.TrimSpace(stringValue(data["confirmInstanceId"])) != acc.InstanceID {
@@ -912,6 +999,10 @@ func (s *Server) cloudAssistantExec(w http.ResponseWriter, r *http.Request, data
 		s.error(w, http.StatusNotFound, "实例不存在")
 		return
 	}
+	if s.isOperationLocked(*acc) {
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持云助手下发")
+		return
+	}
 	if !strings.EqualFold(acc.InstanceStatus, "Running") {
 		s.error(w, http.StatusConflict, "仅运行中（Running）的实例支持云助手下发")
 		return
@@ -927,9 +1018,9 @@ func (s *Server) cloudAssistantExec(w http.ResponseWriter, r *http.Request, data
 	var label string
 	switch template {
 	case "install_probe":
-		baseURL := strings.TrimRight(safeShellString(s.publicBaseURL(r)), "/")
-		if baseURL == "" {
-			s.error(w, http.StatusBadRequest, "请先在系统设置中配置有效的面板对外访问地址 (public_url)")
+		baseURL, pubErr := s.configuredRemotePublicURL()
+		if pubErr != nil {
+			s.error(w, http.StatusBadRequest, pubErr.Error())
 			return
 		}
 		probe, pErr := s.Store.EnsureProbeWithMode(acc.ID, acc.InstanceID, false, "")
@@ -945,9 +1036,9 @@ func (s *Server) cloudAssistantExec(w http.ResponseWriter, r *http.Request, data
 		script = headerCmd
 		label = "免 SSH 安装 15s 准实时流量探针"
 	case "uninstall_probe":
-		baseURL := strings.TrimRight(safeShellString(s.publicBaseURL(r)), "/")
-		if baseURL == "" {
-			s.error(w, http.StatusBadRequest, "请先配置面板对外访问地址")
+		baseURL, pubErr := s.configuredRemotePublicURL()
+		if pubErr != nil {
+			s.error(w, http.StatusBadRequest, pubErr.Error())
 			return
 		}
 		_, _, uninstallCmd := probeCommands(baseURL, "")
@@ -1008,7 +1099,7 @@ func (s *Server) getInstanceMetrics(w http.ResponseWriter, r *http.Request, data
 		"instanceId": acc.InstanceID,
 		"source":     "none",
 	}
-	// Try local 60s probe /proc telemetry first (zero cloud API cost & freshest).
+	// Try local 15s probe /proc telemetry first (zero cloud API cost & freshest).
 	if p, pErr := s.Store.GetProbeByAccount(acc.ID); pErr == nil && p != nil && p.Online && (p.CPUPct >= 0 || p.MemPct >= 0 || p.DiskPct >= 0) {
 		if p.CPUPct >= 0 {
 			out["cpuPct"] = math.Round(p.CPUPct*10) / 10
@@ -1167,6 +1258,33 @@ func (s *Server) batchTestAccounts(w http.ResponseWriter, r *http.Request) {
 		"passed":  okCount,
 		"results": results,
 	})
+}
+
+func (s *Server) configuredRemotePublicURL() (string, error) {
+	raw := strings.TrimSpace(s.Store.GetSetting("public_url", ""))
+	if raw == "" {
+		return "", fmt.Errorf("请先在系统设置中显式配置有效的面板对外访问地址 (public_url)")
+	}
+	cleanPub, err := validatePublicURL(raw)
+	if err != nil || cleanPub == "" {
+		return "", fmt.Errorf("系统设置中的面板对外访问地址 (public_url) 格式无效")
+	}
+	u, err := url.Parse(cleanPub)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("系统设置中的面板对外访问地址 (public_url) 格式无效")
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return "", fmt.Errorf("面板对外访问地址 (public_url) 不能为本机地址 (localhost)，请配置远端 ECS 可访问的域名或公网 IP")
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return "", fmt.Errorf("面板对外访问地址 (public_url) 不能为回环地址 (%s)，请配置远端 ECS 可访问的域名或公网 IP", host)
+	}
+	safe := strings.TrimRight(safeShellString(cleanPub), "/")
+	if safe == "" {
+		return "", fmt.Errorf("面板对外访问地址 (public_url) 包含不安全字符")
+	}
+	return safe, nil
 }
 
 func marshalUnmarshal[T any](raw any) (T, error) {

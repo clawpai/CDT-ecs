@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-docker-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -66,12 +70,22 @@ jobs:
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-8)
           BUILD_DATE=$(git show -s --format=%cI HEAD)
-          TAGS="ghcr.io/${REPO_LOWER}:latest,ghcr.io/${REPO_LOWER}:sha-${SHORT_SHA}"
+          TAGS="ghcr.io/${REPO_LOWER}:sha-${SHORT_SHA}"
           VERSION="sha-${SHORT_SHA}"
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+          PUSH_LATEST="false"
+          if [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            PUSH_LATEST="true"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG_NAME="${GITHUB_REF#refs/tags/}"
             TAGS="${TAGS},ghcr.io/${REPO_LOWER}:${TAG_NAME}"
             VERSION="${TAG_NAME}"
+            TAG_LOWER=$(echo "${TAG_NAME}" | tr '[:upper:]' '[:lower:]')
+            if [[ "${TAG_LOWER}" != *-* && "${TAG_LOWER}" != *alpha* && "${TAG_LOWER}" != *beta* && "${TAG_LOWER}" != *rc* ]]; then
+              PUSH_LATEST="true"
+            fi
+          fi
+          if [[ "${PUSH_LATEST}" == "true" ]]; then
+            TAGS="ghcr.io/${REPO_LOWER}:latest,${TAGS}"
           fi
           echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -84,6 +98,10 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/clawpai/CDT-ecs
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
           build-args: |
             ECS_VERSION=${{ steps.meta.outputs.version }}
             ECS_COMMIT=${{ github.sha }}

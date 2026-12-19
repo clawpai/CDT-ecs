@@ -307,6 +307,12 @@ func (w *Worker) processMonitorAccount(ctx context.Context, account app.Account,
 		return
 	}
 	account.InstanceStatus, account.PublicIP, account.PrivateIP, account.InstanceType = instance.Status, instance.PublicIP, instance.PrivateIP, instance.InstanceType
+	if instance.InternetBandwidth > 0 {
+		if account.InternetBandwidth != instance.InternetBandwidth {
+			_ = w.Store.UpdateNetwork(account.ID, map[string]any{"internet_max_bandwidth_out": instance.InternetBandwidth})
+		}
+		account.InternetBandwidth = instance.InternetBandwidth
+	}
 	if instance.StoppedMode != "" {
 		account.StoppedMode = instance.StoppedMode
 	}
@@ -335,7 +341,7 @@ func (w *Worker) processMonitorAccount(ctx context.Context, account app.Account,
 	account.AutoReleaseTime = instance.AutoReleaseTime
 	account.DeletionProtection = instance.DeletionProtection
 	account.LastSeenAt, account.MissingCount, account.MissingSince, account.CloudPresence = now.Unix(), 0, 0, "present"
-	if account.PublicIPMode == "eip" && account.EIPAddress != "" {
+	if account.PublicIPMode == "eip" && account.EIPAddress != "" && (instance.PublicIP == "" || account.SoftBreakerState == "eip_unbound") {
 		account.PublicIP = account.EIPAddress
 	}
 	account.HealthStatus, account.UpdatedAt = "ok", now.Unix()
@@ -517,10 +523,10 @@ func (w *Worker) purgeMissingAccount(ctx context.Context, account app.Account) e
 	if !removed {
 		return nil
 	}
-	if !w.passive(account.ID, time.Now()) && !account.ScheduleBlockedByTraffic && !account.AutoStartBlocked {
+	if !w.passive(account.ID, time.Now()) && !account.ScheduleBlockedByTraffic && !account.AutoStartBlocked && account.InstanceStatus != "Releasing" && account.InstanceStatus != "ReleaseFailed" {
 		if tpl, tplErr := w.Store.FindSpotTemplateForInstance(account.GroupKey, account.InstanceID, account.ID); tplErr == nil && tpl != nil && tpl.Enabled {
 			jobID := fmt.Sprintf("spot-rebuild-%d-%d", tpl.ID, time.Now().UnixNano())
-			if err := w.Store.EnqueueJob(jobID, "rebuild_spot", strconv.FormatInt(tpl.ID, 10), map[string]any{"templateId": tpl.ID, "oldAccountId": account.ID, "reason": "监控检测到抢占式实例被回收"}); err != nil {
+			if err := w.Store.EnqueueJob(jobID, "rebuild_spot", strconv.FormatInt(tpl.ID, 10), map[string]any{"templateId": tpl.ID, "oldAccountId": account.ID, "oldEIPManaged": account.EIPManaged, "reason": "监控检测到抢占式实例被回收"}); err != nil {
 				w.Store.AddLog("warning", "抢占式实例自动重建入队失败: "+err.Error())
 			} else {
 				w.Store.AddLog("info", "检测到抢占式实例被回收，已加入自动重建队列: "+account.InstanceID)
@@ -546,7 +552,7 @@ func (w *Worker) protectionTraffic(ctx context.Context, client cloud.Client, acc
 
 // protectionTrafficStatus combines three independent traffic signals:
 // 1) Group-aggregated CMS instance traffic (summing all active instances in the same group),
-// 2) Local vnstat/interface probe traffic (60s real-time reporting, calibrated with cloud),
+// 2) Local vnstat/interface probe traffic (15s real-time reporting, calibrated with cloud),
 // 3) Account-level CDT traffic pool (cached per AccessKey + mainland/overseas scope).
 // Taking the maximum guards against both multi-instance split usage and Aliyun API delay.
 func (w *Worker) protectionTrafficStatus(ctx context.Context, client cloud.Client, account app.Account, cmsTraffic float64, cmsAvailable bool) (float64, string, bool) {
@@ -902,42 +908,84 @@ func (w *Worker) runSchedule(ctx context.Context, client cloud.Client, account *
 }
 
 func (w *Worker) runCronSchedule(ctx context.Context, client cloud.Client, account *app.Account, now time.Time, shutdownMode string) {
+	// Never consume a cron slot while the instance is in a transitional power state.
+	if account.InstanceStatus == "Starting" || account.InstanceStatus == "Stopping" || account.InstanceStatus == "Pending" {
+		return
+	}
 	bjNow := app.BillingNow(now)
+	stopMatched, stopSlot := false, ""
 	if account.ScheduleStopEnabled && strings.TrimSpace(account.StopCron) != "" {
-		if matched, slot := CronTriggeredInWindow(account.StopCron, bjNow, 15); matched && account.ScheduleLastStopDate != slot {
-			if account.InstanceStatus == "Running" {
-				if _, err := w.stopInstancePreferred(ctx, client, account, shutdownMode, false); err == nil {
-					account.InstanceStatus = "Stopping"
-					account.ScheduleStopActive = true
-					account.ScheduleLastStopDate = slot
-					_ = w.Store.UpdateScheduleExecutionState(account.ID, "stop", slot)
-					w.Store.AddLog("info", "执行 Cron 定时停机: "+account.InstanceID)
-					w.dispatchEvent(ctx, statusEvent(*account, "Running", "Stopping", "已按 Cron 计划执行定时停机。"))
-				}
-			} else {
-				account.ScheduleStopActive = true
-				account.ScheduleLastStopDate = slot
-				_ = w.Store.UpdateScheduleExecutionState(account.ID, "stop", slot)
-			}
-			return
+		if m, s := CronTriggeredInWindow(account.StopCron, bjNow, 15); m && account.ScheduleLastStopDate != s {
+			stopMatched, stopSlot = true, s
 		}
 	}
+	startMatched, startSlot := false, ""
 	if !account.AutoStartBlocked && account.ScheduleStartEnabled && strings.TrimSpace(account.StartCron) != "" {
-		if matched, slot := CronTriggeredInWindow(account.StartCron, bjNow, 15); matched && account.ScheduleLastStartDate != slot {
-			if account.InstanceStatus == "Stopped" {
-				if err := w.start(ctx, client, *account); err == nil {
-					account.InstanceStatus = "Starting"
-					account.ScheduleStopActive = false
-					account.ScheduleLastStartDate = slot
-					_ = w.Store.UpdateScheduleExecutionState(account.ID, "start", slot)
-					w.Store.AddLog("info", "执行 Cron 定时开机: "+account.InstanceID)
-					w.dispatchEvent(ctx, statusEvent(*account, "Stopped", "Starting", "已按 Cron 计划执行定时开机。"))
-				}
-			} else {
-				account.ScheduleStopActive = false
-				account.ScheduleLastStartDate = slot
-				_ = w.Store.UpdateScheduleExecutionState(account.ID, "start", slot)
+		if m, s := CronTriggeredInWindow(account.StartCron, bjNow, 15); m && account.ScheduleLastStartDate != s {
+			startMatched, startSlot = true, s
+		}
+	}
+	if !stopMatched && !startMatched {
+		return
+	}
+	// When both StopCron and StartCron matched within the catch-up window,
+	// execute only the more recent slot (ties prefer stop for safety) and mark
+	// the superseded earlier slot consumed once the action is handled.
+	supersededStop, supersededStart := "", ""
+	if stopMatched && startMatched {
+		if startSlot > stopSlot {
+			supersededStop = stopSlot
+			stopMatched = false
+		} else {
+			supersededStart = startSlot
+			startMatched = false
+		}
+	}
+	if stopMatched {
+		handled := false
+		if account.InstanceStatus == "Running" {
+			if _, err := w.stopInstancePreferred(ctx, client, account, shutdownMode, false); err == nil {
+				account.InstanceStatus = "Stopping"
+				account.ScheduleStopActive = true
+				account.ScheduleLastStopDate = stopSlot
+				_ = w.Store.UpdateScheduleExecutionState(account.ID, "stop", stopSlot)
+				w.Store.AddLog("info", "执行 Cron 定时停机: "+account.InstanceID)
+				w.dispatchEvent(ctx, statusEvent(*account, "Running", "Stopping", "已按 Cron 计划执行定时停机。"))
+				handled = true
 			}
+		} else if account.InstanceStatus == "Stopped" {
+			account.ScheduleStopActive = true
+			account.ScheduleLastStopDate = stopSlot
+			_ = w.Store.UpdateScheduleExecutionState(account.ID, "stop", stopSlot)
+			handled = true
+		}
+		if handled && supersededStart != "" {
+			account.ScheduleLastStartDate = supersededStart
+			_ = w.Store.UpdateScheduleExecutionState(account.ID, "start", supersededStart)
+		}
+		return
+	}
+	if startMatched {
+		handled := false
+		if account.InstanceStatus == "Stopped" {
+			if err := w.start(ctx, client, *account); err == nil {
+				account.InstanceStatus = "Starting"
+				account.ScheduleStopActive = false
+				account.ScheduleLastStartDate = startSlot
+				_ = w.Store.UpdateScheduleExecutionState(account.ID, "start", startSlot)
+				w.Store.AddLog("info", "执行 Cron 定时开机: "+account.InstanceID)
+				w.dispatchEvent(ctx, statusEvent(*account, "Stopped", "Starting", "已按 Cron 计划执行定时开机。"))
+				handled = true
+			}
+		} else if account.InstanceStatus == "Running" {
+			account.ScheduleStopActive = false
+			account.ScheduleLastStartDate = startSlot
+			_ = w.Store.UpdateScheduleExecutionState(account.ID, "start", startSlot)
+			handled = true
+		}
+		if handled && supersededStop != "" {
+			account.ScheduleLastStopDate = supersededStop
+			_ = w.Store.UpdateScheduleExecutionState(account.ID, "stop", supersededStop)
 		}
 	}
 }
@@ -1133,10 +1181,7 @@ func (w *Worker) deleteInstance(ctx context.Context, job *store.Job) error {
 		return fmt.Errorf("实例当前状态为 %s，等待停机后继续释放", status)
 	}
 	if account.EIPManaged && account.EIPAllocationID != "" {
-		if err := client.UnassociateEIP(ctx, account.RegionID, account.EIPAllocationID); err != nil && !cloud.IsNotFound(err) {
-			return err
-		}
-		if err := client.ReleaseEIP(ctx, account.RegionID, account.EIPAllocationID); err != nil && !cloud.IsNotFound(err) {
+		if err := unassociateAndReleaseEIP(ctx, client, account.RegionID, account.EIPAllocationID); err != nil {
 			return err
 		}
 	}
@@ -1160,6 +1205,41 @@ func (w *Worker) deleteInstance(ctx context.Context, job *store.Job) error {
 	w.syncAllDDNS(ctx)
 	w.dispatchEvent(ctx, notify.Event{Title: "实例已释放", Summary: "实例已从云端释放，本地记录和 DDNS 已清理。", AccountID: accountLabel(*account), Text: fmt.Sprintf("【ECS 控制台】实例已释放\n实例: %s\n实例 ID: %s\n区域: %s\n公网 IP: %s\n时间: %s", accountLabel(*account), account.InstanceID, account.RegionID, account.PublicIP, time.Now().Format("2006-01-02 15:04:05")), Fields: map[string]string{"instance_id": account.InstanceID, "region": account.RegionID, "public_ip": account.PublicIP}})
 	w.Store.AddLog("info", "实例已异步释放: "+account.InstanceID)
+	return nil
+}
+
+func isAlreadyUnassociatedEIPError(err error) bool {
+	if err == nil {
+		return true
+	}
+	if cloud.IsCredentialError(err) || cloud.IsPermissionError(err) {
+		return false
+	}
+	if cloud.IsNotFound(err) {
+		return true
+	}
+	lower := strings.ToLower(err.Error())
+	if strings.Contains(lower, "incorrecteipstatus") {
+		return true
+	}
+	if strings.Contains(lower, "unavailable") || strings.Contains(lower, "not available") || strings.Contains(lower, "no available") {
+		return false
+	}
+	return strings.Contains(lower, "available") || strings.Contains(lower, "notfound")
+}
+
+func unassociateAndReleaseEIP(ctx context.Context, client cloud.Client, regionID, allocID string) error {
+	if err := client.UnassociateEIP(ctx, regionID, allocID); err != nil && !isAlreadyUnassociatedEIPError(err) {
+		return err
+	}
+	if adv, ok := client.(cloud.AdvancedInstanceClient); ok {
+		if err := adv.WaitEIPStatus(ctx, regionID, allocID, "Available", 25*time.Second); err != nil && !cloud.IsNotFound(err) && !strings.Contains(err.Error(), "未查到目标 EIP") {
+			return err
+		}
+	}
+	if err := client.ReleaseEIP(ctx, regionID, allocID); err != nil && !cloud.IsNotFound(err) {
+		return err
+	}
 	return nil
 }
 
@@ -1224,13 +1304,12 @@ func (w *Worker) createECS(ctx context.Context, job *store.Job) (err error) {
 		if err == nil {
 			return
 		}
-		rollbackCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		rollbackCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		// Every resource created by this task is tracked locally before moving on
 		// to the next step, so retries can compensate known partial state.
 		if allocationID != "" {
-			_ = client.UnassociateEIP(rollbackCtx, task.RegionID, allocationID)
-			_ = client.ReleaseEIP(rollbackCtx, task.RegionID, allocationID)
+			_ = unassociateAndReleaseEIP(rollbackCtx, client, task.RegionID, allocationID)
 		}
 		if createdInstance != "" {
 			_ = client.DeleteInstance(rollbackCtx, task.RegionID, createdInstance)
@@ -1364,6 +1443,9 @@ func (w *Worker) createECS(ctx context.Context, job *store.Job) (err error) {
 			LoginPort: intField(payload, "loginPort"), ClientCIDR: stringOr(payload, "clientCidrIp", "0.0.0.0/0"),
 			LoginPassword: password, CooldownSeconds: 300, MaxRebuildsPerDay: 3,
 		})
+		if allocationID != "" {
+			_ = w.Store.SetSetting("spot_eip_managed_"+allocationID, "1")
+		}
 	}
 	w.syncDDNSAccount(ctx, a)
 	_ = w.Store.UpdateTask(task.TaskID, map[string]any{"status": "success", "step": "创建完成", "public_ip": publicIP, "login_user": stringOr(payload, "loginUser", "root"), "login_password": password, "error_message": ""})

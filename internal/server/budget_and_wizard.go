@@ -205,7 +205,7 @@ func (s *Server) rotationWizardPreflight(w http.ResponseWriter, r *http.Request,
 		}
 		if strings.HasPrefix(a.SpotStrategy, "Spot") {
 			spotCount++
-		} else if a.PreferredStopMode != "StopCharging" && s.Store.GetSetting("shutdown_mode", "KeepCharging") != "StopCharging" {
+		} else if !strings.EqualFold(a.InstanceChargeType, "PrePaid") && a.PreferredStopMode != "StopCharging" && s.Store.GetSetting("shutdown_mode", "KeepCharging") != "StopCharging" {
 			nonStopCharging++
 		}
 		if own, ok := owners[a.ID]; ok {
@@ -232,7 +232,9 @@ func (s *Server) rotationWizardPreflight(w http.ResponseWriter, r *http.Request,
 						item["ok"] = true
 						item["currency"] = sum.Currency
 						item["monthlyCost"] = sum.PretaxAmount
-						item["roundDown"] = sum.RoundDownDiscount
+						if normSite == "international" {
+							item["roundDown"] = sum.RoundDownDiscount
+						}
 						item["outstanding"] = sum.OutstandingAmount
 						item["message"] = fmt.Sprintf("BSS 权限正常 · 本月已出账 %.3f %s", sum.PretaxAmount, sum.Currency)
 						payload := worker.BillingOverviewCachePayload(sum)
@@ -293,14 +295,14 @@ func (s *Server) rotationWizardPreflight(w http.ResponseWriter, r *http.Request,
 	s.json(w, http.StatusOK, map[string]any{
 		"success": true,
 		"data": map[string]any{
-			"selectedCount":         len(selected),
-			"uniqueBillingAccounts": len(billingIDCount),
-			"sharedBillingAccounts": sharedBillingAccounts,
-			"spotCount":             spotCount,
-			"occupiedCount":         occupiedCount,
-			"keepaliveCount":        keepaliveCount,
-			"nonStopChargingCount":  nonStopCharging,
-			"mixedCurrency":         len(currencies) > 1,
+			"selectedCount":            len(selected),
+			"uniqueBillingAccounts":    len(billingIDCount),
+			"sharedBillingAccounts":    sharedBillingAccounts,
+			"spotCount":                spotCount,
+			"occupiedCount":            occupiedCount,
+			"keepaliveCount":           keepaliveCount,
+			"nonStopChargingCount":     nonStopCharging,
+			"mixedCurrency":            len(currencies) > 1,
 			"billingEnabled":           s.Store.GetSetting("enable_billing", "0") == "1",
 			"ddnsReady":                s.ddnsReady(),
 			"mode":                     mode,
@@ -404,7 +406,7 @@ func (s *Server) applyRotationWizard(w http.ResponseWriter, data map[string]any)
 				continue
 			}
 			acc, aErr := s.Store.Account(m.AccountID, false)
-			if aErr != nil || acc == nil || strings.HasPrefix(acc.SpotStrategy, "Spot") {
+			if aErr != nil || acc == nil || strings.HasPrefix(acc.SpotStrategy, "Spot") || strings.EqualFold(acc.InstanceChargeType, "PrePaid") {
 				continue
 			}
 			if s.Store.SetPreferredStopMode(acc.ID, "StopCharging") == nil {
@@ -455,8 +457,8 @@ func (s *Server) batchInstanceAction(w http.ResponseWriter, r *http.Request, dat
 		s.error(w, http.StatusBadRequest, "批量带宽峰值必须在 1 到 1000 Mbps 之间")
 		return
 	}
-	if (op == "start" || op == "stop" || op == "reboot") && s.Store.GetSetting("dry_run", "0") == "1" {
-		s.error(w, http.StatusConflict, "当前处于模拟演练模式 (Dry-Run)，已禁止批量实例启停/重启")
+	if (op == "start" || op == "stop" || op == "reboot" || op == "modify_bandwidth") && s.Store.GetSetting("dry_run", "0") == "1" {
+		s.error(w, http.StatusConflict, "当前处于模拟演练模式 (Dry-Run)，已禁止批量实例启停、重启或调整带宽")
 		return
 	}
 
@@ -788,10 +790,10 @@ func (s *Server) enrichRotationGroupBudgetsAndPools(list []app.RotationGroup, ac
 			var billSum *cloud.BillOverviewSummary
 			var fetchedAt int64
 			if cached, updatedAt, ok := s.Store.GetSharedBillingCacheWithMeta(scopeKey, "bill_overview", cycle, 24*time.Hour); ok && worker.ValidBillingOverviewCache(cached, a.SiteType) {
-				billSum = worker.SummaryFromBillingCache(cached)
+				billSum = worker.SummaryFromBillingCacheForSite(cached, a.SiteType)
 				fetchedAt = updatedAt
 			} else if cached, ok := s.Store.GetBillingCache(a.ID, "bill_overview", cycle, 24*time.Hour); ok && worker.ValidBillingOverviewCache(cached, a.SiteType) {
-				billSum = worker.SummaryFromBillingCache(cached)
+				billSum = worker.SummaryFromBillingCacheForSite(cached, a.SiteType)
 			}
 			if billSum != nil {
 				nativeCurr := billSum.Currency

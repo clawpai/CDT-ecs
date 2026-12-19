@@ -4,7 +4,7 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-compose_project="$(basename "$SCRIPT_DIR" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]//g')"
+compose_project="$(basename "$SCRIPT_DIR" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9_-]//g' -e 's/^[^a-z0-9]*//')"
 compose_project="${compose_project:-ecs-controller}"
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-${ECS_COMPOSE_PROJECT_NAME:-$compose_project}}"
 export ECS_COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME"
@@ -28,12 +28,16 @@ Options:
   -h, --help       Show this help.
 
 Environment:
-  ECS_IMAGE            Docker image reference (default: ghcr.io/clawpai/cdt-ecs:latest)
-  ECS_BIND_HOST        Host bind address (default: 0.0.0.0)
-  ECS_PORT             Host port (default: 43211)
-  ECS_COOKIE_SECURE    Set to 1 behind HTTPS (default: 0)
-  ECS_TRUSTED_PROXIES  Comma-separated trusted proxy CIDRs/IPs
-  ECS_SETUP_TOKEN      One-time token used during first-run initialization
+  ECS_IMAGE                  Docker image reference (default: ghcr.io/clawpai/cdt-ecs:latest)
+  ECS_BIND_HOST              Host bind address (default: 0.0.0.0)
+  ECS_PORT                   Host port (default: 43211)
+  ECS_COOKIE_SECURE          Set to 1 behind HTTPS (default: 0)
+  ECS_TRUSTED_PROXIES        Comma-separated trusted proxy CIDRs/IPs
+  ECS_MONITOR_INTERVAL       Background monitor poll interval in seconds (default: 60, min: 30)
+  ECS_DEPLOY_MODE            Deployment hint for upgrade guide (default: deploy-script)
+  ECS_DISABLE_RELEASE_CHECK  Set to 1 to disable read-only GHCR release check (default: 0)
+  ECS_SETUP_TOKEN            One-time token used during first-run initialization
+  TZ                         Container timezone (default: Asia/Shanghai)
 EOF
 }
 

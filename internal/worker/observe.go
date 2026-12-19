@@ -335,7 +335,7 @@ func (w *Worker) confirm(ctx context.Context, a app.Account, c cloud.Client, use
 		sampleAt = 0
 		verifiedSample = false
 	}
-	if same && prev.Verified && age < 20 && used >= line && (source == "CDT" || verifiedSample) {
+	if same && prev.Verified && age < 900 && used >= line && (source == "CDT" || verifiedSample) {
 		return true
 	}
 	remember := func(verified bool) {

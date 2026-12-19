@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -84,7 +85,7 @@ func ConfigFromSettings(settings map[string]string, openSecret func(string) (str
 		SMTPPort:        port,
 		SMTPUser:        settings["notify_username"],
 		SMTPPassword:    open(settings["notify_password"]),
-		SMTPSecure:      settings["notify_secure"],
+		SMTPSecure:      normalizeSMTPSecure(settings["notify_secure"], port),
 		TelegramEnabled: settingBool(settings["notify_tg_enabled"], false),
 		TelegramToken:   open(settings["notify_tg_token"]),
 		TelegramChatID:  settings["notify_tg_chat_id"],
@@ -223,24 +224,10 @@ func WebhookEvent(ctx context.Context, cfg EventConfig, event Event) error {
 		vars["#"+strings.ToUpper(key)+"#"] = value
 	}
 	replace := func(template string, escapeJSON bool) string {
-		for key, value := range vars {
-			if escapeJSON {
-				raw, _ := json.Marshal(value)
-				if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
-					value = string(raw[1 : len(raw)-1])
-				} else {
-					value = string(raw)
-				}
-			}
-			template = strings.ReplaceAll(template, key, value)
-		}
-		return template
+		return expandWebhookTemplate(template, vars, escapeJSON, false)
 	}
 	replaceURL := func(rawURL string) string {
-		for key, value := range vars {
-			rawURL = strings.ReplaceAll(rawURL, key, url.QueryEscape(value))
-		}
-		return rawURL
+		return expandWebhookTemplate(rawURL, vars, false, true)
 	}
 	headers := map[string]string{}
 	if strings.TrimSpace(cfg.WebhookHeaders) != "" {
@@ -326,4 +313,35 @@ func WebhookEvent(ctx context.Context, cfg EventConfig, event Event) error {
 		return fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func expandWebhookTemplate(template string, vars map[string]string, escapeJSON, escapeURL bool) string {
+	keys := make([]string, 0, len(vars))
+	for k := range vars {
+		if k != "" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if len(keys[i]) != len(keys[j]) {
+			return len(keys[i]) > len(keys[j])
+		}
+		return keys[i] < keys[j]
+	})
+	pairs := make([]string, 0, len(keys)*2)
+	for _, key := range keys {
+		value := vars[key]
+		if escapeURL {
+			value = url.QueryEscape(value)
+		} else if escapeJSON {
+			raw, _ := json.Marshal(value)
+			if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+				value = string(raw[1 : len(raw)-1])
+			} else {
+				value = string(raw)
+			}
+		}
+		pairs = append(pairs, key, value)
+	}
+	return strings.NewReplacer(pairs...).Replace(template)
 }

@@ -535,12 +535,15 @@ func (w *Worker) watchEIPReplacements(ctx context.Context) {
 		case <-ticker.C:
 		case <-eipWake:
 		}
+		if ctx.Err() != nil {
+			return
+		}
 		w.processDueEIPReplacements(ctx)
 	}
 }
 
 func (w *Worker) processDueEIPReplacements(ctx context.Context) {
-	if w.Store == nil || w.DryRun() {
+	if ctx.Err() != nil || w.Store == nil || w.DryRun() {
 		return
 	}
 	due, err := w.Store.ListDueEIPReplacements(time.Now().Unix())
@@ -675,11 +678,8 @@ func (w *Worker) executeEIPStep(ctx context.Context, task *app.EIPReplacement, s
 	case "switching":
 		// 1. Unassociate old EIP (ignore NotFound / already Available).
 		if task.OldAllocationID != "" {
-			if uErr := client.UnassociateEIP(ctx, task.RegionID, task.OldAllocationID); uErr != nil && !cloud.IsNotFound(uErr) {
-				lower := strings.ToLower(uErr.Error())
-				if !strings.Contains(lower, "incorrecteipstatus") && !strings.Contains(lower, "available") {
-					return fmt.Errorf("解绑旧 EIP 失败: %w", uErr)
-				}
+			if uErr := client.UnassociateEIP(ctx, task.RegionID, task.OldAllocationID); uErr != nil && !isAlreadyUnassociatedEIPError(uErr) {
+				return fmt.Errorf("解绑旧 EIP 失败: %w", uErr)
 			}
 			if adv, ok := client.(cloud.AdvancedInstanceClient); ok {
 				if wErr := adv.WaitEIPStatus(ctx, task.RegionID, task.OldAllocationID, "Available", 25*time.Second); wErr != nil {
@@ -704,18 +704,8 @@ func (w *Worker) executeEIPStep(ctx context.Context, task *app.EIPReplacement, s
 			}
 		}
 
-		// 3. Join Shared Bandwidth Package if old EIP belonged to one.
-		if task.BandwidthPackageID != "" && !task.NewJoinedPackage {
-			if eipCli, ok := client.(cloud.EIPReplacementClient); ok {
-				if jErr := eipCli.AddCommonBandwidthPackageIP(ctx, task.RegionID, task.BandwidthPackageID, task.NewAllocationID); jErr != nil {
-					return fmt.Errorf("将新 EIP 加入共享带宽包 %s 失败: %w", task.BandwidthPackageID, jErr)
-				}
-				task.NewJoinedPackage = true
-				addStep("switching", "ok", fmt.Sprintf("新 EIP 已加入共享带宽包 %s", task.BandwidthPackageID))
-			}
-		}
-
-		// 4. Update local account network record.
+		// 3. Persist local account network record immediately after cloud binding
+		// is confirmed InUse so a subsequent CBWP failure never leaves local state stale.
 		if err := w.Store.UpdateNetwork(a.ID, map[string]any{
 			"public_ip":         task.NewIP,
 			"public_ip_mode":    "eip",
@@ -724,6 +714,17 @@ func (w *Worker) executeEIPStep(ctx context.Context, task *app.EIPReplacement, s
 			"eip_managed":       true,
 		}); err != nil {
 			return fmt.Errorf("更新本地网络记录失败: %w", err)
+		}
+
+		// 4. Join Shared Bandwidth Package if old EIP belonged to one.
+		if task.BandwidthPackageID != "" && !task.NewJoinedPackage {
+			if eipCli, ok := client.(cloud.EIPReplacementClient); ok {
+				if jErr := eipCli.AddCommonBandwidthPackageIP(ctx, task.RegionID, task.BandwidthPackageID, task.NewAllocationID); jErr != nil {
+					return fmt.Errorf("将新 EIP 加入共享带宽包 %s 失败: %w", task.BandwidthPackageID, jErr)
+				}
+				task.NewJoinedPackage = true
+				addStep("switching", "ok", fmt.Sprintf("新 EIP 已加入共享带宽包 %s", task.BandwidthPackageID))
+			}
 		}
 		addStep("switching", "ok", fmt.Sprintf("实例 %s 已切换绑定至新 IP %s", task.InstanceID, task.NewIP))
 		// Optional post-bind port/HTTP reachability probe before DNS cutover.
@@ -828,11 +829,8 @@ func (w *Worker) executeEIPStep(ctx context.Context, task *app.EIPReplacement, s
 			if uErr := client.UnassociateEIP(ctx, task.RegionID, task.NewAllocationID); uErr != nil {
 				if cloud.IsNotFound(uErr) {
 					newMissing = true
-				} else {
-					lower := strings.ToLower(uErr.Error())
-					if !strings.Contains(lower, "incorrecteipstatus") && !strings.Contains(lower, "available") {
-						return fmt.Errorf("解绑新 EIP 失败: %w", uErr)
-					}
+				} else if !isAlreadyUnassociatedEIPError(uErr) {
+					return fmt.Errorf("解绑新 EIP 失败: %w", uErr)
 				}
 			}
 			if !newMissing {

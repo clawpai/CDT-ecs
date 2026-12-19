@@ -129,6 +129,7 @@
     validateAccounts,
     fetchImpl,
     fetchConfig,
+    syncSettings,
     fetchStatusData,
     fetchAllInstances,
     openAlert,
@@ -182,6 +183,22 @@
     }
     maskSavedSecrets(config.value);
     configBaseline.value = buildSettingsSnapshot(config.value);
+    if (typeof syncSettings === 'function') {
+      try {
+        await syncSettings();
+      } catch (_) {}
+    } else if (!fetchImpl) {
+      try {
+        const canonical = await getJSON('get_config');
+        if (canonical && typeof canonical === 'object') {
+          delete canonical.backup_status;
+          const prevAccounts = config.value?.Accounts;
+          config.value = { ...config.value, ...canonical, Accounts: prevAccounts ?? canonical.Accounts ?? [] };
+          maskSavedSecrets(config.value);
+          configBaseline.value = buildSettingsSnapshot(config.value);
+        }
+      } catch (_) {}
+    }
     openAlert?.(message, 'success');
     return true;
   };

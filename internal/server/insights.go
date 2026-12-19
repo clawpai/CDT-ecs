@@ -115,15 +115,23 @@ func (s *Server) maintenance(w http.ResponseWriter, data map[string]any) {
 		return
 	}
 	var until int64
+	var durLabel string
 	switch minutes {
 	case -1:
 		until = -1
+		durLabel = "长期"
 	case 0:
-	case 30, 120:
+		durLabel = "已取消"
+	case 30:
 		until = time.Now().Unix() + int64(minutes*60)
+		durLabel = "30 分钟"
+	case 120:
+		until = time.Now().Unix() + int64(minutes*60)
+		durLabel = "2 小时"
 	case 1440:
 		now := app.BillingNow(time.Now())
 		until = time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location()).Unix()
+		durLabel = "1 天（至明日零点）"
 	default:
 		s.error(w, 400, "请选择接管时长")
 		return
@@ -134,7 +142,7 @@ func (s *Server) maintenance(w http.ResponseWriter, data map[string]any) {
 		s.error(w, 500, "未能更新维护状态")
 		return
 	}
-	s.Store.AddLog("info", fmt.Sprintf("实例 #%d 已修改手动接管时长（%d 分钟，-1 为长期）", id, minutes))
+	s.Store.AddLog("info", fmt.Sprintf("实例 #%d 已修改手动接管时长（%s）", id, durLabel))
 	s.json(w, 200, map[string]any{"success": true, "until": until})
 }
 func (s *Server) ready(w http.ResponseWriter) {
@@ -222,8 +230,11 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 		var day, owner, code, raw string
 		var amount float64
 		if rows.Scan(&day, &owner, &code, &amount, &raw) == nil {
-			var parts map[string]float64
+			parts := map[string]float64{}
 			_ = json.Unmarshal([]byte(raw), &parts)
+			if parts == nil {
+				parts = map[string]float64{}
+			}
 			costs = append(costs, map[string]any{"day": day, "owner": owner, "currency": code, "amount": amount, "parts": parts})
 		}
 	}

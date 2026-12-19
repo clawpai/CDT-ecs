@@ -200,18 +200,25 @@ type BandwidthEIPClient interface {
 
 const softBreakerSGDescription = "ecs-controller-soft-breaker"
 
-type Service struct{ ECS, VPC, EIP, CMS, CDT, BSS *RPCClient }
+type Service struct {
+	Region                         string
+	ECS, VPC, EIP, CMS, CDT, BSS *RPCClient
+}
 
 func NewRPCService(accessKey, secret, region string) *Service {
 	trimmedRegion := strings.TrimSpace(region)
 	var regionErr error
 	ecsEndpoint := ""
 	vpcEndpoint := ""
+	cmsEndpoint := "https://metrics.aliyuncs.com/"
+	validRegion := ""
 	if !app.ValidRegionID(trimmedRegion) {
 		regionErr = fmt.Errorf("无效的阿里云地域标识: %q", region)
 	} else {
+		validRegion = trimmedRegion
 		ecsEndpoint = "https://ecs." + trimmedRegion + ".aliyuncs.com/"
 		vpcEndpoint = "https://vpc." + trimmedRegion + ".aliyuncs.com/"
+		cmsEndpoint = "https://metrics." + trimmedRegion + ".aliyuncs.com/"
 	}
 	noRedirect := func(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
@@ -230,12 +237,13 @@ func NewRPCService(accessKey, secret, region string) *Service {
 		}
 	}
 	return &Service{
-		ECS: base("Ecs", "2014-05-26", ecsEndpoint, "ecs", regionErr),
-		VPC: base("Vpc", "2016-04-28", vpcEndpoint, "vpc", regionErr),
-		EIP: base("Vpc", "2016-04-28", vpcEndpoint, "vpc", regionErr),
-		CMS: base("Cms", "2019-01-01", "https://metrics.aliyuncs.com/", "", nil),
-		CDT: base("CDT", "2021-08-13", "https://cdt.aliyuncs.com/", "", nil),
-		BSS: base("BssOpenApi", "2017-12-14", "https://business.aliyuncs.com/", "", nil),
+		Region: validRegion,
+		ECS:    base("Ecs", "2014-05-26", ecsEndpoint, "ecs", regionErr),
+		VPC:    base("Vpc", "2016-04-28", vpcEndpoint, "vpc", regionErr),
+		EIP:    base("Vpc", "2016-04-28", vpcEndpoint, "vpc", regionErr),
+		CMS:    base("Cms", "2019-01-01", cmsEndpoint, "metrics", nil),
+		CDT:    base("CDT", "2021-08-13", "https://cdt.aliyuncs.com/", "", nil),
+		BSS:    base("BssOpenApi", "2017-12-14", "https://business.aliyuncs.com/", "", nil),
 	}
 }
 
@@ -1218,12 +1226,12 @@ func (s *Service) GetBilling(ctx context.Context, siteType, instanceID, billingC
 		data, _ := billResult["Data"].(map[string]any)
 		nextToken := stringValue(data["NextToken"])
 		if nextToken == "" || nextToken == prevToken {
-			break
+			return balance, total, currency, nil
 		}
 		prevToken = nextToken
 		params["NextToken"] = nextToken
 	}
-	return balance, total, currency, nil
+	return balance, total, currency, fmt.Errorf("DescribeInstanceBill pagination exceeded 50 pages")
 }
 
 func (s *Service) GetBillingDetails(ctx context.Context, siteType, billingCycle, requestedDate string) ([]BillingDetail, error) {
@@ -1416,11 +1424,45 @@ func (s *Service) GetAccountBalance(ctx context.Context, siteType string) (float
 	if !ok || data == nil {
 		return 0, "", fmt.Errorf("余额接口未返回 Data 数据")
 	}
+	rawAvail, exists := data["AvailableAmount"]
+	if !exists || rawAvail == nil {
+		return 0, "", fmt.Errorf("余额接口未返回 AvailableAmount 字段")
+	}
+	var avail float64
+	switch v := rawAvail.(type) {
+	case float64:
+		avail = v
+	case int:
+		avail = float64(v)
+	case int64:
+		avail = float64(v)
+	case json.Number:
+		n, parseErr := v.Float64()
+		if parseErr != nil {
+			return 0, "", fmt.Errorf("余额接口返回的 AvailableAmount 无效: %w", parseErr)
+		}
+		avail = n
+	case string:
+		clean := strings.ReplaceAll(strings.TrimSpace(v), ",", "")
+		if clean == "" {
+			return 0, "", fmt.Errorf("余额接口返回的 AvailableAmount 为空")
+		}
+		n, parseErr := strconv.ParseFloat(clean, 64)
+		if parseErr != nil {
+			return 0, "", fmt.Errorf("余额接口返回的 AvailableAmount 无效: %q", v)
+		}
+		avail = n
+	default:
+		return 0, "", fmt.Errorf("余额接口返回的 AvailableAmount 类型无效")
+	}
+	if math.IsNaN(avail) || math.IsInf(avail, 0) {
+		return 0, "", fmt.Errorf("余额接口返回的 AvailableAmount 数值无效")
+	}
 	currency := stringValue(data["Currency"])
 	if currency == "" {
 		currency = billingCurrency(siteType)
 	}
-	return floatValue(data["AvailableAmount"]), currency, nil
+	return avail, currency, nil
 }
 
 func (s *Service) GetBillOverview(ctx context.Context, siteType, billingCycle string) (float64, string, error) {
@@ -1483,6 +1525,7 @@ func billOverviewSummary(result map[string]any, siteType string) (*BillOverviewS
 		}
 		return n
 	}
+	isIntl := app.NormalizeSiteType(siteType) == "international"
 	summary := &BillOverviewSummary{
 		Currency:  currency,
 		ByProduct: map[string]float64{},
@@ -1497,7 +1540,9 @@ func billOverviewSummary(result map[string]any, siteType string) (*BillOverviewS
 			summary.PretaxAmount = n
 			summary.AfterTaxAmount = n
 			summary.OutstandingAmount = optAmount(data["OutstandingAmount"])
-			summary.RoundDownDiscount = optAmount(data["RoundDownDiscount"])
+			if isIntl {
+				summary.RoundDownDiscount = optAmount(data["RoundDownDiscount"])
+			}
 			return summary, nil
 		}
 	}
@@ -1522,7 +1567,9 @@ func billOverviewSummary(result map[string]any, siteType string) (*BillOverviewS
 		summary.PretaxGrossAmount += optAmount(item["PretaxGrossAmount"])
 		summary.InvoiceDiscount += optAmount(item["InvoiceDiscount"])
 		summary.DeductedByCoupons += optAmount(item["DeductedByCoupons"]) + optAmount(item["DeductedByCashCoupons"]) + optAmount(item["DeductedByPrepaidCard"])
-		summary.RoundDownDiscount += optAmount(item["RoundDownDiscount"])
+		if isIntl {
+			summary.RoundDownDiscount += optAmount(item["RoundDownDiscount"])
+		}
 		if item["AfterTaxAmount"] != nil {
 			summary.AfterTaxAmount += optAmount(item["AfterTaxAmount"])
 		} else {
@@ -1585,16 +1632,16 @@ func metricTotal(points []map[string]any, startMS, endMS, period int64) (float64
 }
 
 func (s *Service) GetOutboundTrafficDelta(ctx context.Context, region, instanceID, publicIP string, startMS, endMS int64) (float64, int64, int, string, error) {
-	return s.trafficWindow(ctx, instanceID, publicIP, startMS, endMS, 60, "1440")
+	return s.trafficWindowForRegion(ctx, region, instanceID, publicIP, startMS, endMS, 60, "1440")
 }
 
 func (s *Service) GetInstanceMonthlyTraffic(ctx context.Context, region, instanceID, publicIP string, startMS, endMS int64) (float64, int, error) {
-	total, _, n, _, err := s.trafficWindow(ctx, instanceID, publicIP, startMS, endMS, 3600, "1440")
+	total, _, n, _, err := s.trafficWindowForRegion(ctx, region, instanceID, publicIP, startMS, endMS, 3600, "1440")
 	return total, n, err
 }
 
 func (s *Service) GetInstanceDailyTraffic(ctx context.Context, region, instanceID, publicIP string, startMS, endMS int64) (float64, int, error) {
-	total, _, n, _, err := s.trafficWindow(ctx, instanceID, publicIP, startMS, endMS, 3600, "48")
+	total, _, n, _, err := s.trafficWindowForRegion(ctx, region, instanceID, publicIP, startMS, endMS, 3600, "48")
 	return total, n, err
 }
 
@@ -1608,14 +1655,14 @@ func (s *Service) CurrentMonthTraffic(ctx context.Context, instanceID, publicIP 
 	var count int
 	if boundary > monthStart {
 		var err error
-		total, last, count, _, err = s.trafficWindow(ctx, instanceID, publicIP, monthStart, boundary, 3600, "1440")
+		total, last, count, _, err = s.trafficWindowForRegion(ctx, s.Region, instanceID, publicIP, monthStart, boundary, 3600, "1440")
 		if err != nil && !IsMetricNoDataError(err) {
 			return 0, 0, 0, err
 		}
 	}
 	start := max(monthStart, last, endMS-24*3600*1000)
 	if start < endMS {
-		minutes, at, n, _, err := s.trafficWindow(ctx, instanceID, publicIP, start, endMS, 60, "1440")
+		minutes, at, n, _, err := s.trafficWindowForRegion(ctx, s.Region, instanceID, publicIP, start, endMS, 60, "1440")
 		if err == nil && n > 0 {
 			total += minutes
 			last = at
@@ -1631,8 +1678,20 @@ func (s *Service) CurrentMonthTraffic(ctx context.Context, instanceID, publicIP 
 }
 
 func (s *Service) trafficWindow(ctx context.Context, instanceID, publicIP string, startMS, endMS, period int64, length string) (float64, int64, int, string, error) {
+	return s.trafficWindowForRegion(ctx, s.Region, instanceID, publicIP, startMS, endMS, period, length)
+}
+
+func (s *Service) trafficWindowForRegion(ctx context.Context, region, instanceID, publicIP string, startMS, endMS, period int64, length string) (float64, int64, int, string, error) {
 	if endMS <= startMS {
 		return 0, startMS, 0, "", nil
+	}
+	targetRegion := strings.TrimSpace(region)
+	if targetRegion == "" {
+		targetRegion = s.Region
+	}
+	cms, err := s.cmsClient(targetRegion)
+	if err != nil {
+		return 0, startMS, 0, "", err
 	}
 	type candidate struct{ name, dimensions string }
 	dim1, _ := json.Marshal(map[string]string{"instanceId": instanceID})
@@ -1650,6 +1709,7 @@ func (s *Service) trafficWindow(ctx context.Context, instanceID, publicIP string
 		allPoints := make([]map[string]any, 0)
 		nextToken := ""
 		var candErr error
+		truncated := false
 		for page := 0; page < 10; page++ {
 			params := map[string]string{
 				"Namespace": "acs_ecs_dashboard", "MetricName": c.name, "Period": strconv.FormatInt(period, 10),
@@ -1658,7 +1718,7 @@ func (s *Service) trafficWindow(ctx context.Context, instanceID, publicIP string
 			if nextToken != "" {
 				params["NextToken"] = nextToken
 			}
-			result, err := s.CMS.Call(ctx, "DescribeMetricList", params)
+			result, err := cms.Call(ctx, "DescribeMetricList", params)
 			if err != nil {
 				candErr = err
 				break
@@ -1671,12 +1731,20 @@ func (s *Service) trafficWindow(ctx context.Context, instanceID, publicIP string
 			allPoints = append(allPoints, data...)
 			nt := firstString(result, "NextToken")
 			if nt == "" || nt == nextToken {
+				nextToken = ""
 				break
 			}
 			nextToken = nt
+			if page == 9 {
+				truncated = true
+			}
 		}
-		if candErr != nil && len(allPoints) == 0 {
+		if candErr != nil {
 			lastErr = candErr
+			continue
+		}
+		if truncated || nextToken != "" {
+			lastErr = fmt.Errorf("CMS metric %s pagination exceeded 10 pages", c.name)
 			continue
 		}
 		total, at, n, err := metricTotal(allPoints, startMS, endMS, period)
@@ -1703,8 +1771,12 @@ func (s *Service) trafficWindow(ctx context.Context, instanceID, publicIP string
 
 func metricPoints(value any) ([]map[string]any, error) {
 	if raw, ok := value.(string); ok {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return []map[string]any{}, nil
+		}
 		var points []map[string]any
-		if err := json.Unmarshal([]byte(raw), &points); err != nil {
+		if err := json.Unmarshal([]byte(trimmed), &points); err != nil {
 			return nil, err
 		}
 		return points, nil
@@ -1866,20 +1938,33 @@ func (s *Service) PrepareNetworkForPort(ctx context.Context, region, cidr, zone,
 	if port <= 0 {
 		port = 22
 	}
-	if clientCIDR != "" && clientCIDR != "0.0.0.0/0" {
-		if _, authErr := callWithNetworkRetry(ctx, 5, func() (map[string]any, error) {
-			return ecsClient.Call(ctx, "AuthorizeSecurityGroup", map[string]string{
+	trimmedCIDR := strings.TrimSpace(clientCIDR)
+	if trimmedCIDR != "" && trimmedCIDR != "0.0.0.0/0" && trimmedCIDR != "::/0" {
+		ip, ipNet, parseErr := net.ParseCIDR(trimmedCIDR)
+		if parseErr != nil {
+			return vpcID, vsID, sgID, fmt.Errorf("无效的客户端来源 CIDR: %q", clientCIDR)
+		}
+		normalizedCIDR := ipNet.String()
+		if normalizedCIDR != "0.0.0.0/0" && normalizedCIDR != "::/0" {
+			authParams := map[string]string{
 				"RegionId":        region,
 				"SecurityGroupId": sgID,
 				"IpProtocol":      "tcp",
 				"PortRange":       strconv.Itoa(port) + "/" + strconv.Itoa(port),
-				"SourceCidrIp":    clientCIDR,
 				"Policy":          "accept",
 				"Priority":        "1",
 				"Description":     "ecs-controller remote access",
-			})
-		}); authErr != nil {
-			return vpcID, vsID, sgID, authErr
+			}
+			if ip.To4() == nil {
+				authParams["Ipv6SourceCidrIp"] = normalizedCIDR
+			} else {
+				authParams["SourceCidrIp"] = normalizedCIDR
+			}
+			if _, authErr := callWithNetworkRetry(ctx, 5, func() (map[string]any, error) {
+				return ecsClient.Call(ctx, "AuthorizeSecurityGroup", authParams)
+			}); authErr != nil {
+				return vpcID, vsID, sgID, authErr
+			}
 		}
 	}
 	return vpcID, vsID, sgID, nil

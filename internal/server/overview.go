@@ -49,11 +49,33 @@ type quotaPool struct {
 	ThrottledCount      int      `json:"throttledCount"`
 }
 
+func humanMinutes(min float64) string {
+	if min < 1 {
+		return "不到 1 分钟"
+	}
+	total := int64(min + 0.5)
+	if total < 60 {
+		return fmt.Sprintf("约 %d 分钟", total)
+	}
+	days := total / 1440
+	hours := (total % 1440) / 60
+	if days > 0 {
+		if hours == 0 {
+			return fmt.Sprintf("约 %d 天", days)
+		}
+		return fmt.Sprintf("约 %d 天 %d 小时", days, hours)
+	}
+	return fmt.Sprintf("约 %d 小时", (total+59)/60)
+}
+
 func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes map[int64]app.TrafficProbe, now time.Time) []*quotaPool {
 	now = app.BillingNow(now)
 	month := now.Format("2006-01")
 	days := time.Date(now.Year(), now.Month()+1, 0, 0, 0, 0, 0, now.Location()).Day() - now.Day() + 1
 	limit := numberFloat(s.Store.GetSetting("traffic_threshold", "95"))
+	if limit <= 0 || limit > 100 {
+		limit = 95
+	}
 	byKey := map[string]*quotaPool{}
 	byGroup := map[string]*quotaPool{}
 	out := make([]*quotaPool, 0)
@@ -82,6 +104,9 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 	}
 	fixed := map[int64]bool{}
 	seen := map[string]bool{}
+	memberEffective := map[*quotaPool]float64{}
+	poolMaxBW := map[*quotaPool]int{}
+	poolSumBW := map[*quotaPool]int{}
 	for _, a := range accounts {
 		p := byGroup[a.GroupKey]
 		if p == nil || a.CloudPresence == "missing" || a.InstanceID == "" {
@@ -96,8 +121,11 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		p.MemberCount++
 		if a.InstanceStatus == "Running" {
 			p.RunningCount++
-			if a.InternetBandwidth > p.MaxBandwidthMbps {
-				p.MaxBandwidthMbps = a.InternetBandwidth
+			if a.InternetBandwidth > 0 {
+				poolSumBW[p] += a.InternetBandwidth
+				if a.InternetBandwidth > poolMaxBW[p] {
+					poolMaxBW[p] = a.InternetBandwidth
+				}
 			}
 		}
 		if rec := worker.ReadThrottleRecord(s.Store, a.ID); rec != nil && rec.OrigBandwidth > 0 {
@@ -114,15 +142,18 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		if now.Unix()-o.LastGood < 180 && a.InstanceStatus == "Running" {
 			p.Rate += o.Rate
 		}
+		instCMS := 0.0
 		if a.TrafficBillingMonth == month || a.TrafficBillingMonth == "" {
 			if a.TrafficAPIStatus == "fallback_cdt" {
 				p.CDT = max(p.CDT, a.TrafficUsed)
 				p.Available = true
 			} else if a.TrafficAPIStatus == "ok" || (a.TrafficAPIStatus == "" && a.TrafficUsed > 0) {
-				p.CMS += a.TrafficUsed
+				instCMS = a.TrafficUsed
+				p.CMS += instCMS
 				p.Available = true
 			}
 		}
+		instProbe := 0.0
 		if pr, ok := probes[a.ID]; ok && pr.Enabled && pr.Online && pr.BillingMonth == month && pr.LastReportAt > 0 && now.Unix()-pr.LastReportAt <= 300 && app.BillingNow(time.Unix(pr.LastReportAt, 0)).Format("2006-01") == month {
 			if a.InstanceStatus == "Running" {
 				p.ProbeOnlineCount++
@@ -132,10 +163,12 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 			}
 			apiAvail := (a.TrafficBillingMonth == month || a.TrafficBillingMonth == "") && (a.TrafficAPIStatus == "ok" || a.TrafficAPIStatus == "fallback_cdt")
 			if worker.ProbeGuardValid(pr.EffectiveGB, max(p.CMS, p.CDT, a.TrafficUsed), p.Max, apiAvail) {
-				p.Probe += pr.EffectiveGB
+				instProbe = pr.EffectiveGB
+				p.Probe += instProbe
 				p.Available = true
 			}
 		}
+		memberEffective[p] += max(instCMS, instProbe)
 		if sampleTs > 0 {
 			if p.NewestSampleAt == 0 || sampleTs > p.NewestSampleAt {
 				p.NewestSampleAt = sampleTs
@@ -152,7 +185,12 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 	throttlePct := numberFloat(s.Store.GetSetting("auto_throttle_percent", "85"))
 	throttleMbps := numberString(s.Store.GetSetting("auto_throttle_mbps", ""), 50)
 	for _, p := range out {
-		p.Used = max(p.CMS, p.CDT, p.Probe)
+		if p.SharedBandwidth {
+			p.MaxBandwidthMbps = poolMaxBW[p]
+		} else {
+			p.MaxBandwidthMbps = poolSumBW[p]
+		}
+		p.Used = max(memberEffective[p], p.CDT)
 		p.Remaining = max(0, p.Max-p.Used)
 		p.Percent = mapPercent(p.Used, p.Max)
 		p.ThresholdGB = p.Max * limit / 100
@@ -164,6 +202,8 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		if !p.Available {
 			p.DominantSource = "none"
 		} else if p.Probe > 0 && p.Probe >= p.CMS && p.Probe >= p.CDT {
+			p.DominantSource = "probe"
+		} else if memberEffective[p] > p.CMS && memberEffective[p] >= p.CDT {
 			p.DominantSource = "probe"
 		} else if p.CDT > 0 && p.CDT >= p.CMS {
 			p.DominantSource = "cdt"
@@ -201,14 +241,14 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		case p.ProbeOnlineCount < p.RunningCount:
 			if p.BurstBurnMin != nil && *p.BurstBurnMin < 15 {
 				p.ProtectionGrade = "risk"
-				p.ProtectionNote = fmt.Sprintf("探针未全覆盖（%d/%d 在线）· 峰值 %dM 满速约 %.1f 分钟可打穿剩余缓冲，纯云端 CDT 延迟 5–15 分钟，建议立即装探针并开启自动限速或调低阈值", p.ProbeOnlineCount, p.RunningCount, p.MaxBandwidthMbps, *p.BurstBurnMin)
+				p.ProtectionNote = fmt.Sprintf("探针未全覆盖（%d/%d 在线）· 峰值 %dM 满速%s可打穿剩余缓冲，纯云端 CDT 延迟 5–15 分钟；保护设置中可查看探针与自动限速配置", p.ProbeOnlineCount, p.RunningCount, p.MaxBandwidthMbps, humanMinutes(*p.BurstBurnMin))
 			} else {
 				p.ProtectionGrade = "delayed"
-				p.ProtectionNote = fmt.Sprintf("云端模式（探针 %d/%d 在线）· CMS 约 1–2 分钟、CDT 官方账单约 5–15 分钟延迟，高带宽场景建议安装 15s 实时探针", p.ProbeOnlineCount, p.RunningCount)
+				p.ProtectionNote = "当前使用云端账单与监控采样（CMS 约 1–2 分钟、CDT 约 5–15 分钟延迟），可在实例详情或保护设置中了解探针与限速选项"
 			}
 		case p.BurstBurnMin != nil && *p.BurstBurnMin < 2:
 			p.ProtectionGrade = "risk"
-			p.ProtectionNote = fmt.Sprintf("全员 15s 探针在线（超线 6s 快确），但峰值 %dM 满速仅够撑 %.1f 分钟剩余缓冲，建议降低阈值或限速", p.MaxBandwidthMbps, *p.BurstBurnMin)
+			p.ProtectionNote = fmt.Sprintf("全员 15s 探针在线（超线 6s 快确），但峰值 %dM 满速仅够撑%s剩余缓冲；保护设置中可调整阈值或限速", p.MaxBandwidthMbps, humanMinutes(*p.BurstBurnMin))
 		case forceStop || action == "unbind_eip_and_notify" || action == "block_sg_and_notify" || throttleOn:
 			p.ProtectionGrade = "realtime"
 			p.ProtectionNote = "全员 15s 探针在线（超线 6s 快确）+ 强保护已启用；云端停机落地仍需数秒，满速业务请留足阈值余量"
@@ -231,7 +271,9 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		if rows.Scan(&id, &v, &ts) != nil {
 			return out
 		}
-		slot := int(midnight.Unix()-ts) / 86400
+		recBJ := app.BillingNow(time.Unix(ts, 0))
+		dayMidnight := time.Date(recBJ.Year(), recBJ.Month(), recBJ.Day(), 0, 0, 0, 0, midnight.Location())
+		slot := int(midnight.Sub(dayMidnight) / (24 * time.Hour))
 		if samples[id] == nil {
 			samples[id] = map[int]float64{}
 		}
@@ -340,6 +382,9 @@ func (s *Server) simulate(w http.ResponseWriter, data map[string]any) {
 		return
 	}
 	limit := numberFloat(s.Store.GetSetting("traffic_threshold", "95"))
+	if limit <= 0 || limit > 100 {
+		limit = 95
+	}
 	levels, _ := worker.WarningLevels(s.Store.GetSetting("traffic_warnings", ""), limit)
 	policy := s.Store.GetSetting("threshold_action", "stop_and_notify")
 	result := []map[string]any{}

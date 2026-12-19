@@ -46,6 +46,19 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+if [[ -z "$BRANCH" || "$BRANCH" == -* ]]; then
+    echo "Invalid branch name: $BRANCH" >&2
+    exit 2
+fi
+if [[ -z "$INSTALL_DIR" || "$INSTALL_DIR" == -* ]]; then
+    echo "Invalid install directory: $INSTALL_DIR" >&2
+    exit 2
+fi
+if [[ -z "$REPO_URL" || "$REPO_URL" == -* ]]; then
+    echo "Invalid repository URL: $REPO_URL" >&2
+    exit 2
+fi
+
 if ! command -v git >/dev/null 2>&1; then
     echo "Git is required." >&2
     exit 1
@@ -53,12 +66,12 @@ fi
 
 update_repo() {
     local dir="$1"
-    git -C "$dir" fetch origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+    git -C "$dir" fetch origin -- "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
     if git -C "$dir" show-ref --verify --quiet "refs/heads/$BRANCH"; then
-        git -C "$dir" checkout "$BRANCH"
-        git -C "$dir" merge --ff-only "origin/$BRANCH"
+        git -C "$dir" checkout "$BRANCH" --
+        git -C "$dir" merge --ff-only -- "origin/$BRANCH"
     else
-        git -C "$dir" checkout -B "$BRANCH" "origin/$BRANCH"
+        git -C "$dir" checkout -B "$BRANCH" "origin/$BRANCH" --
     fi
 }
 
@@ -76,7 +89,7 @@ else
         echo "Install directory exists but is not a Git repository: $INSTALL_DIR" >&2
         exit 1
     fi
-    git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$INSTALL_DIR"
+    git clone --depth 1 --branch "$BRANCH" -- "$REPO_URL" "$INSTALL_DIR"
     project_dir="$INSTALL_DIR"
 fi
 

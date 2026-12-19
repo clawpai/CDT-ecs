@@ -78,7 +78,7 @@ func (k *keyedBudgetCloud) DescribeInstance(_ context.Context, _ string, id stri
 	if st == "" {
 		st = "Running"
 	}
-	return &cloud.Instance{ID: id, Status: st, PublicIP: "1.2.3.4"}, nil
+	return &cloud.Instance{ID: id, Status: st, PublicIP: "198.51.100.1"}, nil
 }
 
 func (k *keyedBudgetCloud) StartInstance(_ context.Context, _ string, id string) error {
@@ -122,8 +122,8 @@ func TestBudgetRotationRelayFailSafeExhaustedAndMonthlyReset(t *testing.T) {
 		{GroupKey: "g1", AccessKeyID: "ak1", AccessKeySecret: "sk1", RegionID: "cn-hongkong", SiteType: "international", MaxTraffic: 200, Remark: "号1"},
 		{GroupKey: "g2", AccessKeyID: "ak2", AccessKeySecret: "sk2", RegionID: "cn-hongkong", SiteType: "international", MaxTraffic: 200, Remark: "号2"},
 	})
-	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak1", AccessKeySecret: "sk1", GroupKey: "g1", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-1", InstanceName: "hk-1", PublicIP: "1.1.1.1", InstanceStatus: "Running", MaxTraffic: 200, PreferredStopMode: "StopCharging"})
-	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak2", AccessKeySecret: "sk2", GroupKey: "g2", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-2", InstanceName: "hk-2", PublicIP: "2.2.2.2", InstanceStatus: "Stopped", MaxTraffic: 200, PreferredStopMode: "StopCharging"})
+	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak1", AccessKeySecret: "sk1", GroupKey: "g1", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-1", InstanceName: "hk-1", PublicIP: "198.51.100.11", InstanceStatus: "Running", MaxTraffic: 200, PreferredStopMode: "StopCharging"})
+	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak2", AccessKeySecret: "sk2", GroupKey: "g2", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-2", InstanceName: "hk-2", PublicIP: "198.51.100.12", InstanceStatus: "Stopped", MaxTraffic: 200, PreferredStopMode: "StopCharging"})
 	accs, _ := st.LoadAccounts(false)
 	id1, id2 := accs[0].ID, accs[1].ID
 
@@ -263,7 +263,7 @@ func (c *spotFallbackCloud) RunInstances(_ context.Context, req cloud.RunRequest
 	if req.InstanceType == "ecs.primary" {
 		return cloud.RunResult{}, fmt.Errorf("OperationDenied.NoStock")
 	}
-	return cloud.RunResult{InstanceID: "i-rebuilt-fb", PublicIP: "8.8.8.8"}, nil
+	return cloud.RunResult{InstanceID: "i-rebuilt-fb", PublicIP: "203.0.113.21"}, nil
 }
 
 func TestSpotRebuildFallsBackToSecondaryInstanceType(t *testing.T) {
@@ -307,8 +307,8 @@ func TestBudgetFailSafeNeverRestartsExhaustedGroupWhenBSSDown(t *testing.T) {
 		{GroupKey: "g1", AccessKeyID: "ak1", AccessKeySecret: "sk1", RegionID: "cn-hongkong", SiteType: "international", MaxTraffic: 200},
 		{GroupKey: "g2", AccessKeyID: "ak2", AccessKeySecret: "sk2", RegionID: "cn-hongkong", SiteType: "international", MaxTraffic: 200},
 	})
-	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak1", AccessKeySecret: "sk1", GroupKey: "g1", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-1", InstanceName: "n1", PublicIP: "1.1.1.1", InstanceStatus: "Stopped", MaxTraffic: 200})
-	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak2", AccessKeySecret: "sk2", GroupKey: "g2", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-2", InstanceName: "n2", PublicIP: "2.2.2.2", InstanceStatus: "Stopped", MaxTraffic: 200})
+	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak1", AccessKeySecret: "sk1", GroupKey: "g1", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-1", InstanceName: "n1", PublicIP: "198.51.100.11", InstanceStatus: "Stopped", MaxTraffic: 200})
+	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak2", AccessKeySecret: "sk2", GroupKey: "g2", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-2", InstanceName: "n2", PublicIP: "198.51.100.12", InstanceStatus: "Stopped", MaxTraffic: 200})
 	accs, _ := st.LoadAccounts(false)
 	inc := false
 	rg, err := st.SaveRotationGroup(app.RotationGroup{
@@ -364,7 +364,7 @@ func (c *spotNetCleanupCloud) CleanupNetwork(_ context.Context, _, vpcID, _, _ s
 }
 func (c *spotNetCleanupCloud) RunInstances(_ context.Context, req cloud.RunRequest) (cloud.RunResult, error) {
 	if req.ZoneID == "zone-b" && req.InstanceType == "ecs.backup1" {
-		return cloud.RunResult{InstanceID: "i-ok", PublicIP: "8.8.8.8"}, nil
+		return cloud.RunResult{InstanceID: "i-ok", PublicIP: "203.0.113.22"}, nil
 	}
 	return cloud.RunResult{}, fmt.Errorf("NoStock")
 }
@@ -461,8 +461,8 @@ func TestBudgetPartialBSSOutageNeverKillsHealthyActiveNode(t *testing.T) {
 		{GroupKey: "g1", AccessKeyID: "ak1", AccessKeySecret: "sk1", RegionID: "cn-hongkong", SiteType: "international", MaxTraffic: 200},
 		{GroupKey: "g2", AccessKeyID: "ak2", AccessKeySecret: "sk2", RegionID: "cn-hongkong", SiteType: "international", MaxTraffic: 200},
 	})
-	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak1", AccessKeySecret: "sk1", GroupKey: "g1", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-active", InstanceName: "active-node", PublicIP: "1.1.1.1", InstanceStatus: "Running", MaxTraffic: 200})
-	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak2", AccessKeySecret: "sk2", GroupKey: "g2", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-spent", InstanceName: "spent-node", PublicIP: "2.2.2.2", InstanceStatus: "Stopped", MaxTraffic: 200})
+	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak1", AccessKeySecret: "sk1", GroupKey: "g1", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-active", InstanceName: "active-node", PublicIP: "198.51.100.11", InstanceStatus: "Running", MaxTraffic: 200})
+	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak2", AccessKeySecret: "sk2", GroupKey: "g2", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-spent", InstanceName: "spent-node", PublicIP: "198.51.100.12", InstanceStatus: "Stopped", MaxTraffic: 200})
 	accs, _ := st.LoadAccounts(false)
 	inc := false
 	rg, err := st.SaveRotationGroup(app.RotationGroup{

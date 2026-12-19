@@ -89,7 +89,7 @@ func (k *keyedCompositeCloud) DescribeInstance(_ context.Context, _ string, id s
 	}
 	ip := k.parent.ips[id]
 	if ip == "" {
-		ip = "1.2.3.4"
+		ip = "198.51.100.1"
 	}
 	return &cloud.Instance{ID: id, Status: st, PublicIP: ip}, nil
 }

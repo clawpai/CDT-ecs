@@ -112,10 +112,19 @@
                 if (state.search.trim()) query.set('q', state.search.trim());
                 if (mode === 'more') query.set('before_id', String(state.nextBeforeID));
                 const response = await fetcher(`index.php?${query}`, { signal: controller.signal, cache: 'no-store' });
-                const payload = await response.json();
+                let payload = null;
+                try {
+                    payload = await response.json();
+                } catch (parseErr) {
+                    if (parseErr?.name === 'AbortError') throw parseErr;
+                    payload = null;
+                }
                 if (!current()) return;
                 if (response.status === 403) options.onUnauthorized?.();
-                if (!response.ok || payload.error || !Array.isArray(payload.data)) throw new Error(payload.message || '日志读取失败，请稍后重试');
+                if (!response.ok || !payload || payload.error || !Array.isArray(payload.data)) {
+                    const errMsg = (typeof payload?.error === 'string' ? payload.error : '') || payload?.message;
+                    throw new Error(errMsg || (response.ok ? '日志读取失败，请稍后重试' : `日志读取失败 (HTTP ${response.status})`));
+                }
                 updateMetadata(payload);
                 const latest = Number(payload.latest_id ?? payload.data[0]?.id) || 0;
                 if (mode === 'poll') {
@@ -212,9 +221,13 @@
                 const accepted = await options.confirm(`确定清空全部${name}日志吗？这包括未加载及被筛选隐藏的记录，清空后无法恢复。`, { title: `清空${name}日志`, confirmLabel: '确认清空' });
                 if (!accepted || disposed) return;
                 const response = await fetcher('index.php?action=clear_logs', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tab }) });
-                const payload = await response.json();
+                let payload = null;
+                try { payload = await response.json(); } catch (_) { payload = null; }
                 if (response.status === 403) options.onUnauthorized?.();
-                if (!response.ok || !payload.success) throw new Error(payload.message || '日志清空失败');
+                if (!response.ok || !payload || !payload.success) {
+                    const errMsg = (typeof payload?.error === 'string' ? payload.error : '') || payload?.message;
+                    throw new Error(errMsg || (response.ok ? '日志清空失败' : `日志清空失败 (HTTP ${response.status})`));
+                }
                 if (!disposed) options.notify?.(`${name}日志已清空`, 'success');
                 if (active && state.tab === tab) await refresh();
             } catch (error) {

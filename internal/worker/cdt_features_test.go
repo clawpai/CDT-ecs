@@ -786,6 +786,7 @@ func TestProbeSharedBWOutlierGuardAndBarkEncryptedBackup(t *testing.T) {
 
 	// 4. Cross-machine Snapshot & RestoreSnapshot re-encryption for Bark secrets + keepalives + dns_records!
 	setupTestDDNS(t, st)
+	_ = st.SetAdminPassword("admin-cross-key-pass")
 	sealedBarkKey, _ := st.Seal("bark-key-xyz")
 	sealedBarkPass, _ := st.Seal("bark-pass-xyz")
 	_ = st.SetSetting("notify_bark_device_key", sealedBarkKey)

@@ -172,7 +172,7 @@ func (s *Store) SavePasskeyChallenge(id, kind, sessionID, data string, ttl time.
 		id, kind, storedSessionID, sealed, now.Unix(), now.Add(ttl).Unix()); err != nil {
 		return err
 	}
-	_, _ = s.DB.Exec(`DELETE FROM passkey_challenges WHERE id NOT IN (SELECT id FROM passkey_challenges ORDER BY expires_at DESC, rowid DESC LIMIT ?)`, maxPasskeyChallenges)
+	_, _ = s.DB.Exec(`DELETE FROM passkey_challenges WHERE kind=? AND id NOT IN (SELECT id FROM passkey_challenges WHERE kind=? ORDER BY expires_at DESC, rowid DESC LIMIT ?)`, kind, kind, maxPasskeyChallenges)
 	return nil
 }
 

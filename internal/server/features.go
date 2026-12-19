@@ -38,86 +38,118 @@ func (s *Server) versionInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) rebootInstance(w http.ResponseWriter, data map[string]any) {
+	if s.Store.GetSetting("dry_run", "0") == "1" {
+		s.error(w, http.StatusConflict, "当前处于模拟演练模式 (Dry-Run)，已禁止重启实例")
+		return
+	}
 	id := int64(number(data["accountId"], 0))
+	s.Store.ActionMu.Lock()
 	a, err := s.Store.Account(id, false)
 	if err != nil {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusNotFound, "实例不存在")
 		return
 	}
 	if a.CloudPresence == "missing" {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusConflict, "云端实例不存在")
 		return
 	}
-	if a.InstanceStatus == "Releasing" || s.Store.AccountHasCriticalEIPSwitch(a.ID) {
+	if s.isOperationLocked(*a) {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusConflict, "实例正在释放或更换公网 IP，暂不支持重启")
 		return
 	}
 	client := s.clientForAccount(*a)
 	if client == nil {
+		s.Store.ActionMu.Unlock()
 		s.cloudUnavailable(w)
 		return
 	}
 	adv, ok := client.(cloud.AdvancedInstanceClient)
 	if !ok {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusServiceUnavailable, "当前云客户端不支持重启")
 		return
 	}
 	if err := adv.RebootInstance(rctx(), a.RegionID, a.InstanceID, truthy(data["forceStop"])); err != nil {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusBadRequest, "重启失败: "+err.Error())
 		return
 	}
 	_ = s.Store.SetInstanceStatus(id, "Starting")
 	s.Store.AddLog("info", "已提交实例重启: "+a.InstanceID)
+	accCopy := *a
+	s.Store.ActionMu.Unlock()
 	go s.dispatchEvent(rctx(), notify.Event{
 		Title:     "实例重启指令已提交",
-		Summary:   fmt.Sprintf("%s 已提交重启", accountDisplay(*a)),
-		AccountID: accountDisplay(*a),
-		Text:      fmt.Sprintf("【ECS 控制台】实例重启\n实例: %s (%s)\n区域: %s\n时间: %s", accountDisplay(*a), a.InstanceID, a.RegionID, app.BillingNow(time.Now()).Format("2006-01-02 15:04:05")),
+		Summary:   fmt.Sprintf("%s 已提交重启", accountDisplay(accCopy)),
+		AccountID: accountDisplay(accCopy),
+		Text:      fmt.Sprintf("【ECS 控制台】实例重启\n实例: %s (%s)\n区域: %s\n时间: %s", accountDisplay(accCopy), accCopy.InstanceID, accCopy.RegionID, app.BillingNow(time.Now()).Format("2006-01-02 15:04:05")),
 	})
 	s.json(w, http.StatusOK, map[string]any{"success": true, "message": "重启指令已提交"})
 }
 
 func (s *Server) modifyBandwidth(w http.ResponseWriter, data map[string]any) {
+	if s.Store.GetSetting("dry_run", "0") == "1" {
+		s.error(w, http.StatusConflict, "当前处于模拟演练模式 (Dry-Run)，已禁止调整实例带宽")
+		return
+	}
 	id := int64(number(data["accountId"], 0))
 	bandwidth := number(data["bandwidth"], 0)
 	if bandwidth < 1 || bandwidth > 1000 {
 		s.error(w, http.StatusBadRequest, "带宽峰值必须在 1 到 1000 Mbps 之间")
 		return
 	}
+	s.Store.ActionMu.Lock()
 	a, err := s.Store.Account(id, false)
 	if err != nil {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusNotFound, "实例不存在")
 		return
 	}
-	if a.CloudPresence == "missing" || a.InstanceStatus == "Releasing" || s.Store.AccountHasCriticalEIPSwitch(a.ID) {
+	if s.isOperationLocked(*a) {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusConflict, "实例当前状态暂不支持调整带宽")
 		return
 	}
 	client := s.clientForAccount(*a)
 	if client == nil {
+		s.Store.ActionMu.Unlock()
 		s.cloudUnavailable(w)
 		return
 	}
 	adv, ok := client.(cloud.AdvancedInstanceClient)
 	if !ok {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusServiceUnavailable, "当前云客户端不支持调整带宽")
 		return
 	}
 	if err := adv.ModifyBandwidth(rctx(), a.RegionID, a.InstanceID, a.PublicIPMode, a.EIPAllocationID, bandwidth); err != nil {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusBadRequest, "调整带宽失败: "+err.Error())
 		return
 	}
 	_ = s.Store.UpdateNetwork(id, map[string]any{"internet_max_bandwidth_out": bandwidth})
 	_ = worker.ClearThrottleRecord(s.Store, id)
 	s.Store.AddLog("info", fmt.Sprintf("已调整实例公网带宽峰值: %s -> %d Mbps", a.InstanceID, bandwidth))
+	s.Store.ActionMu.Unlock()
 	s.json(w, http.StatusOK, map[string]any{"success": true, "bandwidth": bandwidth})
 }
 
 func (s *Server) restoreThrottledBandwidth(w http.ResponseWriter, data map[string]any) {
+	if s.Store.GetSetting("dry_run", "0") == "1" {
+		s.error(w, http.StatusConflict, "当前处于模拟演练模式 (Dry-Run)，已禁止恢复实例带宽")
+		return
+	}
 	id := int64(number(data["accountId"], 0))
 	a, err := s.Store.Account(id, false)
 	if err != nil {
 		s.error(w, http.StatusNotFound, "实例不存在")
+		return
+	}
+	if s.isOperationLocked(*a) {
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持恢复带宽")
 		return
 	}
 	client := s.clientForAccount(*a)
@@ -166,25 +198,40 @@ func (s *Server) getVncURL(w http.ResponseWriter, data map[string]any) {
 }
 
 func (s *Server) recoverSoftBreaker(w http.ResponseWriter, data map[string]any) {
+	if s.Store.GetSetting("dry_run", "0") == "1" {
+		s.error(w, http.StatusConflict, "当前处于模拟演练模式 (Dry-Run)，已禁止解除软熔断")
+		return
+	}
 	id := int64(number(data["accountId"], 0))
+	s.Store.ActionMu.Lock()
 	a, err := s.Store.Account(id, false)
 	if err != nil {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusNotFound, "实例不存在")
 		return
 	}
+	if s.isOperationLocked(*a) {
+		s.Store.ActionMu.Unlock()
+		s.error(w, http.StatusConflict, "实例当前处于缺失、释放或换 IP 锁定状态，暂不支持解除软熔断")
+		return
+	}
 	if a.SoftBreakerState == "" {
+		s.Store.ActionMu.Unlock()
 		s.json(w, http.StatusOK, map[string]any{"success": true, "message": "当前实例未处于软熔断状态"})
 		return
 	}
 	client := s.clientForAccount(*a)
 	if client == nil {
+		s.Store.ActionMu.Unlock()
 		s.cloudUnavailable(w)
 		return
 	}
 	if err := worker.RecoverSoftBreaker(rctx(), s.Store, client, a); err != nil {
+		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.Store.ActionMu.Unlock()
 	s.json(w, http.StatusOK, map[string]any{"success": true, "message": "已解除软熔断并恢复网络"})
 }
 
@@ -291,11 +338,21 @@ func (s *Server) deleteSpotTemplate(w http.ResponseWriter, data map[string]any) 
 }
 
 func (s *Server) triggerSpotRebuild(w http.ResponseWriter, data map[string]any) {
+	if s.Store.GetSetting("dry_run", "0") == "1" {
+		s.error(w, http.StatusConflict, "当前处于模拟演练模式 (Dry-Run)，已禁止触发抢占式实例重建")
+		return
+	}
 	id := int64(number(data["id"], 0))
 	tpl, err := s.Store.GetSpotTemplate(id)
 	if err != nil || tpl == nil {
 		s.error(w, http.StatusNotFound, "抢占式模板不存在")
 		return
+	}
+	if tpl.AccountID > 0 {
+		if acc, aErr := s.Store.Account(tpl.AccountID, false); aErr == nil && acc != nil && s.isOperationLocked(*acc) {
+			s.error(w, http.StatusConflict, "关联实例处于缺失待确认、释放或换 IP 锁定状态，暂不支持触发重建")
+			return
+		}
 	}
 	jobID := fmt.Sprintf("spot-manual-%d-%d", id, time.Now().UnixNano())
 	if err := s.Store.EnqueueJob(jobID, "rebuild_spot", strconv.FormatInt(id, 10), map[string]any{"templateId": id, "reason": "手动触发抢占式重建", "manual": true}); err != nil {
@@ -756,11 +813,23 @@ func (s *Server) handleV1API(w http.ResponseWriter, r *http.Request) {
 		}
 		s.status(w)
 	case strings.HasPrefix(path, "/instances/") && strings.HasSuffix(path, "/action") && r.Method == http.MethodPost:
-		if _, ok := s.Store.VerifyAPIKey(token, "control"); !ok {
+		rec, validKey := s.Store.VerifyAPIKey(token, "")
+		if !validKey {
 			if s.recordRate("token_fail:"+ip, time.Minute) > 20 {
 				s.error(w, http.StatusTooManyRequests, "API 密钥验证失败次数过多，请稍后再试")
 				return
 			}
+			s.error(w, http.StatusUnauthorized, "API Key 无效或缺失")
+			return
+		}
+		hasControl := false
+		for _, part := range strings.Split(strings.ToLower(rec.Scopes), ",") {
+			if strings.TrimSpace(part) == "control" {
+				hasControl = true
+				break
+			}
+		}
+		if !hasControl {
 			s.error(w, http.StatusForbidden, "需要 control 权限的 API Key")
 			return
 		}

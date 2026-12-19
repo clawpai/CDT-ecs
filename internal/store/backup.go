@@ -1,8 +1,10 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -165,6 +167,13 @@ func (s *Store) RestoreSnapshot(path string, encryptionKey [32]byte) error {
 		return fmt.Errorf("snapshot is unavailable: %w", err)
 	}
 
+	// Lock in canonical order (RotationMu -> ActionMu) to prevent races with
+	// rotation/start/stop/billing workers without deadlocking.
+	s.RotationMu.Lock()
+	defer s.RotationMu.Unlock()
+	s.ActionMu.Lock()
+	defer s.ActionMu.Unlock()
+
 	source, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?mode=ro")
 	if err != nil {
 		return fmt.Errorf("open restore snapshot: %w", err)
@@ -209,17 +218,24 @@ func (s *Store) RestoreSnapshot(path string, encryptionKey [32]byte) error {
 	}
 	_ = source.Close()
 
-	if _, err := s.DB.Exec(`ATTACH DATABASE ? AS restore_source`, path); err != nil {
+	ctx := context.Background()
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire restore connection: %w", err)
+	}
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS restore_source`, path); err != nil {
 		return fmt.Errorf("attach restore snapshot: %w", err)
 	}
 	detached := false
 	defer func() {
 		if !detached {
-			_, _ = s.DB.Exec(`DETACH DATABASE restore_source`)
+			_, _ = conn.ExecContext(ctx, `DETACH DATABASE restore_source`)
 		}
 	}()
 
-	tx, err := s.DB.Begin()
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin restore: %w", err)
 	}
@@ -237,6 +253,23 @@ func (s *Store) RestoreSnapshot(path string, encryptionKey [32]byte) error {
 			continue
 		}
 		colList := strings.Join(sourceCols[table], ",")
+		if table == "accounts" && hasCol(sourceCols[table], "id") && hasCol(sourceCols[table], "group_key") && hasCol(sourceCols[table], "instance_id") {
+			srcCols := make([]string, len(sourceCols[table]))
+			for i, c := range sourceCols[table] {
+				srcCols[i] = "src." + c
+			}
+			srcColList := strings.Join(srcCols, ",")
+			var query string
+			if hasCol(sourceCols[table], "is_deleted") {
+				query = `INSERT INTO accounts (` + colList + `) SELECT ` + srcColList + ` FROM restore_source.accounts AS src WHERE NOT (COALESCE(src.is_deleted,0)=0 AND COALESCE(src.group_key,'')<>'' AND COALESCE(src.instance_id,'')<>'' AND EXISTS (SELECT 1 FROM restore_source.accounts AS orig WHERE COALESCE(orig.is_deleted,0)=0 AND orig.group_key=src.group_key AND orig.instance_id=src.instance_id AND orig.id<src.id))`
+			} else {
+				query = `INSERT INTO accounts (` + colList + `) SELECT ` + srcColList + ` FROM restore_source.accounts AS src WHERE NOT (COALESCE(src.group_key,'')<>'' AND COALESCE(src.instance_id,'')<>'' AND EXISTS (SELECT 1 FROM restore_source.accounts AS orig WHERE orig.group_key=src.group_key AND orig.instance_id=src.instance_id AND orig.id<src.id))`
+			}
+			if _, err := tx.Exec(query); err != nil {
+				return rollback(err)
+			}
+			continue
+		}
 		if _, err := tx.Exec(`INSERT INTO ` + table + ` (` + colList + `) SELECT ` + colList + ` FROM restore_source.` + table); err != nil {
 			return rollback(err)
 		}
@@ -257,6 +290,28 @@ func (s *Store) RestoreSnapshot(path string, encryptionKey [32]byte) error {
 		}
 	}
 
+	// Verify restored credentials cannot permanently lock out the administrator.
+	var adminPass string
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='admin_password'`).Scan(&adminPass); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return rollback(err)
+	}
+	if strings.TrimSpace(adminPass) == "" {
+		return rollback(fmt.Errorf("备份中缺少管理员密码配置，已中止恢复以防面板被永久锁定"))
+	}
+	var passLoginEnabled string
+	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='password_login_enabled'`).Scan(&passLoginEnabled); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return rollback(err)
+	}
+	if strings.TrimSpace(passLoginEnabled) == "0" {
+		var pkCount int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM passkey_credentials`).Scan(&pkCount); err != nil {
+			return rollback(err)
+		}
+		if pkCount == 0 {
+			return rollback(fmt.Errorf("备份中已关闭密码登录但未包含任何通行密钥，已中止恢复以防面板被永久锁定"))
+		}
+	}
+
 	var logoURL string
 	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='app_logo_url'`).Scan(&logoURL); err == nil {
 		trimmed := strings.TrimSpace(logoURL)
@@ -274,11 +329,20 @@ func (s *Store) RestoreSnapshot(path string, encryptionKey [32]byte) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit restore: %w", err)
 	}
-	if _, err := s.DB.Exec(`DETACH DATABASE restore_source`); err != nil {
+	if _, err := conn.ExecContext(ctx, `DETACH DATABASE restore_source`); err != nil {
 		return fmt.Errorf("detach restore snapshot: %w", err)
 	}
 	detached = true
 	return nil
+}
+
+func hasCol(cols []string, target string) bool {
+	for _, c := range cols {
+		if c == target {
+			return true
+		}
+	}
+	return false
 }
 
 func tableColumnIntersection(srcDB, dstDB *sql.DB, table string) ([]string, error) {
@@ -418,6 +482,41 @@ func reencryptRestoredSecrets(tx *sql.Tx, fromKey, toKey [32]byte) error {
 				}
 				if _, err := tx.Exec(`UPDATE settings SET value=? WHERE key='account_group_secrets'`, string(encoded)); err != nil {
 					return err
+				}
+			}
+		}
+	}
+
+	// Re-encrypt any legacy ENC1 secrets embedded directly inside settings.account_groups JSON.
+	var rawGroups string
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key='account_groups'`).Scan(&rawGroups)
+	if err == nil && strings.TrimSpace(rawGroups) != "" {
+		var groupItems []map[string]any
+		if json.Unmarshal([]byte(rawGroups), &groupItems) == nil && len(groupItems) > 0 {
+			changed := false
+			for i, item := range groupItems {
+				for k, v := range item {
+					strVal, ok := v.(string)
+					if !ok || !strings.HasPrefix(strVal, "ENC1") {
+						continue
+					}
+					sealed, c, rErr := reencryptValue(strVal)
+					if rErr != nil {
+						return fmt.Errorf("re-encrypt account_groups[%d].%s: %w", i, k, rErr)
+					}
+					if c {
+						item[k] = sealed
+						changed = true
+					}
+				}
+			}
+			if changed {
+				encoded, mErr := json.Marshal(groupItems)
+				if mErr != nil {
+					return mErr
+				}
+				if _, uErr := tx.Exec(`UPDATE settings SET value=? WHERE key='account_groups'`, string(encoded)); uErr != nil {
+					return uErr
 				}
 			}
 		}

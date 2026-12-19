@@ -304,8 +304,10 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 			hc.Action = "alert_only"
 		case "failover":
 			hc.Action = "failover"
+		case "swap_eip_confirm", "swap_eip_auto":
+			hc.Action = strings.ToLower(strings.TrimSpace(hc.Action))
 		default:
-			return nil, fmt.Errorf("探活失败动作仅支持仅告警或自动故障转移")
+			return nil, fmt.Errorf("探活失败动作仅支持仅告警、自动故障转移或更换 EIP")
 		}
 	}
 	g.Plan = p
@@ -424,10 +426,15 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 			fmt.Sprint("cut_", g.ID), fmt.Sprint("plan_", g.ID), fmt.Sprint("budget_exhausted_", g.ID), fmt.Sprint("budget_eval_", g.ID), fmt.Sprint("rot_health_fail_", g.ID)); err != nil {
 			return nil, err
 		}
-		_, err = tx.Exec(`UPDATE rotation_groups SET name=?,mode=?,enabled=?,shift_hours=?,balance_diff_gb=?,domain_record=?,dns_mode=?,dns_proxied=?,phase=CASE WHEN phase IN ('budget_exhausted','composite_exhausted') THEN 'normal' ELSE phase END,updated_at=? WHERE id=?`,
+		res, err := tx.Exec(`UPDATE rotation_groups SET name=?,mode=?,enabled=?,shift_hours=?,balance_diff_gb=?,domain_record=?,dns_mode=?,dns_proxied=?,phase=CASE WHEN phase IN ('budget_exhausted','composite_exhausted') THEN 'normal' ELSE phase END,updated_at=? WHERE id=?`,
 			g.Name, g.Mode, boolInt(g.Enabled), g.ShiftHours, g.BalanceDiffGB, strings.TrimSpace(g.DomainRecord), g.DNSMode, boolInt(g.DNSProxied), now, g.ID)
 		if err != nil {
 			return nil, err
+		}
+		if affected, aErr := res.RowsAffected(); aErr != nil {
+			return nil, aErr
+		} else if affected == 0 {
+			return nil, fmt.Errorf("编排组不存在")
 		}
 		if _, err := tx.Exec(`DELETE FROM rotation_members WHERE rotation_id=?`, g.ID); err != nil {
 			return nil, err

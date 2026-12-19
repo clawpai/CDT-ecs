@@ -146,7 +146,7 @@ func (w *Worker) resumeCut(ctx context.Context, g app.RotationGroup, all map[int
 		}
 		oldCopy := old
 		effectiveMode := mode
-		if g.Mode == "composite" && oldCopy.PreferredStopMode == "" && !strings.HasPrefix(oldCopy.SpotStrategy, "Spot") {
+		if g.Mode == "composite" && oldCopy.PreferredStopMode == "" && !strings.HasPrefix(oldCopy.SpotStrategy, "Spot") && !strings.EqualFold(oldCopy.InstanceChargeType, "PrePaid") {
 			effectiveMode = "StopCharging"
 		}
 		if _, err := w.stopInstancePreferred(ctx, c, &oldCopy, effectiveMode, false); err != nil {

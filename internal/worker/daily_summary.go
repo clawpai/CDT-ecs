@@ -42,7 +42,7 @@ func (w *Worker) runDailyTrafficSummary(ctx context.Context, now time.Time) {
 	if !hasConfiguredNotificationChannel(cfg) {
 		return
 	}
-	event, err := w.dailyTrafficEvent(ctx, reportDay)
+	event, err := w.dailyTrafficEventAt(ctx, reportDay, now)
 	if err != nil {
 		w.Store.AddLog("warning", "每日流量摘要生成失败: "+err.Error())
 		return
@@ -64,7 +64,12 @@ func hasConfiguredNotificationChannel(cfg notify.EventConfig) bool {
 }
 
 func (w *Worker) dailyTrafficEvent(ctx context.Context, reportDay time.Time) (notify.Event, error) {
+	return w.dailyTrafficEventAt(ctx, reportDay, time.Now())
+}
+
+func (w *Worker) dailyTrafficEventAt(ctx context.Context, reportDay, now time.Time) (notify.Event, error) {
 	reportDay = app.BillingNow(reportDay)
+	nowBJ := app.BillingNow(now)
 	accounts, err := w.Store.LoadAccounts(false)
 	if err != nil {
 		return notify.Event{}, err
@@ -152,13 +157,15 @@ func (w *Worker) dailyTrafficEvent(ctx context.Context, reportDay time.Time) (no
 						balCur = c
 					}
 				}
-				if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "bill_overview", cycle, 24*time.Hour); ok {
+				if cached, ok := w.Store.GetSharedBillingCache(scopeKey, "bill_overview", cycle, 24*time.Hour); ok && ValidBillingOverviewCache(cached, group.SiteType) {
 					costStr = fmt.Sprintf("%.3f", numberValue(cached["monthly_cost"]))
-					if c := stringValue(cached["currency"]); c != "" {
+					if c := firstNonEmpty(stringValue(cached["cost_currency"]), stringValue(cached["currency"])); c != "" {
 						costCur = c
 					}
-					if rd := numberValue(cached["round_down_discount"]); rd != 0 {
-						rdStr = fmt.Sprintf("（官方抹零 %.4f）", rd)
+					if app.NormalizeSiteType(group.SiteType) == "international" {
+						if rd := numberValue(cached["round_down_discount"]); rd != 0 {
+							rdStr = fmt.Sprintf("（官方抹零 %.4f）", rd)
+						}
 					}
 				}
 				if balStr != "--" || costStr != "--" {
@@ -173,6 +180,38 @@ func (w *Worker) dailyTrafficEvent(ctx context.Context, reportDay time.Time) (no
 			seen[id] = true
 		}
 		group.MaxTraffic = w.Store.PoolLimit(app.Account{GroupKey: group.GroupKey, MaxTraffic: group.MaxTraffic})
+		isDay1Rollover := nowBJ.Day() == 1 && reportDay.AddDate(0, 0, 1).Format("2006-01-02") == nowBJ.Format("2006-01-02")
+		if isDay1Rollover {
+			var traffic float64
+			var found bool
+			if cdtScope := group.PoolID(); cdtScope != "" {
+				if cached, ok := w.Store.GetSharedBillingCache(cdtScope, "cdt_traffic", cycle, 48*time.Hour); ok {
+					traffic, found = cacheTraffic(cached)
+				}
+			}
+			if !found {
+				for _, acc := range accounts {
+					if acc.CloudPresence != "missing" && (acc.GroupKey == group.GroupKey || (acc.AccessKeyID == group.AccessKeyID && acc.RegionID == group.RegionID)) {
+						if cached, ok := w.Store.GetBillingCache(acc.ID, "cdt_traffic", cycle, 48*time.Hour); ok {
+							if n, valid := cacheTraffic(cached); valid {
+								traffic, found = n, true
+								break
+							}
+						}
+					}
+				}
+			}
+			if !found {
+				complete = false
+				cdtLines = append(cdtLines, fmt.Sprintf("- %s：数据不可用", groupLabel(group)))
+			} else if group.MaxTraffic > 0 {
+				cdtLines = append(cdtLines, fmt.Sprintf("- %s：%.2f GB/%g GB", groupLabel(group), traffic, group.MaxTraffic))
+			} else {
+				complete = false
+				cdtLines = append(cdtLines, fmt.Sprintf("- %s：%.2f GB/额度未设置", groupLabel(group), traffic))
+			}
+			continue
+		}
 		client := w.Cloud
 		if w.CloudFactory != nil {
 			client = w.CloudFactory(group)
@@ -198,10 +237,9 @@ func (w *Worker) dailyTrafficEvent(ctx context.Context, reportDay time.Time) (no
 	}
 
 	// Highlight PrePaid instances expiring within 14 days.
-	nowBJ := app.BillingNow(time.Now())
 	for _, a := range accounts {
 		if a.ExpiredTime != "" && strings.EqualFold(a.InstanceChargeType, "PrePaid") {
-			if exp, ok := cloud.ParseAliyunTime(a.ExpiredTime); ok {
+			if exp, ok := cloud.ParseAliyunTime(a.ExpiredTime); ok && exp.After(nowBJ) {
 				days := int(exp.Sub(nowBJ).Hours() / 24)
 				if days >= 0 && days <= 14 {
 					expiryLines = append(expiryLines, fmt.Sprintf("- %s：包年包月剩余约 %d 天到期 (%s)", accountLabel(a), days, app.BillingNow(exp).Format("2006-01-02")))

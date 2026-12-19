@@ -77,11 +77,31 @@ func (w *Worker) reconcileSGTempRules(ctx context.Context, accounts []app.Accoun
 					cancel()
 					continue
 				}
+				var fallbackID string
+				wantDesc := strings.TrimSpace(r.Description)
 				for _, lr := range liveRules {
-					if strings.EqualFold(lr.IPProtocol, r.IPProtocol) && lr.PortRange == r.PortRange && lr.EffectiveCIDR(r.Direction) == r.CIDR {
-						ruleID = lr.RuleID
-						break
+					if !strings.EqualFold(lr.Policy, "accept") {
+						continue
 					}
+					if strings.EqualFold(lr.IPProtocol, r.IPProtocol) && lr.PortRange == r.PortRange && lr.EffectiveCIDR(r.Direction) == r.CIDR {
+						gotDesc := strings.TrimSpace(lr.Description)
+						if wantDesc != "" {
+							if gotDesc == wantDesc {
+								ruleID = lr.RuleID
+								break
+							}
+							if gotDesc != "" {
+								// Never fall back to revoking another/permanent rule whose explicit description disagrees.
+								continue
+							}
+						}
+						if fallbackID == "" {
+							fallbackID = lr.RuleID
+						}
+					}
+				}
+				if ruleID == "" {
+					ruleID = fallbackID
 				}
 			}
 			if ruleID != "" {
@@ -104,14 +124,22 @@ func (w *Worker) reconcileSGTempRules(ctx context.Context, accounts []app.Accoun
 			var resolvedIP string
 			if dErr == nil && doh != nil {
 				for _, rep := range doh.Resolvers {
-					if len(rep.ResolvedIPs) > 0 {
-						resolvedIP = rep.ResolvedIPs[0]
+					for _, cand := range rep.ResolvedIPs {
+						if ip := net.ParseIP(strings.TrimSpace(cand)); ip != nil && ip.To4() != nil && app.IsPublicRoutableIP(ip) {
+							resolvedIP = ip.To4().String()
+							break
+						}
+					}
+					if resolvedIP != "" {
 						break
 					}
 				}
 			}
 			if resolvedIP == "" {
-				if ips, lErr := net.LookupHost(r.DDNSDomain); lErr == nil {
+				dnsCtx, dnsCancel := context.WithTimeout(ctx, 5*time.Second)
+				ips, lErr := net.DefaultResolver.LookupHost(dnsCtx, r.DDNSDomain)
+				dnsCancel()
+				if lErr == nil {
 					for _, cand := range ips {
 						if ip := net.ParseIP(cand); ip != nil && ip.To4() != nil && app.IsPublicRoutableIP(ip) {
 							resolvedIP = ip.To4().String()
@@ -143,16 +171,34 @@ func (w *Worker) reconcileSGTempRules(ctx context.Context, accounts []app.Accoun
 				oldRuleID := r.RuleID
 				newRuleID := ""
 				if liveRules, lErr := svc.DescribeSecurityGroupRules(sgCtx, r.RegionID, r.SecurityGroupID, r.Direction); lErr == nil {
+					var fallbackNewID, fallbackOldID string
+					wantDesc := strings.TrimSpace(desc)
 					for _, lr := range liveRules {
-						if !strings.EqualFold(lr.IPProtocol, r.IPProtocol) || lr.PortRange != r.PortRange {
+						if !strings.EqualFold(lr.Policy, "accept") || !strings.EqualFold(lr.IPProtocol, r.IPProtocol) || lr.PortRange != r.PortRange {
 							continue
 						}
 						eff := lr.EffectiveCIDR(r.Direction)
-						if eff == newCIDR && newRuleID == "" {
-							newRuleID = lr.RuleID
+						gotDesc := strings.TrimSpace(lr.Description)
+						descMatch := gotDesc == wantDesc
+						if eff == newCIDR {
+							if descMatch && newRuleID == "" {
+								newRuleID = lr.RuleID
+							} else if fallbackNewID == "" && (wantDesc == "" || gotDesc == "") {
+								fallbackNewID = lr.RuleID
+							}
 						} else if oldRuleID == "" && eff == r.CIDR {
-							oldRuleID = lr.RuleID
+							if descMatch {
+								oldRuleID = lr.RuleID
+							} else if fallbackOldID == "" && (wantDesc == "" || gotDesc == "") {
+								fallbackOldID = lr.RuleID
+							}
 						}
+					}
+					if newRuleID == "" {
+						newRuleID = fallbackNewID
+					}
+					if oldRuleID == "" {
+						oldRuleID = fallbackOldID
 					}
 				}
 				if oldRuleID != "" && oldRuleID != newRuleID {
@@ -198,17 +244,38 @@ func (w *Worker) checkProbeOfflineHealth(ctx context.Context, accounts []app.Acc
 		elapsed := nowUnix - p.LastReportAt
 		if elapsed >= offlineSec && p.OfflineAlertedAt == 0 {
 			_ = w.Store.SetProbeOfflineAlerted(p.AccountID, nowUnix)
-			mins := elapsed / 60
-			w.Store.AddLog("warning", fmt.Sprintf("本地流量探针离线预警：%s 已连续 %d 分钟未上报，保护将自动降级为云端 CDT/CMS 口径", accountLabel(acc), mins))
+			durText := formatElapsedDurationCN(elapsed)
+			w.Store.AddLog("warning", fmt.Sprintf("本地流量探针离线预警：%s 已连续 %s 未上报，保护将自动降级为云端 CDT/CMS 口径", accountLabel(acc), durText))
 			w.dispatchEvent(ctx, notify.Event{
 				Title:     "流量探针离线预警",
-				Summary:   fmt.Sprintf("%s 本地探针已离线 %d 分钟", accountLabel(acc), mins),
+				Summary:   fmt.Sprintf("%s 本地探针已离线 %s", accountLabel(acc), durText),
 				AccountID: accountLabel(acc),
-				Text:      fmt.Sprintf("【ECS 控制台】本地流量探针离线预警\n实例: %s (%s)\n已离线: %d 分钟\n说明: 系统已自动回退云端 CDT/CMS 口径继续保护，请检查实例内 ecs-probe 定时任务或网络状态。", accountLabel(acc), acc.InstanceID, mins),
+				Text:      fmt.Sprintf("【ECS 控制台】本地流量探针离线预警\n实例: %s (%s)\n已离线: %s\n说明: 系统已自动回退云端 CDT/CMS 口径继续保护，请检查实例内 ecs-probe 定时任务或网络状态。", accountLabel(acc), acc.InstanceID, durText),
 				Fields:    map[string]string{"instance_id": acc.InstanceID, "reason": "probe_offline"},
 			})
 		}
 	}
+}
+
+func formatElapsedDurationCN(elapsedSec int64) string {
+	mins := elapsedSec / 60
+	if mins < 60 {
+		return fmt.Sprintf("%d 分钟", mins)
+	}
+	hours := mins / 60
+	remMins := mins % 60
+	if hours < 24 {
+		if remMins == 0 {
+			return fmt.Sprintf("%d 小时", hours)
+		}
+		return fmt.Sprintf("%d 小时 %d 分钟", hours, remMins)
+	}
+	days := hours / 24
+	remHours := hours % 24
+	if remHours == 0 {
+		return fmt.Sprintf("%d 天", days)
+	}
+	return fmt.Sprintf("%d 天 %d 小时", days, remHours)
 }
 
 func (w *Worker) checkRetainedOldEIPs(ctx context.Context, accounts []app.Account, now time.Time) {

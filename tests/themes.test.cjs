@@ -186,3 +186,29 @@ test('global Umaru default Logo, 16-avatar picker across all themes, compressed 
   assert.ok(appJS.includes("postJSON('save_logo_preset'"), 'app.js must persist global logo preset via save_logo_preset');
   assert.match(appJS, /const copyText\s*=\s*async[^}]*if\s*\(privacy\.value\b/, 'copyText must refuse copying while privacy mask mode is active');
 });
+
+test('command palette create and theme icons render dedicated non-fallback vectors across all 11 custom themes', () => {
+  const nonClassic = ['minimal', 'tech', 'flat', 'apple', 'aurora', 'cyber', 'inkgold', 'botanical', 'oceanic', 'sakura', 'shadcn'];
+  for (const name of ['create', 'theme']) {
+    const rendered = nonClassic.map((style) => {
+      const vnode = Themes.renderSticker(h, style, name);
+      const starVnode = Themes.renderSticker(h, style, 'star');
+      const json = JSON.stringify(vnode);
+      assert.ok(!json.includes('umaru'), `${style} sticker "${name}" must not reference umaru`);
+      assert.notEqual(
+        JSON.stringify(vnode.children[0].children),
+        JSON.stringify(starVnode.children[0].children),
+        `${style} sticker "${name}" must not fall back to star path`
+      );
+      return json;
+    });
+    assert.equal(new Set(rendered).size, nonClassic.length, `sticker "${name}" must render distinctly across all ${nonClassic.length} custom themes`);
+  }
+  const createPaths = JSON.stringify(Themes.renderIconByTheme(h, 'shadcn', 'create', false).children);
+  const themePaths = JSON.stringify(Themes.renderIconByTheme(h, 'shadcn', 'theme', false).children);
+  const addPaths = JSON.stringify(Themes.renderIconByTheme(h, 'shadcn', 'add', false).children);
+  const palettePaths = JSON.stringify(Themes.renderIconByTheme(h, 'shadcn', 'palette', false).children);
+  assert.notEqual(createPaths, themePaths);
+  assert.notEqual(createPaths, addPaths);
+  assert.notEqual(themePaths, palettePaths);
+});

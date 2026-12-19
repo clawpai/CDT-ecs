@@ -27,10 +27,10 @@ type budgetExhaustedState struct {
 }
 
 type billObservation struct {
-	Cycle       string  `json:"cycle"`
-	LastAmount  float64 `json:"lastAmount"`
-	ChangedAt   int64   `json:"changedAt"`
-	ObservedAt  int64   `json:"observedAt"`
+	Cycle      string  `json:"cycle"`
+	LastAmount float64 `json:"lastAmount"`
+	ChangedAt  int64   `json:"changedAt"`
+	ObservedAt int64   `json:"observedAt"`
 }
 
 type budgetSnapshot struct {
@@ -56,7 +56,11 @@ func fetchBillOverviewSummary(ctx context.Context, client cloud.Client, siteType
 		return nil, fmt.Errorf("云客户端未配置")
 	}
 	if sc, ok := client.(cloud.BillOverviewSummaryClient); ok {
-		return sc.GetBillOverviewSummary(ctx, siteType, cycle)
+		summary, err := sc.GetBillOverviewSummary(ctx, siteType, cycle)
+		if summary != nil && app.NormalizeSiteType(siteType) != "international" {
+			summary.RoundDownDiscount = 0
+		}
+		return summary, err
 	}
 	if bc, ok := client.(cloud.BillingClient); ok {
 		total, currency, err := bc.GetBillOverview(ctx, siteType, cycle)
@@ -162,6 +166,17 @@ func SummaryFromBillingCache(cached map[string]any) *cloud.BillOverviewSummary {
 	}
 }
 
+// SummaryFromBillingCacheForSite keeps international-only billing fields from
+// leaking into domestic account views. Alibaba Cloud China billing does not
+// expose the international RoundDownDiscount concept.
+func SummaryFromBillingCacheForSite(cached map[string]any, siteType string) *cloud.BillOverviewSummary {
+	summary := SummaryFromBillingCache(cached)
+	if summary != nil && app.NormalizeSiteType(siteType) != "international" {
+		summary.RoundDownDiscount = 0
+	}
+	return summary
+}
+
 func summaryFromBillingCache(cached map[string]any) *cloud.BillOverviewSummary {
 	return SummaryFromBillingCache(cached)
 }
@@ -192,6 +207,10 @@ type budgetGroupAccountMeta struct {
 }
 
 func (w *Worker) activeBudgetRotationAccounts() map[int64]budgetGroupAccountMeta {
+	return w.activeBudgetRotationAccountsAt(time.Now())
+}
+
+func (w *Worker) activeBudgetRotationAccountsAt(now time.Time) map[int64]budgetGroupAccountMeta {
 	res := map[int64]budgetGroupAccountMeta{}
 	if w.Store == nil {
 		return res
@@ -200,9 +219,40 @@ func (w *Worker) activeBudgetRotationAccounts() map[int64]budgetGroupAccountMeta
 	if err != nil {
 		return res
 	}
+	cycle := app.BillingNow(now).Format("2006-01")
+	accounts, _ := w.Store.LoadAccounts(false)
+	accMap := make(map[int64]app.Account, len(accounts))
+	for _, a := range accounts {
+		accMap[a.ID] = a
+	}
 	for _, rg := range groups {
 		if !rg.Enabled || rg.Phase == "budget_exhausted" {
 			continue
+		}
+		// Do not suppress per-group budget circuit-breaker when keep_lowest (or any
+		// non-stop_all exhausted group) already has every active member exhausted.
+		exh := w.loadBudgetExhausted(rg.ID, cycle)
+		if len(exh.Exhausted) > 0 {
+			hasActiveMember := false
+			allExhausted := true
+			for _, m := range rg.Members {
+				if m.Disabled {
+					continue
+				}
+				acc, ok := accMap[m.AccountID]
+				if !ok || acc.CloudPresence == "missing" {
+					continue
+				}
+				hasActiveMember = true
+				idKey := app.AccountBillingIdentity(w.Store.Owner(acc.AccessKeyID), acc.AccessKeyID, acc.SiteType)
+				if !exh.Exhausted[idKey] {
+					allExhausted = false
+					break
+				}
+			}
+			if hasActiveMember && allExhausted {
+				continue
+			}
 		}
 		var limit float64
 		switch rg.Mode {
@@ -481,7 +531,7 @@ func (w *Worker) collectBudgetSnapshots(ctx context.Context, rg app.RotationGrou
 		ttl := baseTTL
 		if idActive[identity] && rg.Plan.BudgetLimit > 0 {
 			if prev, _, ok := w.Store.GetSharedBillingCacheWithMeta(scopeKey, "bill_overview", cycle, 6*time.Hour); ok && ValidBillingOverviewCache(prev, a.SiteType) {
-				prevSum := summaryFromBillingCache(prev)
+				prevSum := SummaryFromBillingCacheForSite(prev, a.SiteType)
 				if prevSum != nil {
 					prevVal := prevSum.PretaxAmount
 					if basis == "outstanding" && prev["outstanding_amount"] != nil {
@@ -498,7 +548,7 @@ func (w *Worker) collectBudgetSnapshots(ctx context.Context, rg app.RotationGrou
 		var fetchedAt int64
 		if !forceRefresh {
 			if cached, updatedAt, ok := w.Store.GetSharedBillingCacheWithMeta(scopeKey, "bill_overview", cycle, ttl); ok && ValidBillingOverviewCache(cached, a.SiteType) {
-				summary = summaryFromBillingCache(cached)
+				summary = SummaryFromBillingCacheForSite(cached, a.SiteType)
 				fetchedAt = updatedAt
 			}
 		}
@@ -524,7 +574,7 @@ func (w *Worker) collectBudgetSnapshots(ctx context.Context, rg app.RotationGrou
 		// so a brief BSS hiccup doesn't lose visibility.
 		if summary == nil {
 			if cached, updatedAt, ok := w.Store.GetSharedBillingCacheWithMeta(scopeKey, "bill_overview", cycle, 6*time.Hour); ok && ValidBillingOverviewCache(cached, a.SiteType) {
-				summary = summaryFromBillingCache(cached)
+				summary = SummaryFromBillingCacheForSite(cached, a.SiteType)
 				fetchedAt = updatedAt
 			}
 		}
@@ -568,19 +618,32 @@ func (w *Worker) collectBudgetSnapshots(ctx context.Context, rg app.RotationGrou
 			snap.outstanding = summary.OutstandingAmount
 			snap.dailyBurn = dailyBurn
 			snap.fetchedAt = fetchedAt
-			if rg.Plan.BudgetLimit > 0 && effective >= rg.Plan.BudgetLimit {
-				snap.exhausted = true
+			if rg.Plan.BudgetLimit > 0 {
+				if postedInTarget >= rg.Plan.BudgetLimit {
+					snap.exhausted = true
+				} else {
+					snap.exhausted = effective >= rg.Plan.BudgetLimit
+				}
 			}
 			byIdentity[identity] = snap
 		}
 		out[a.ID] = snap
 	}
 
-	// Persist newly detected exhausted identities for the current Beijing month.
+	// Only permanently latch exhaustion on confirmed posted cost (not transient unpostedEst),
+	// and clear stale latches when BudgetLimit has been raised above confirmed posted cost.
 	changed := false
 	for _, snap := range byIdentity {
-		if snap.available && snap.exhausted && !exhaustedSt.Exhausted[snap.identity] {
-			exhaustedSt.Exhausted[snap.identity] = true
+		if !snap.available || rg.Plan.BudgetLimit <= 0 {
+			continue
+		}
+		if snap.postedCost >= rg.Plan.BudgetLimit {
+			if !exhaustedSt.Exhausted[snap.identity] {
+				exhaustedSt.Exhausted[snap.identity] = true
+				changed = true
+			}
+		} else if exhaustedSt.Exhausted[snap.identity] {
+			delete(exhaustedSt.Exhausted, snap.identity)
 			changed = true
 		}
 	}

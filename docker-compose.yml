@@ -16,6 +16,7 @@ services:
       - ./data:/migration-data:ro
     environment:
       TZ: ${TZ:-Asia/Shanghai}
+      ECS_IMAGE: ${ECS_IMAGE:-ghcr.io/clawpai/cdt-ecs:latest}
       ECS_DATA_DIR: /var/lib/ecs-controller
       ECS_HTTP_ADDR: :8080
       ECS_SETUP_TOKEN: ${ECS_SETUP_TOKEN:-}
@@ -23,6 +24,7 @@ services:
       ECS_TRUSTED_PROXIES: ${ECS_TRUSTED_PROXIES:-}
       ECS_MONITOR_INTERVAL: ${ECS_MONITOR_INTERVAL:-60}
       ECS_DEPLOY_MODE: ${ECS_DEPLOY_MODE:-docker-compose}
+      ECS_DISABLE_RELEASE_CHECK: ${ECS_DISABLE_RELEASE_CHECK:-0}
     security_opt:
       - no-new-privileges=true
 

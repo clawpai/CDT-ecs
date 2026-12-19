@@ -182,77 +182,95 @@ type InstanceHistoryEvent struct {
 	DiskID           string `json:"diskId,omitempty"`
 }
 
+func chunkNonEmptyStrings(items []string, chunkSize int) [][]string {
+	cleaned := make([]string, 0, len(items))
+	for _, raw := range items {
+		if trimmed := strings.TrimSpace(raw); trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	if len(cleaned) == 0 {
+		return [][]string{nil}
+	}
+	chunks := make([][]string, 0, (len(cleaned)+chunkSize-1)/chunkSize)
+	for start := 0; start < len(cleaned); start += chunkSize {
+		end := start + chunkSize
+		if end > len(cleaned) {
+			end = len(cleaned)
+		}
+		chunks = append(chunks, cleaned[start:end])
+	}
+	return chunks
+}
+
 func (s *Service) DescribeInstanceHistoryEvents(ctx context.Context, region string, instanceIDs []string) ([]InstanceHistoryEvent, error) {
 	ecs, err := s.ecsClient(region)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]InstanceHistoryEvent, 0)
-	nextToken := ""
-	for page := 0; page < 10; page++ {
-		params := map[string]string{
-			"RegionId":                   region,
-			"ResourceType":               "instance",
-			"InstanceEventCycleStatus.1": "Scheduled",
-			"InstanceEventCycleStatus.2": "Inquiring",
-			"InstanceEventCycleStatus.3": "Executing",
-			"MaxResults":                 "100",
-		}
-		for i, id := range instanceIDs {
-			if i >= 100 {
+	for _, batch := range chunkNonEmptyStrings(instanceIDs, 100) {
+		nextToken := ""
+		for page := 0; page < 10; page++ {
+			params := map[string]string{
+				"RegionId":                   region,
+				"ResourceType":               "instance",
+				"InstanceEventCycleStatus.1": "Scheduled",
+				"InstanceEventCycleStatus.2": "Inquiring",
+				"InstanceEventCycleStatus.3": "Executing",
+				"MaxResults":                 "100",
+			}
+			for i, id := range batch {
+				params[fmt.Sprintf("ResourceId.%d", i+1)] = id
+			}
+			if nextToken != "" {
+				params["NextToken"] = nextToken
+			}
+			result, err := ecs.Call(ctx, "DescribeInstanceHistoryEvents", params)
+			if err != nil {
+				return nil, err
+			}
+			for _, row := range mapsAt(result, "InstanceSystemEventSet.InstanceSystemEventType") {
+				evID := firstString(row, "EventId")
+				if evID == "" {
+					continue
+				}
+				evType, evCode := "", 0
+				if et, ok := row["EventType"].(map[string]any); ok {
+					evType = firstString(et, "Name")
+					evCode = firstInt(et, "Code")
+				}
+				cycName, cycCode := "", 0
+				if cs, ok := row["EventCycleStatus"].(map[string]any); ok {
+					cycName = firstString(cs, "Name")
+					cycCode = firstInt(cs, "Code")
+				}
+				diskID := ""
+				if ext, ok := row["ExtendedAttribute"].(map[string]any); ok {
+					diskID = firstString(ext, "DiskId")
+				}
+				out = append(out, InstanceHistoryEvent{
+					EventID:          evID,
+					InstanceID:       firstString(row, "InstanceId"),
+					ResourceType:     firstString(row, "ResourceType"),
+					EventTypeCode:    evCode,
+					EventType:        evType,
+					CycleStatusCode:  cycCode,
+					CycleStatus:      cycName,
+					EventPublishTime: normalizeAliyunTime(firstString(row, "EventPublishTime")),
+					NotBefore:        normalizeAliyunTime(firstString(row, "NotBefore")),
+					EventFinishTime:  normalizeAliyunTime(firstString(row, "EventFinishTime")),
+					ImpactLevel:      firstString(row, "ImpactLevel"),
+					Reason:           firstString(row, "Reason"),
+					DiskID:           diskID,
+				})
+			}
+			nt := firstString(result, "NextToken")
+			if nt == "" || nt == nextToken {
 				break
 			}
-			if trimmed := strings.TrimSpace(id); trimmed != "" {
-				params[fmt.Sprintf("ResourceId.%d", i+1)] = trimmed
-			}
+			nextToken = nt
 		}
-		if nextToken != "" {
-			params["NextToken"] = nextToken
-		}
-		result, err := ecs.Call(ctx, "DescribeInstanceHistoryEvents", params)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range mapsAt(result, "InstanceSystemEventSet.InstanceSystemEventType") {
-			evID := firstString(row, "EventId")
-			if evID == "" {
-				continue
-			}
-			evType, evCode := "", 0
-			if et, ok := row["EventType"].(map[string]any); ok {
-				evType = firstString(et, "Name")
-				evCode = firstInt(et, "Code")
-			}
-			cycName, cycCode := "", 0
-			if cs, ok := row["EventCycleStatus"].(map[string]any); ok {
-				cycName = firstString(cs, "Name")
-				cycCode = firstInt(cs, "Code")
-			}
-			diskID := ""
-			if ext, ok := row["ExtendedAttribute"].(map[string]any); ok {
-				diskID = firstString(ext, "DiskId")
-			}
-			out = append(out, InstanceHistoryEvent{
-				EventID:          evID,
-				InstanceID:       firstString(row, "InstanceId"),
-				ResourceType:     firstString(row, "ResourceType"),
-				EventTypeCode:    evCode,
-				EventType:        evType,
-				CycleStatusCode:  cycCode,
-				CycleStatus:      cycName,
-				EventPublishTime: normalizeAliyunTime(firstString(row, "EventPublishTime")),
-				NotBefore:        normalizeAliyunTime(firstString(row, "NotBefore")),
-				EventFinishTime:  normalizeAliyunTime(firstString(row, "EventFinishTime")),
-				ImpactLevel:      firstString(row, "ImpactLevel"),
-				Reason:           firstString(row, "Reason"),
-				DiskID:           diskID,
-			})
-		}
-		nt := firstString(result, "NextToken")
-		if nt == "" || nt == nextToken {
-			break
-		}
-		nextToken = nt
 	}
 	return out, nil
 }
@@ -1020,29 +1038,26 @@ func (s *Service) DescribeCloudAssistantStatus(ctx context.Context, region strin
 	if err != nil {
 		return nil, err
 	}
-	params := map[string]string{"RegionId": region}
-	for i, id := range instanceIDs {
-		if i >= 100 {
-			break
+	out := make([]CloudAssistantInstanceStatus, 0)
+	for _, batch := range chunkNonEmptyStrings(instanceIDs, 100) {
+		params := map[string]string{"RegionId": region}
+		for i, id := range batch {
+			params[fmt.Sprintf("InstanceId.%d", i+1)] = id
 		}
-		if trimmed := strings.TrimSpace(id); trimmed != "" {
-			params[fmt.Sprintf("InstanceId.%d", i+1)] = trimmed
+		result, err := ecs.Call(ctx, "DescribeCloudAssistantStatus", params)
+		if err != nil {
+			return nil, err
 		}
-	}
-	result, err := ecs.Call(ctx, "DescribeCloudAssistantStatus", params)
-	if err != nil {
-		return nil, err
-	}
-	rows := mapsAt(result, "InstanceCloudAssistantStatusSet.InstanceCloudAssistantStatus")
-	out := make([]CloudAssistantInstanceStatus, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, CloudAssistantInstanceStatus{
-			InstanceID:            firstString(row, "InstanceId"),
-			Installed:             boolField(row["CloudAssistantStatus"]),
-			Version:               firstString(row, "CloudAssistantVersion"),
-			OSType:                firstString(row, "OSType"),
-			SupportSessionManager: boolField(row["SupportSessionManager"]),
-		})
+		rows := mapsAt(result, "InstanceCloudAssistantStatusSet.InstanceCloudAssistantStatus")
+		for _, row := range rows {
+			out = append(out, CloudAssistantInstanceStatus{
+				InstanceID:            firstString(row, "InstanceId"),
+				Installed:             boolField(row["CloudAssistantStatus"]),
+				Version:               firstString(row, "CloudAssistantVersion"),
+				OSType:                firstString(row, "OSType"),
+				SupportSessionManager: boolField(row["SupportSessionManager"]),
+			})
+		}
 	}
 	return out, nil
 }

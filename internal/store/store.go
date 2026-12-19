@@ -1503,6 +1503,15 @@ func (s *Store) DeleteInstanceData(id int64) error {
 		{`DELETE FROM sg_temp_rules WHERE account_id=?`, []any{id}},
 		{`UPDATE dns_records SET target_kind='',target_id=0,last_status='unbound' WHERE target_kind='account' AND target_id=?`, []any{id}},
 		{`DELETE FROM rotation_members WHERE account_id=?`, []any{id}},
+		{`UPDATE rotation_groups SET active_account_id=0 WHERE active_account_id=?`, []any{id}},
+		{`DELETE FROM settings WHERE key IN (?,?,?,?,?,?)`, []any{
+			fmt.Sprint("paused_", id),
+			fmt.Sprint("throttle_orig_", id),
+			fmt.Sprint("dns_verify_pending_", id),
+			fmt.Sprint("quiet_window_", id),
+			fmt.Sprint("preview_", id),
+			fmt.Sprint("probe_notified_", id),
+		}},
 		{`DELETE FROM jobs WHERE kind IN ('delete_instance','delete_ddns') AND entity_key=?`, []any{strconv.FormatInt(id, 10)}},
 		// Logs have no structured entity column in older databases. Remove
 		// messages containing this exact instance ID to avoid retaining its
@@ -1874,7 +1883,7 @@ func (s *Store) LoadGroups() ([]app.AccountGroup, error) {
 		groups[i].ColorTag = app.NormalizeColorTag(groups[i].ColorTag)
 		groups[i].Note = app.TruncateRunes(groups[i].Note, 200)
 		if groups[i].MaxTraffic <= 0 {
-			groups[i].MaxTraffic = 200
+			groups[i].MaxTraffic = app.DefaultLimit(groups[i].RegionID)
 		}
 		if groups[i].ScheduleMode == "" {
 			groups[i].ScheduleMode = "daily"
@@ -1924,7 +1933,7 @@ func deriveGroupsFromAccounts(accounts []app.Account) []app.AccountGroup {
 		}
 		maxTraffic := account.MaxTraffic
 		if maxTraffic <= 0 {
-			maxTraffic = 200
+			maxTraffic = app.DefaultLimit(account.RegionID)
 		}
 		groups = append(groups, app.AccountGroup{GroupKey: key, AccessKeyID: account.AccessKeyID, AccessKeySecret: account.AccessKeySecret, RegionID: account.RegionID, SiteType: siteType, MaxTraffic: maxTraffic, Remark: account.Remark, ScheduleEnabled: account.ScheduleEnabled, ScheduleStartEnabled: account.ScheduleStartEnabled, ScheduleStopEnabled: account.ScheduleStopEnabled, StartTime: account.StartTime, StopTime: account.StopTime, ScheduleBlockedByTraffic: account.ScheduleBlockedByTraffic})
 	}

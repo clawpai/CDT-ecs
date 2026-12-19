@@ -38,7 +38,7 @@ func (w *Worker) refreshBillingAccounts(ctx context.Context, accounts []app.Acco
 		costCurrency string
 		summary      *cloud.BillOverviewSummary
 	}
-	budgetGroupAccounts := w.activeBudgetRotationAccounts()
+	budgetGroupAccounts := w.activeBudgetRotationAccountsAt(now)
 	fetched := map[string]*bssSnapshot{}
 	handledGroups := map[string]bool{}
 	activeAKRegions := map[string]bool{}
@@ -89,7 +89,7 @@ func (w *Worker) refreshBillingAccounts(ctx context.Context, accounts []app.Acco
 					snap.monthlyCost = numberValue(cached["monthly_cost"])
 					snap.costCurrency = stringValue(cached["currency"])
 					snap.hasCost = true
-					snap.summary = summaryFromBillingCache(cached)
+					snap.summary = SummaryFromBillingCacheForSite(cached, account.SiteType)
 				} else if summary, oErr := fetchBillOverviewSummary(ctx, client, account.SiteType, cycle); oErr == nil {
 					snap.monthlyCost, snap.hasCost, snap.costCurrency, snap.summary = summary.PretaxAmount, true, summary.Currency, summary
 					item := billingOverviewCachePayload(summary)
@@ -182,13 +182,29 @@ func (w *Worker) refreshBillingAccounts(ctx context.Context, accounts []app.Acco
 				if budgetAction == "stop_and_notify" && account.InstanceStatus == "Running" && !w.passive(account.ID, now) {
 					shutdownMode := w.Store.GetSetting("shutdown_mode", "KeepCharging")
 					forceStop := w.Store.GetSetting("force_stop", "0") == "1"
-					if actualMode, stopErr := w.stopInstancePreferred(ctx, client, account, shutdownMode, forceStop); stopErr != nil {
+					w.Store.ActionMu.Lock()
+					fresh, fErr := w.Store.Account(account.ID, false)
+					var actualMode string
+					var stopErr error
+					stopped := false
+					if fErr == nil && fresh != nil && !w.passive(fresh.ID, now) &&
+						fresh.InstanceStatus == "Running" && fresh.SoftBreakerState == "" &&
+						fresh.CloudPresence != "missing" && fresh.InstanceStatus != "Releasing" &&
+						!w.Store.AccountHasCriticalEIPSwitch(fresh.ID) {
+						actualMode, stopErr = w.stopInstancePreferred(ctx, client, fresh, shutdownMode, forceStop)
+						if stopErr == nil {
+							stopped = true
+							account.InstanceStatus = "Stopping"
+							account.StoppedMode = fresh.StoppedMode
+							account.ScheduleBlockedByTraffic = true
+							_ = w.Store.SetInstanceStatus(fresh.ID, "Stopping")
+							_ = w.Store.SetGroupScheduleBlocked(fresh.GroupKey, true)
+						}
+					}
+					w.Store.ActionMu.Unlock()
+					if stopErr != nil {
 						w.Store.AddLog("error", "月费预算熔断停机失败: "+stopErr.Error())
-					} else {
-						account.InstanceStatus = "Stopping"
-						account.ScheduleBlockedByTraffic = true
-						_ = w.Store.SetInstanceStatus(account.ID, "Stopping")
-						_ = w.Store.SetGroupScheduleBlocked(account.GroupKey, true)
+					} else if stopped {
 						w.Store.AddLog("warning", fmt.Sprintf("月费预算熔断已触发停机 [%s]：%s ≥ 上限 %.2f（%s）", account.InstanceID, costLabel, group.MonthlyBudgetLimit, actualMode))
 					}
 				}
@@ -239,7 +255,7 @@ func (w *Worker) refreshBillingAccounts(ctx context.Context, accounts []app.Acco
 				snap.monthlyCost = numberValue(cached["monthly_cost"])
 				snap.costCurrency = stringValue(cached["currency"])
 				snap.hasCost = true
-				snap.summary = summaryFromBillingCache(cached)
+				snap.summary = SummaryFromBillingCacheForSite(cached, group.SiteType)
 			} else if summary, oErr := fetchBillOverviewSummary(ctx, client, group.SiteType, cycle); oErr == nil {
 				snap.monthlyCost, snap.hasCost, snap.costCurrency, snap.summary = summary.PretaxAmount, true, summary.Currency, summary
 				_ = w.Store.SetSharedBillingCache(scopeKey, "bill_overview", cycle, billingOverviewCachePayload(summary))

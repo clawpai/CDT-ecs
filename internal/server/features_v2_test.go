@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,7 +213,7 @@ func TestOrphanResourceScanAndSafeCleanup(t *testing.T) {
 	_ = st.UpsertAccount(app.Account{AccessKeyID: "ak1", AccessKeySecret: "sk1", GroupKey: "g1", RegionID: "cn-hongkong", SiteType: "international", InstanceID: "i-stop", InstanceName: "idle-box", InstanceStatus: "Stopped", StoppedMode: "KeepCharging"})
 
 	oc := &orphanTestCloud{
-		eips:  []cloud.OrphanEIP{{AllocationID: "eip-idle-1", IPAddress: "9.9.9.9", Bandwidth: "100"}},
+		eips:  []cloud.OrphanEIP{{AllocationID: "eip-idle-1", IPAddress: "203.0.113.9", Bandwidth: "100"}},
 		disks: []cloud.OrphanDisk{{DiskID: "d-idle-1", SizeGiB: 40, Category: "cloud_essd_entry"}},
 	}
 	s := &Server{Store: st, Cloud: oc}
@@ -317,5 +318,101 @@ func TestSaveSpotTemplateAcceptsStringFallbackSpecs(t *testing.T) {
 	tpls, _ := st.ListSpotTemplates()
 	if len(tpls) != 1 || len(tpls[0].FallbackInstanceTypes) != 2 {
 		t.Fatalf("expected 2 fallback specs parsed, got %#v", tpls)
+	}
+}
+
+func TestInstanceMutatorsSerializeUnderActionMu(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "mutators.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.SetSetting("admin_password_hash", "dummy")
+	_ = st.UpsertAccount(app.Account{
+		AccessKeyID: "ak", AccessKeySecret: "sk", GroupKey: "g1", RegionID: "cn-hongkong",
+		InstanceID: "i-mut", InstanceStatus: "Running", PublicIPMode: "eip",
+		EIPAllocationID: "eip-m1", EIPAddress: "198.51.100.40",
+		SoftBreakerState: "sg_blocked", SoftBreakerMeta: `{"kind":"sg_blocked","securityGroupId":"sg-1"}`,
+		SecurityGroupID: "sg-1",
+	})
+	accs, _ := st.LoadAccounts(false)
+	accID := accs[0].ID
+
+	stub := &featureStubCloud{}
+	s := &Server{Store: st, Cloud: stub}
+
+	// Verify each mutator blocks while ActionMu is held by another goroutine, and observes updated lock state once released.
+	for _, tc := range []struct {
+		action string
+		body   map[string]any
+	}{
+		{"reboot_instance", map[string]any{"accountId": accID}},
+		{"modify_bandwidth", map[string]any{"accountId": accID, "bandwidth": 50}},
+		{"recover_soft_breaker", map[string]any{"accountId": accID}},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			_ = st.SetInstanceStatus(accID, "Running")
+			st.ActionMu.Lock()
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() {
+				done <- authedJSONPost(t, s, tc.action, tc.body)
+			}()
+			select {
+			case rec := <-done:
+				st.ActionMu.Unlock()
+				t.Fatalf("%s did not wait for ActionMu (returned %d immediately)", tc.action, rec.Code)
+			case <-time.After(35 * time.Millisecond):
+			}
+			// Mutate state to Releasing while holding ActionMu, then release; mutator must see Releasing and reject with 409!
+			_ = st.SetInstanceStatus(accID, "Releasing")
+			st.ActionMu.Unlock()
+
+			rec := <-done
+			if rec.Code != http.StatusConflict {
+				t.Fatalf("%s expected 409 after Releasing lock, got %d: %s", tc.action, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestInsightsCostPartsNeverSerializeAsNull(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "insights_parts.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.SetSetting("admin_password_hash", "dummy")
+	today := app.BillingNow(time.Now()).Format("2006-01-02")
+	for i, rawDetails := range []string{"", "null", "not-json", "{}"} {
+		_, err := st.DB.Exec(`INSERT INTO cost_days VALUES(?,?,?,?,?,?)`,
+			today, fmt.Sprintf("owner-%d", i), "USD", 0.12, rawDetails, time.Now().Unix())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{Store: st}
+	rec := authedJSONGet(t, s, "get_insights")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("insights failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), `"parts":null`) {
+		t.Fatalf("insights serialized parts as null: %s", rec.Body.String())
+	}
+	var payload struct {
+		Costs []struct {
+			Owner string             `json:"owner"`
+			Parts map[string]float64 `json:"parts"`
+		} `json:"costs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal insights: %v", err)
+	}
+	if len(payload.Costs) != 4 {
+		t.Fatalf("expected 4 cost rows, got %d", len(payload.Costs))
+	}
+	for _, row := range payload.Costs {
+		if row.Parts == nil {
+			t.Fatalf("cost row %s had nil parts map", row.Owner)
+		}
 	}
 }

@@ -370,15 +370,32 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 
 	case "runtime":
-		if currentIdx >= 0 {
-			target = eligible[currentIdx]
-		}
 		if forceNext {
-			target = eligible[(currentIdx+1)%len(eligible)]
+			if currentIdx >= 0 {
+				target = eligible[(currentIdx+1)%len(eligible)]
+			} else {
+				target = eligible[0]
+			}
+			switchReason = "手动切换运行时长均衡节点至 " + accountLabel(target)
 		} else {
-			for _, a := range eligible {
-				if w.Store.Observation(a.ID).Runtime+int64(rg.ShiftHours)*3600 <= w.Store.Observation(target.ID).Runtime {
-					target = a
+			lowest := eligible[0]
+			lowestRT := w.Store.Observation(lowest.ID).Runtime
+			for _, a := range eligible[1:] {
+				if rt := w.Store.Observation(a.ID).Runtime; rt < lowestRT {
+					lowest, lowestRT = a, rt
+				}
+			}
+			if currentIdx < 0 {
+				target = lowest
+				switchReason = "运行时长均衡选定累计运行最少实例 " + accountLabel(target)
+			} else {
+				cur := eligible[currentIdx]
+				curRT := w.Store.Observation(cur.ID).Runtime
+				if lowest.ID != cur.ID && lowestRT+int64(rg.ShiftHours)*3600 <= curRT {
+					target = lowest
+					switchReason = fmt.Sprintf("运行时长差值已达 %d 小时，切换至累计运行最少实例 %s", rg.ShiftHours, accountLabel(target))
+				} else {
+					target = cur
 				}
 			}
 		}
@@ -667,7 +684,11 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 	if sim {
 		return w.simulateGroup(rg, "拟由 "+accountLabel(target)+" 当班")
 	}
-	_ = w.Store.UpdateRotationRuntimeMeta(rg.ID, nextSwitchAt, nextEvalAt, "normal")
+	preservePhase := rg.Phase
+	if preservePhase == "" {
+		preservePhase = "normal"
+	}
+	_ = w.Store.UpdateRotationRuntimeMeta(rg.ID, nextSwitchAt, nextEvalAt, preservePhase)
 	if target.ID == rg.ActiveAccountID {
 		switchReason = ""
 	}
@@ -785,6 +806,7 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 		_ = w.SyncBoundDNSForGroup(ctx, rg, ips, target.ID != rg.ActiveAccountID)
 	}
+	_ = w.Store.UpdateRotationRuntimeMeta(rg.ID, nextSwitchAt, nextEvalAt, "normal")
 
 	if rg.DNSMode != "round_robin" && rg.Plan.Grace > 0 && target.ID != rg.ActiveAccountID {
 		if old, ok := accMap[rg.ActiveAccountID]; ok && old.InstanceStatus == "Running" && !old.AutoStartBlocked && !old.ScheduleBlockedByTraffic && old.SoftBreakerState == "" {
@@ -805,7 +827,7 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 			if client := w.clientForAccount(member); client != nil {
 				mCopy := member
 				effectiveShutdown := shutdownMode
-				if rg.Mode == "composite" && mCopy.PreferredStopMode == "" && !strings.HasPrefix(mCopy.SpotStrategy, "Spot") {
+				if rg.Mode == "composite" && mCopy.PreferredStopMode == "" && !strings.HasPrefix(mCopy.SpotStrategy, "Spot") && !strings.EqualFold(mCopy.InstanceChargeType, "PrePaid") {
 					effectiveShutdown = "StopCharging"
 				}
 				if _, err := w.stopInstancePreferred(ctx, client, &mCopy, effectiveShutdown, false); err != nil {

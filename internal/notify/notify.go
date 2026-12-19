@@ -386,6 +386,17 @@ func sanitizeMailHeader(v string) string {
 	return strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(v))
 }
 
+func normalizeSMTPSecure(secure string, port int) string {
+	mode := strings.ToLower(strings.TrimSpace(secure))
+	if mode == "" {
+		if port == 465 {
+			return "ssl"
+		}
+		return "starttls"
+	}
+	return mode
+}
+
 // Email sends a UTF-8 email while strictly honoring ctx timeouts/cancellation
 // to prevent hung SMTP connections from leaking worker goroutines.
 func Email(ctx context.Context, host string, port int, username, password, from, to, subject, body, secure string) error {
@@ -432,7 +443,7 @@ func Email(ctx context.Context, host string, port int, username, password, from,
 	}
 
 	tlsConfig := &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}
-	secureMode := strings.ToLower(strings.TrimSpace(secure))
+	secureMode := normalizeSMTPSecure(secure, port)
 	var conn net.Conn = rawConn
 	if secureMode == "ssl" {
 		tlsConn := tls.Client(rawConn, tlsConfig)

@@ -274,7 +274,7 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 256<<10)
 	ip := s.remoteIP(r)
-	if s.Store.RecentLoginFailures(ip, time.Minute) >= 10 || s.countRate("auth_fail:ip:"+ip, time.Minute) >= 10 || s.countRate("auth_fail:global", time.Minute) >= 40 {
+	if s.Store.RecentLoginFailures(ip, time.Minute) >= 10 || s.countRate("auth_fail:ip:"+ip, time.Minute) >= 10 {
 		s.error(w, http.StatusTooManyRequests, "登录尝试过于频繁")
 		return
 	}
@@ -313,7 +313,6 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.Store.RecordLoginFailure(ip)
 		s.recordRate("auth_fail:ip:"+ip, time.Minute)
-		s.recordRate("auth_fail:global", time.Minute)
 		s.Log.Printf("passkey login failed: %v", err)
 		s.error(w, http.StatusUnauthorized, "Passkey 验证失败，请重试")
 		return
@@ -322,7 +321,6 @@ func (s *Server) passkeyLoginFinish(w http.ResponseWriter, r *http.Request) {
 	if !ok || credential == nil || len(adminUser.credentials) == 0 {
 		s.Store.RecordLoginFailure(ip)
 		s.recordRate("auth_fail:ip:"+ip, time.Minute)
-		s.recordRate("auth_fail:global", time.Minute)
 		s.error(w, http.StatusUnauthorized, "Passkey 验证失败，请重试")
 		return
 	}

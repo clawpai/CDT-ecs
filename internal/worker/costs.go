@@ -48,6 +48,11 @@ func (w *Worker) refreshCosts(ctx context.Context, now time.Time) {
 		if lastOK > 0 && now.Unix()-lastOK < 21600 {
 			continue
 		}
+		failKey := "bill_sync_fail_" + owner
+		lastFail, _ := strconv.ParseInt(w.Store.GetSetting(failKey, "0"), 10, 64)
+		if lastFail > 0 && now.Unix()-lastFail < 1800 {
+			continue
+		}
 		api, ok := w.clientForAccount(a).(interface {
 			CostItems(context.Context, string, string) ([]cloud.BillingDetail, error)
 		})
@@ -62,7 +67,9 @@ func (w *Worker) refreshCosts(ctx context.Context, now time.Time) {
 			cancel()
 			if err != nil {
 				allOK = false
-				w.Store.AddLog("warning", "每日费用未更新，请检查实例账单读取权限")
+				if w.Store.AlertOnce(failKey, 1800, now) {
+					w.Store.AddLog("warning", "每日费用未更新，请检查实例账单读取权限")
+				}
 				break
 			}
 			if len(rows) > 0 {
@@ -72,9 +79,10 @@ func (w *Worker) refreshCosts(ctx context.Context, now time.Time) {
 			}
 		}
 		// Only record the 6h cooldown AFTER CostItems actually succeeds so transient
-		// errors retry on the next tick instead of stalling for 6 hours.
+		// errors retry after the 30-minute backoff instead of stalling for 6 hours.
 		if allOK {
 			_ = w.Store.SetSetting(syncKey, strconv.FormatInt(now.Unix(), 10))
+			_ = w.Store.SetSetting(failKey, "0")
 		}
 	}
 }

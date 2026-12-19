@@ -88,6 +88,8 @@ func (s *Server) saveInstanceLabel(w http.ResponseWriter, r *http.Request, data 
 	if truthy(data["syncCloudName"]) && customName != "" {
 		if s.Store.GetSetting("dry_run", "0") == "1" {
 			cloudWarning = "当前处于模拟演练模式，已保存面板别名但未同步修改云端实例名"
+		} else if s.isOperationLocked(*acc) {
+			cloudWarning = "实例当前处于缺失、释放或换 IP 锁定状态，已保存面板别名但未同步修改云端实例名"
 		} else {
 			svc := s.serviceForAccount(*acc)
 			if svc == nil {

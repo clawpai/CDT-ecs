@@ -65,7 +65,7 @@ func sanitizeBackupSnapshot(snapshotPath string) error {
 	if err != nil {
 		return fmt.Errorf("读取临时快照失败: %w", err)
 	}
-	const scrubSQL = `PRAGMA secure_delete=ON; DELETE FROM sessions; DELETE FROM passkey_challenges; DELETE FROM telegram_action_tokens; DELETE FROM login_attempts; DELETE FROM settings WHERE key GLOB 'backup_*'; VACUUM;`
+	const scrubSQL = `PRAGMA secure_delete=ON; DELETE FROM sessions; DELETE FROM passkey_challenges; DELETE FROM telegram_action_tokens; DELETE FROM login_attempts; DELETE FROM ecs_create_tasks; DELETE FROM jobs; DELETE FROM deliveries; DELETE FROM eip_replacements; DELETE FROM telegram_bot_state; DELETE FROM handoff_members; DELETE FROM settings WHERE key GLOB 'backup_*'; VACUUM;`
 	_, execErr := db.Exec(scrubSQL)
 	closeErr := db.Close()
 	if execErr != nil {
@@ -77,6 +77,32 @@ func sanitizeBackupSnapshot(snapshotPath string) error {
 	return nil
 }
 
+func (s *Server) verifyBackupStepUp(w http.ResponseWriter, r *http.Request, curPass, staleMessage string) bool {
+	if !s.passwordLoginEnabled() {
+		return true
+	}
+	ip := s.remoteIP(r)
+	if s.Store.RecentLoginFailures(ip, time.Minute) >= 10 || s.countRate("auth_fail:ip:"+ip, time.Minute) >= 10 {
+		s.error(w, http.StatusTooManyRequests, "尝试过于频繁，请稍后再试")
+		return false
+	}
+	createdAt, ok := s.Store.SessionCreatedAt(cookieID(r))
+	if curPass != "" {
+		if !s.Store.CheckAdminPassword(curPass) {
+			s.Store.RecordLoginFailure(ip)
+			s.recordRate("auth_fail:ip:"+ip, time.Minute)
+			s.error(w, http.StatusForbidden, "当前管理员密码错误")
+			return false
+		}
+		return true
+	}
+	if !ok || time.Now().Unix()-createdAt > 15*60 {
+		s.error(w, http.StatusForbidden, staleMessage)
+		return false
+	}
+	return true
+}
+
 func (s *Server) createBackup(w http.ResponseWriter, r *http.Request, data map[string]any) {
 	password, _ := data["password"].(string)
 	if err := validateBackupPassword(password); err != nil {
@@ -84,26 +110,8 @@ func (s *Server) createBackup(w http.ResponseWriter, r *http.Request, data map[s
 		return
 	}
 
-	if s.passwordLoginEnabled() {
-		ip := s.remoteIP(r)
-		if s.Store.RecentLoginFailures(ip, time.Minute) >= 10 || s.countRate("auth_fail:ip:"+ip, time.Minute) >= 10 || s.countRate("auth_fail:global", time.Minute) >= 40 {
-			s.error(w, http.StatusTooManyRequests, "尝试过于频繁，请稍后再试")
-			return
-		}
-		curPass := stringValue(data["current_password"])
-		createdAt, ok := s.Store.SessionCreatedAt(cookieID(r))
-		if curPass != "" {
-			if !s.Store.CheckAdminPassword(curPass) {
-				s.Store.RecordLoginFailure(ip)
-				s.recordRate("auth_fail:ip:"+ip, time.Minute)
-				s.recordRate("auth_fail:global", time.Minute)
-				s.error(w, http.StatusForbidden, "当前管理员密码错误")
-				return
-			}
-		} else if !ok || time.Now().Unix()-createdAt > 15*60 {
-			s.error(w, http.StatusForbidden, "会话已超过 15 分钟，导出全量密钥备份请先验证当前管理员密码")
-			return
-		}
+	if !s.verifyBackupStepUp(w, r, stringValue(data["current_password"]), "会话已超过 15 分钟，导出全量密钥备份请先验证当前管理员密码") {
+		return
 	}
 
 	s.backupMu.Lock()
@@ -230,6 +238,9 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.MultipartForm != nil {
 		defer r.MultipartForm.RemoveAll()
+	}
+	if !s.verifyBackupStepUp(w, r, strings.TrimSpace(r.FormValue("current_password")), "会话已超过 15 分钟，恢复全量备份请先验证当前管理员密码") {
+		return
 	}
 	password := r.FormValue("password")
 	if err := validateBackupPassword(password); err != nil {

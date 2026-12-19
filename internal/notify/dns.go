@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/clawpai/CDT-ecs/internal/app"
-	"github.com/libdns/alidns"
 	"github.com/libdns/huaweicloud"
 	"github.com/libdns/libdns"
 	"github.com/libdns/tencentcloud"
@@ -57,12 +56,7 @@ func TestDNSConnection(ctx context.Context, provider, id, secret, zoneID, zone s
 		if id == "" {
 			return "", fmt.Errorf("请先填写阿里云 DNS AccessKey ID")
 		}
-		cli := &alidns.Provider{CredentialInfo: alidns.CredentialInfo{AccessKeyID: id, AccessKeySecret: secret}}
-		recs, err := cli.GetRecords(ctx, zone+".")
-		if err != nil {
-			return "", fmt.Errorf("阿里云 DNS 连接验证失败，请检查 AccessKey 权限与域名归属: %w", err)
-		}
-		return fmt.Sprintf("阿里云 DNS 连通成功 · 域名 %s（当前共 %d 条记录）", zone, len(recs)), nil
+		return testAliDNSConnection(ctx, &alidnsClient{accessKeyID: id, accessKeySecret: secret}, zone)
 	case "dnspod":
 		if id == "" {
 			return "", fmt.Errorf("请先填写腾讯云 SecretId")
@@ -133,8 +127,7 @@ func SyncAWithTTL(ctx context.Context, provider, id, secret, zoneID, zone, host 
 	}
 	switch provider {
 	case "alidns":
-		client := &alidns.Provider{CredentialInfo: alidns.CredentialInfo{AccessKeyID: id, AccessKeySecret: secret}}
-		return syncRecordsWithTTL(ctx, client, zone+".", sub, unique, ttl)
+		return syncAliDNS(ctx, &alidnsClient{accessKeyID: id, accessKeySecret: secret}, zone, sub, unique, ttl)
 	case "dnspod":
 		return syncDNSPod(ctx, &dnspodClient{secretID: id, secretKey: secret}, zone, sub, unique, ttl)
 	case "huawei":
@@ -236,13 +229,38 @@ func syncRecordsWithTTL(ctx context.Context, c dnsAPI, zone, sub string, ips []s
 			}
 		}
 	}
-	if !setHandled && len(remove) > 0 {
-		if items, err := c.DeleteRecords(ctx, zone, remove); err != nil || len(items) != len(remove) {
-			detail := ""
+	if len(remove) > 0 {
+		toDelete := remove
+		if setHandled {
+			// Some libdns RecordSetter implementations only create/update passed records
+			// without deleting removed members of the RRset. Re-check live records and
+			// delete any stale A records that survived SetRecords.
+			after, err := c.GetRecords(ctx, zone)
 			if err != nil {
-				detail = ": " + app.RedactLogMessage(err.Error())
+				return fmt.Errorf("DNS 核对旧解析失败，请检查域名和权限")
 			}
-			return fmt.Errorf("清理旧解析失败，请检查记录%s", detail)
+			seenAfter := map[string]bool{}
+			toDelete = nil
+			for _, rec := range after {
+				rr := rec.RR()
+				if rr.Type != "A" || !strings.EqualFold(rr.Name, sub) {
+					continue
+				}
+				if slices.Contains(ips, rr.Data) && !seenAfter[rr.Data] {
+					seenAfter[rr.Data] = true
+				} else {
+					toDelete = append(toDelete, rec)
+				}
+			}
+		}
+		if len(toDelete) > 0 {
+			if items, err := c.DeleteRecords(ctx, zone, toDelete); err != nil || len(items) != len(toDelete) {
+				detail := ""
+				if err != nil {
+					detail = ": " + app.RedactLogMessage(err.Error())
+				}
+				return fmt.Errorf("清理旧解析失败，请检查记录%s", detail)
+			}
 		}
 	}
 	return nil

@@ -6,6 +6,14 @@
   'use strict';
 
   const instances = new WeakMap();
+  const pending = new WeakMap();
+
+  const clearPending = (el) => {
+    const p = el && pending.get(el);
+    if (!p) return;
+    p.ro?.disconnect();
+    pending.delete(el);
+  };
 
   // ECharts' canvas cannot resolve CSS variables itself. Read the semantic
   // colours once per update, outside the tooltip and resize paths.
@@ -44,6 +52,7 @@
   };
 
   const dispose = (el) => {
+    clearPending(el);
     const entry = el && instances.get(el);
     if (!entry) return;
     entry.ro?.disconnect();
@@ -52,7 +61,28 @@
   };
 
   const renderTrafficTrend = (el, points, mode = '24h', isDark = true, uiStyle = '') => {
-    if (!el || !el.clientWidth || !el.clientHeight) return;
+    if (!el) return;
+    if (!el.clientWidth || !el.clientHeight) {
+      if (typeof ResizeObserver !== 'undefined') {
+        const existing = pending.get(el);
+        const args = [points, mode, isDark, uiStyle];
+        if (existing) {
+          existing.args = args;
+        } else {
+          const rec = { args, ro: null };
+          rec.ro = new ResizeObserver(() => {
+            if (!el.clientWidth || !el.clientHeight) return;
+            const latest = pending.get(el);
+            clearPending(el);
+            if (latest) renderTrafficTrend(el, ...latest.args);
+          });
+          pending.set(el, rec);
+          rec.ro.observe(el);
+        }
+      }
+      return;
+    }
+    clearPending(el);
     const chart = ensureChart(el);
     if (!chart) return;
     const resolved = uiStyle || root.document?.documentElement?.getAttribute('data-style') || 'classic';

@@ -205,7 +205,7 @@ func (w *Worker) stopCompositeIdleMembers(ctx context.Context, rg app.RotationGr
 		if client := w.clientForAccount(member); client != nil {
 			mCopy := member
 			effectiveShutdown := shutdownMode
-			if mCopy.PreferredStopMode == "" && !strings.HasPrefix(mCopy.SpotStrategy, "Spot") {
+			if mCopy.PreferredStopMode == "" && !strings.HasPrefix(mCopy.SpotStrategy, "Spot") && !strings.EqualFold(mCopy.InstanceChargeType, "PrePaid") {
 				effectiveShutdown = "StopCharging"
 			}
 			if _, err := w.stopInstancePreferred(ctx, client, &mCopy, effectiveShutdown, false); err != nil {

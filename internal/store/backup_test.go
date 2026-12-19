@@ -13,6 +13,9 @@ func TestSnapshotAndRestoreKeepsDurableDataAndDropsRuntimeState(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer source.Close()
+	if err := source.SetAdminPassword("source-admin-pass"); err != nil {
+		t.Fatal(err)
+	}
 	if err := source.SetSetting("app_name", "示例控制台"); err != nil {
 		t.Fatal(err)
 	}

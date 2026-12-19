@@ -885,7 +885,7 @@ button.acct-pill:hover{border-color:color-mix(in srgb,var(--accent) 52%,var(--bo
 .auth-stage{animation:authCalmIn 180ms cubic-bezier(0.23,1,0.32,1) both}
 @keyframes authCalmIn{from{opacity:0}to{opacity:1}}
 @media(max-width:790px){
- .tool-slot-hidden{display:none}
+ .tool-slot-hidden{visibility:hidden;pointer-events:none}
  .boot-skeleton-pair{grid-template-columns:1fr}
  .boot-skeleton-card.lg{min-height:160px}
 }

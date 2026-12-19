@@ -304,10 +304,11 @@ func (w *Worker) ApplyImmediateProtection(ctx context.Context, client cloud.Clie
 	if account == nil || account.MaxTraffic <= 0 {
 		return nil
 	}
-	if w.passive(account.ID, time.Now()) || w.Store.Fixed(account.ID) {
+	now := time.Now()
+	if w.passive(account.ID, now) || w.Store.Fixed(account.ID) {
 		return nil
 	}
-	total, _, poolErr := w.Store.ProbePool(*account)
+	total, peers, poolErr := w.Store.ProbePool(*account)
 	if poolErr != nil {
 		return poolErr
 	}
@@ -315,11 +316,46 @@ func (w *Worker) ApplyImmediateProtection(ctx context.Context, client cloud.Clie
 		probeGB = total
 	}
 	limit := w.Store.PoolLimit(*account)
+	// Validate pooled probe reading against pool CMS/CDT baselines before triggering.
+	cycle := app.BillingNow(now).Format("2006-01")
+	apiBaseline := 0.0
+	apiAvailable := false
+	seenInst := map[string]bool{}
+	cmsSum := 0.0
+	for _, peer := range peers {
+		if peer.CloudPresence == "missing" || peer.InstanceID == "" || w.Store.Fixed(peer.ID) {
+			continue
+		}
+		instKey := peer.RegionID + "|" + peer.InstanceID
+		if seenInst[instKey] {
+			continue
+		}
+		seenInst[instKey] = true
+		if validTraffic(peer.TrafficUsed) && peer.TrafficAPIStatus != "fallback_cdt" && peer.TrafficAPIStatus != "error" && peer.TrafficAPIStatus != "unknown" && (peer.TrafficBillingMonth == "" || peer.TrafficBillingMonth == cycle) {
+			cmsSum += peer.TrafficUsed
+			apiAvailable = true
+		}
+	}
+	if apiAvailable {
+		apiBaseline = cmsSum
+	}
+	if scope := w.Store.PoolKeyForAccount(*account); scope != "" {
+		if cached, ok := w.Store.GetSharedBillingCache(scope, "cdt_traffic", cycle, 30*time.Minute); ok {
+			if n, valid := cacheTraffic(cached); valid {
+				if !apiAvailable || n > apiBaseline {
+					apiBaseline = n
+				}
+				apiAvailable = true
+			}
+		}
+	}
+	if !ProbeGuardValid(probeGB, apiBaseline, limit, apiAvailable) {
+		return nil
+	}
 	percent := probeGB / limit * 100
 	if !validTraffic(probeGB) || limit <= 0 || threshold <= 0 || threshold > 100 || probeGB < limit*threshold/100 {
 		return nil
 	}
-	now := time.Now()
 	forceStop := w.Store != nil && w.Store.GetSetting("force_stop", "0") == "1"
 	if thresholdAction == "notify_only" {
 		if w.Store.AlertOnce(fmt.Sprint("immediate_", w.poolID(*account)), 21600, now) {
@@ -331,6 +367,30 @@ func (w *Worker) ApplyImmediateProtection(ctx context.Context, client cloud.Clie
 	rule := w.ruleFor(*account, limit, threshold)
 	if !w.confirm(ctx, *account, client, probeGB, limit*threshold/100, "探针", now) {
 		return nil
+	}
+	// If a prior traffic stop attempt is still pending, refresh live instance state
+	// so retry checks see an up-to-date Running status and fresh LastSeenAt.
+	if w.Store != nil && client != nil && account.ID > 0 && account.AccessKeyID != "" {
+		if prevStop, sErr := w.Store.TrafficStop(*account, now); sErr == nil && prevStop.RequestedAt > 0 {
+			descCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+			inst, dErr := client.DescribeInstance(descCtx, account.RegionID, account.InstanceID)
+			cancel()
+			if dErr != nil {
+				return dErr
+			}
+			if inst == nil {
+				return nil
+			}
+			account.InstanceStatus = inst.Status
+			account.LastSeenAt = now.Unix()
+			if inst.Status == "Stopped" {
+				w.observeStop(ctx, *account, now)
+				return nil
+			}
+			if inst.Status == "Stopping" {
+				return nil
+			}
+		}
 	}
 	reason := fmt.Sprintf("实时探针流量达到保护阈值 (%.2f%%)", percent)
 	actionSummary, acted, err := w.executeAction(ctx, client, account, now, thresholdAction, shutdownMode, forceStop, reason, false, rule)
@@ -357,22 +417,49 @@ func (w *Worker) autoRecoverSoftBreakers(ctx context.Context, now time.Time) {
 		return
 	}
 	for i := range accounts {
-		a := &accounts[i]
-		if w.passive(a.ID, now) || a.SoftBreakerState == "" || a.ScheduleBlockedByTraffic {
+		id := accounts[i].ID
+		if w.passive(id, now) || accounts[i].SoftBreakerState == "" || accounts[i].ScheduleBlockedByTraffic {
 			continue
 		}
-		client := w.clientForAccount(*a)
-		if client == nil {
-			continue
-		}
-		if err := RecoverSoftBreaker(ctx, w.Store, client, a); err != nil {
-			w.Store.AddLog("warning", fmt.Sprintf("月初自动解除软熔断失败 [%s]: %v", a.InstanceID, err))
-		} else {
+		var recovered *app.Account
+		var recoverErr error
+		var instID string
+		func() {
+			w.Store.ActionMu.Lock()
+			defer w.Store.ActionMu.Unlock()
+			if w.passive(id, now) {
+				return
+			}
+			cur, loadErr := w.Store.Account(id, false)
+			if loadErr != nil || cur == nil {
+				return
+			}
+			if cur.SoftBreakerState == "" || cur.ScheduleBlockedByTraffic {
+				return
+			}
+			if cur.CloudPresence == "missing" || cur.InstanceStatus == "Releasing" || w.Store.AccountHasCriticalEIPSwitch(cur.ID) {
+				return
+			}
+			client := w.clientForAccount(*cur)
+			if client == nil {
+				return
+			}
+			instID = cur.InstanceID
+			if err := RecoverSoftBreaker(ctx, w.Store, client, cur); err != nil {
+				recoverErr = err
+				return
+			}
+			cp := *cur
+			recovered = &cp
+		}()
+		if recoverErr != nil {
+			w.Store.AddLog("warning", fmt.Sprintf("月初自动解除软熔断失败 [%s]: %v", instID, recoverErr))
+		} else if recovered != nil {
 			w.dispatchEvent(ctx, notify.Event{
 				Title:     "月初自动恢复网络",
-				Summary:   fmt.Sprintf("%s 已于月初自动解除软熔断", accountLabel(*a)),
-				AccountID: accountLabel(*a),
-				Text:      fmt.Sprintf("【ECS 控制台】月初自动恢复网络\n实例: %s (%s)\n区域: %s\n时间: %s", accountLabel(*a), a.InstanceID, a.RegionID, bjNow.Format("2006-01-02 15:04:05")),
+				Summary:   fmt.Sprintf("%s 已于月初自动解除软熔断", accountLabel(*recovered)),
+				AccountID: accountLabel(*recovered),
+				Text:      fmt.Sprintf("【ECS 控制台】月初自动恢复网络\n实例: %s (%s)\n区域: %s\n时间: %s", accountLabel(*recovered), recovered.InstanceID, recovered.RegionID, bjNow.Format("2006-01-02 15:04:05")),
 			})
 		}
 	}

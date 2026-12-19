@@ -17,12 +17,13 @@ import (
 // ThrottleRecord stores the original public bandwidth before pre-cutoff auto-throttling
 // so it can be restored automatically on the 1st of next month or manually with 1 click.
 type ThrottleRecord struct {
-	OrigBandwidth int     `json:"origBandwidth"`
-	ThrottledTo   int     `json:"throttledTo"`
-	Month         string  `json:"month"`
-	At            int64   `json:"at"`
-	Source        string  `json:"source,omitempty"`
-	TriggerPct    float64 `json:"triggerPct,omitempty"`
+	OrigBandwidth   int     `json:"origBandwidth"`
+	ThrottledTo     int     `json:"throttledTo"`
+	Month           string  `json:"month"`
+	At              int64   `json:"at"`
+	Source          string  `json:"source,omitempty"`
+	TriggerPct      float64 `json:"triggerPct,omitempty"`
+	EIPAllocationID string  `json:"eipAllocationId,omitempty"`
 }
 
 func ThrottleKey(accountID int64) string {
@@ -79,73 +80,86 @@ func (w *Worker) ApplyAutoThrottle(ctx context.Context, client cloud.Client, acc
 	}
 	month := app.BillingNow(now).Format("2006-01")
 
-	w.Store.ActionMu.Lock()
-	defer w.Store.ActionMu.Unlock()
+	var curCopy app.Account
+	var origBw, effTarget int
+	acted, actErr := func() (bool, error) {
+		w.Store.ActionMu.Lock()
+		defer w.Store.ActionMu.Unlock()
 
-	if w.passive(account.ID, now) || w.Store.Fixed(account.ID) {
-		return false, nil
-	}
-	if w.Store.GetSetting("auto_throttle_enabled", "0") != "1" {
-		return false, nil
-	}
-	cur, err := w.Store.Account(account.ID, false)
-	if err != nil || cur == nil {
-		return false, nil
-	}
-	if cur.InstanceStatus != "Running" || cur.SoftBreakerState != "" || cur.CloudPresence == "missing" || w.Store.AccountHasCriticalEIPSwitch(cur.ID) {
-		return false, nil
-	}
-	// Shared Bandwidth Package cannot be modified via per-EIP ModifyEipAddressAttribute.
-	obs := w.Store.Observation(cur.ID)
-	if strings.HasPrefix(obs.Mode, "共享带宽") {
-		return false, nil
-	}
-	if strings.EqualFold(cur.PublicIPMode, "eip") && strings.TrimSpace(cur.EIPAllocationID) == "" {
-		return false, nil
-	}
-	effTarget := targetMbps
-	if !strings.EqualFold(cur.PublicIPMode, "eip") && effTarget > 100 {
-		effTarget = 100
-	}
-	if cur.InternetBandwidth <= effTarget {
-		return false, nil
-	}
-	if existing := ReadThrottleRecord(w.Store, cur.ID); existing != nil && existing.Month == month {
-		return false, nil
-	}
-
-	origBw := cur.InternetBandwidth
-	rpcCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	err = adv.ModifyBandwidth(rpcCtx, cur.RegionID, cur.InstanceID, cur.PublicIPMode, cur.EIPAllocationID, effTarget)
-	cancel()
-	if err != nil {
-		// Throttle errors are non-fatal; rate-limit log noise per month/day.
-		if w.Store.AlertOnce(fmt.Sprintf("auto_throttle_err_%d", cur.ID), 3600, now) {
-			w.Store.AddLog("warning", fmt.Sprintf("临近阈值自动限速跳过 [%s]: %v", cur.InstanceID, err))
+		if w.passive(account.ID, now) || w.Store.Fixed(account.ID) {
+			return false, nil
 		}
-		return false, err
-	}
+		if w.Store.GetSetting("auto_throttle_enabled", "0") != "1" {
+			return false, nil
+		}
+		cur, err := w.Store.Account(account.ID, false)
+		if err != nil || cur == nil {
+			return false, nil
+		}
+		if cur.InstanceStatus != "Running" || cur.SoftBreakerState != "" || cur.CloudPresence == "missing" || w.Store.AccountHasCriticalEIPSwitch(cur.ID) {
+			return false, nil
+		}
+		// Shared Bandwidth Package cannot be modified via per-EIP ModifyEipAddressAttribute.
+		obs := w.Store.Observation(cur.ID)
+		if strings.HasPrefix(obs.Mode, "共享带宽") {
+			return false, nil
+		}
+		if strings.EqualFold(cur.PublicIPMode, "eip") && strings.TrimSpace(cur.EIPAllocationID) == "" {
+			return false, nil
+		}
+		effTarget = targetMbps
+		if !strings.EqualFold(cur.PublicIPMode, "eip") && effTarget > 100 {
+			effTarget = 100
+		}
+		if cur.InternetBandwidth <= effTarget {
+			return false, nil
+		}
+		if existing := ReadThrottleRecord(w.Store, cur.ID); existing != nil && existing.Month == month {
+			return false, nil
+		}
 
-	rec := ThrottleRecord{
-		OrigBandwidth: origBw,
-		ThrottledTo:   effTarget,
-		Month:         month,
-		At:            now.Unix(),
-		Source:        source,
-		TriggerPct:    trigPct,
-	}
-	raw, _ := json.Marshal(rec)
-	_ = w.Store.SetSetting(ThrottleKey(cur.ID), string(raw))
-	_ = w.Store.UpdateNetwork(cur.ID, map[string]any{"internet_max_bandwidth_out": effTarget})
-	account.InternetBandwidth = effTarget
+		origBw = cur.InternetBandwidth
+		rpcCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		err = adv.ModifyBandwidth(rpcCtx, cur.RegionID, cur.InstanceID, cur.PublicIPMode, cur.EIPAllocationID, effTarget)
+		cancel()
+		if err != nil {
+			// Throttle errors are non-fatal; rate-limit log noise per month/day.
+			if w.Store.AlertOnce(fmt.Sprintf("auto_throttle_err_%d", cur.ID), 3600, now) {
+				w.Store.AddLog("warning", fmt.Sprintf("临近阈值自动限速跳过 [%s]: %v", cur.InstanceID, err))
+			}
+			return false, err
+		}
 
-	w.Store.AddLog("warning", fmt.Sprintf("已触发临近阈值自动限速缓冲: %s (%d Mbps → %d Mbps, 用量 %.1f%%, 来源: %s)", cur.InstanceID, origBw, effTarget, usagePercent, fallbackStr(source, "监控")))
+		eipAllocID := ""
+		if strings.EqualFold(cur.PublicIPMode, "eip") {
+			eipAllocID = strings.TrimSpace(cur.EIPAllocationID)
+		}
+		rec := ThrottleRecord{
+			OrigBandwidth:   origBw,
+			ThrottledTo:     effTarget,
+			Month:           month,
+			At:              now.Unix(),
+			Source:          source,
+			TriggerPct:      trigPct,
+			EIPAllocationID: eipAllocID,
+		}
+		raw, _ := json.Marshal(rec)
+		_ = w.Store.SetSetting(ThrottleKey(cur.ID), string(raw))
+		_ = w.Store.UpdateNetwork(cur.ID, map[string]any{"internet_max_bandwidth_out": effTarget})
+		account.InternetBandwidth = effTarget
+		curCopy = *cur
+		w.Store.AddLog("warning", fmt.Sprintf("已触发临近阈值自动限速缓冲: %s (%d Mbps → %d Mbps, 用量 %.1f%%, 来源: %s)", cur.InstanceID, origBw, effTarget, usagePercent, fallbackStr(source, "监控")))
+		return true, nil
+	}()
+	if actErr != nil || !acted {
+		return acted, actErr
+	}
 	w.dispatchEvent(ctx, notify.Event{
 		Title:     "临近阈值自动限速缓冲",
-		Summary:   fmt.Sprintf("%s 已从 %d Mbps 降至 %d Mbps（当前 %.1f%%）", accountLabel(*cur), origBw, effTarget, usagePercent),
-		AccountID: accountLabel(*cur),
+		Summary:   fmt.Sprintf("%s 已从 %d Mbps 降至 %d Mbps（当前 %.1f%%）", accountLabel(curCopy), origBw, effTarget, usagePercent),
+		AccountID: accountLabel(curCopy),
 		Text: fmt.Sprintf("【ECS 控制台】临近阈值自动限速缓冲\n实例: %s (%s)\n区域: %s\n当前流量占比: %.2f%%（触发线 %.0f%% / 熔断线 %.0f%%）\n带宽调整: %d Mbps → %d Mbps\n说明: 已临时降速拉长保护缓冲，次月 1 日账单清零后自动恢复原带宽，也可在实例详情中一键恢复。\n时间: %s",
-			accountLabel(*cur), cur.InstanceID, cur.RegionID, usagePercent, trigPct, threshold, origBw, effTarget, app.BillingNow(now).Format("2006-01-02 15:04:05")),
+			accountLabel(curCopy), curCopy.InstanceID, curCopy.RegionID, usagePercent, trigPct, threshold, origBw, effTarget, app.BillingNow(now).Format("2006-01-02 15:04:05")),
 	})
 	return true, nil
 }
@@ -172,6 +186,10 @@ func RestoreThrottledBandwidth(ctx context.Context, st *store.Store, client clou
 	}
 	if cur.CloudPresence == "missing" || cur.InstanceStatus == "Releasing" || st.AccountHasCriticalEIPSwitch(cur.ID) {
 		return 0, fmt.Errorf("实例当前状态暂不支持恢复带宽")
+	}
+	if rec.EIPAllocationID != "" && cur.EIPAllocationID != rec.EIPAllocationID {
+		_ = ClearThrottleRecord(st, cur.ID)
+		return 0, fmt.Errorf("实例绑定 EIP 已变更（原 %s，现 %s），已清理过期限速记录", rec.EIPAllocationID, cur.EIPAllocationID)
 	}
 	origBw := rec.OrigBandwidth
 	if origBw < 1 || origBw > 1000 {
@@ -206,6 +224,9 @@ func (w *Worker) autoRecoverThrottledBandwidths(ctx context.Context, now time.Ti
 	for i := range accounts {
 		a := &accounts[i]
 		if w.passive(a.ID, now) || a.CloudPresence == "missing" || a.InstanceStatus == "Releasing" {
+			continue
+		}
+		if a.InstanceStatus == "Stopped" && !strings.EqualFold(a.PublicIPMode, "eip") {
 			continue
 		}
 		rec := ReadThrottleRecord(w.Store, a.ID)
@@ -243,7 +264,7 @@ func fallbackStr(v, def string) string {
 // across CMS siblings, shared CDT cache, and online local probes so near-threshold
 // cloud polling accelerates accurately even when multiple instances share one pool.
 func (w *Worker) poolNearThresholdPercent(account app.Account, now time.Time) float64 {
-	if w == nil || w.Store == nil {
+	if w == nil || w.Store == nil || w.Store.Fixed(account.ID) {
 		return 0
 	}
 	limit := w.Store.PoolLimit(account)
@@ -252,7 +273,7 @@ func (w *Worker) poolNearThresholdPercent(account app.Account, now time.Time) fl
 	}
 	cycle := app.BillingNow(now).Format("2006-01")
 	best := 0.0
-	if validTraffic(account.TrafficUsed) && (account.TrafficBillingMonth == "" || account.TrafficBillingMonth == cycle) {
+	if validTraffic(account.TrafficUsed) && account.TrafficAPIStatus != "error" && account.TrafficAPIStatus != "unknown" && (account.TrafficBillingMonth == "" || account.TrafficBillingMonth == cycle) {
 		best = account.TrafficUsed
 	}
 	if scope := w.Store.PoolKeyForAccount(account); scope != "" {
