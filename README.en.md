@@ -4,7 +4,7 @@
 
 # CDT-ECS — Alibaba Cloud ECS & CDT Smart Traffic Guard & Multi-Node Orchestrator
 
-**Tri-Source Traffic Protection · Budget Relay & Dry-Run · SG JIT & Home DDNS · Real-Time Pricing & Spot Radar · Coupons/Packages · 12 Studio Layouts & Bespoke Privacy Mosaics**
+**Tri-Source Traffic Guard · Composite OR/AND & Budget Relay · Local Instance Labeling & Account Grouping · SG JIT & Home DDNS · Pricing & Spot Radar · 12 Studio Layouts & Bespoke Privacy Mosaics**
 
 <p>
   <a href="README.MD">🇨🇳 简体中文</a> &nbsp;|&nbsp;
@@ -40,12 +40,12 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h4>🛡️ Tri-Source Traffic Guard &amp; $0.50 Budget Relay</h4>
-      Combines <b>CDT Official Ledger + CMS Hybrid Windows + 60s Pure POSIX Local Probes</b>. Adds multi-account monthly budget relay &amp; equalization with official <code>RoundDownDiscount</code> precision tracking to keep every account strictly under your spending threshold.
+      <h4>🛡️ Tri-Source Guard · Composite (OR/AND) &amp; Budget Relay</h4>
+      Combines <b>CDT Ledger + CMS Hybrid Windows + 60s Pure POSIX Probes</b>. Supports multi-account monthly budget relay (<code>RoundDownDiscount</code>) and <b>Composite OR/AND Rotation</b> combining traffic GB, duty days, and monthly budget caps.
     </td>
     <td width="50%" valign="top">
-      <h4>✨ 4-Step Rotation Wizard &amp; Zero-Disruption Safety</h4>
-      Includes <b>4 turnkey scenario templates</b> with automatic BSS permission preflight, shared pool runway estimation, and stop-mode checks. The wizard always creates a brand-new group — <b>never modifying or overwriting existing rotation groups or DNS records</b>.
+      <h4>✨ 5-Scenario Wizard · Local Labeling &amp; Account Grouping</h4>
+      Zero-disruption 4-step wizard never overwrites legacy groups. Adds <b>local instance aliases, color dots, multi-tags, ops notes, global account pills, group-by-account view</b> (no cloud write permission needed, sync-safe), batch tagging &amp; 1-click <code>ssh root@IP</code> copy.
     </td>
   </tr>
   <tr>
@@ -55,7 +55,7 @@
     </td>
     <td width="50%" valign="top">
       <h4>🎨 12 Distinct Layouts · Bespoke Mosaics · Global Umaru Logo</h4>
-      Led by the default <b>Cozy Warm (Umaru)</b> theme, 12 distinct layout architectures × 24 light/dark modes + <b>12 bespoke privacy mosaic textures</b>; global default Umaru logo &amp; compressed ICO (<code>9.5 KB</code>) with 16 Umaru avatars selectable across every theme.
+      Led by the default <b>Cozy Warm (Umaru)</b> theme, including the 12th <b>Shadcn UI</b> theme contributed by <a href="https://github.com/AiLi1337">@AiLi1337</a> (PR #2); 12 layout architectures × 24 light/dark modes + bespoke privacy mosaics &amp; 16 global Umaru avatars.
     </td>
   </tr>
 </table>
@@ -64,6 +64,7 @@
 > - **Original Foundation**: Traces back to **[`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor)** (the pioneering Alibaba Cloud CDT traffic monitor & ECS automation console on NodeSeek) — created by **Qingning / 青柠** (NodeSeek `@qning` / GitHub [`@wang4386`](https://github.com/wang4386)), with contributors [`@xiamiyu123`](https://github.com/xiamiyu123), [`@260yinpan`](https://github.com/260yinpan), [`@GGBondHere`](https://github.com/GGBondHere), [`@imengying`](https://github.com/imengying), and [`@kfqkfy`](https://github.com/kfqkfy).
 > - **Direct Fork Branch**: Forked directly from **`main` of [`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller)** (evolved from `wang4386/CDT-Monitor`) — authored by [`@Kori1c`](https://github.com/Kori1c) and contributor [`@xixi-zhao`](https://github.com/xixi-zhao), preserving its single-binary Go + SQLite core, dual-source verification model, high-precision billing alignment, and one-click crystal-sand privacy masking.
 > - **Multi-Node Orchestration Integration**: Deeply integrates core innovations from **`main` of [`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management)** — authored by [`@BeacherZ`](https://github.com/BeacherZ) and contributor [`@PyGuy2`](https://github.com/PyGuy2) (4-step lossless EIP replacement with Shared Bandwidth Package re-enrollment, daily/monthly shift schedules with idle gap shutdown, single-node keep-alive windows, explicit multi-domain DNS bindings, pure POSIX probes, and standalone Bark notifications).
+> - **Community Theme Contribution**: Special thanks to [`@AiLi1337`](https://github.com/AiLi1337) for contributing the 12th **Shadcn UI (Neutral Zinc)** theme design via PR #2.
 > - **Consolidation & Security Hardening**: [`@clawpai`](https://github.com/clawpai) (see the full [Upstream Credits & Open-Source Attributions](#upstream-credits--open-source-attributions) table below). Sincere gratitude to all three upstream creators (**青柠 `@wang4386`**, **`@Kori1c`**, **`@BeacherZ`**) and every community contributor. This project remains open-source under the [MIT License](LICENSE).
 
 ---
@@ -118,7 +119,7 @@
   <tr>
     <td width="50%" align="center">
       <img src="image/13-rotation-wizard.webp" alt="4-Step One-Click Rotation & Budget Relay Wizard" />
-      <br /><sub><b>4-Step One-Click Rotation Wizard</b> · 4 ready-to-use templates with strict non-destructive protection for legacy groups</sub>
+      <br /><sub><b>4-Step One-Click Rotation Wizard (5 Templates)</b> · Includes Composite OR/AND, Budget Relay, CDT Balance, Shift &amp; HA with zero-disruption protection for legacy groups</sub>
     </td>
     <td width="50%" align="center">
       <img src="image/14-orphan-resource-audit.webp" alt="Hidden Cloud Cost Audit & Guarded Cleanup" />
@@ -162,10 +163,11 @@
 
 ## What's New in v3
 
-### 1. Multi-Account Budget Relay (`budget` Mode) & 4-Step One-Click Wizard
-Built for Alibaba Cloud International small-bill cost control (commonly referenced around the `< $0.50 USD` monthly round-down reference line) and predictable multi-account budgeting:
+### 1. Composite OR/AND Rotation (`composite`), Budget Relay (`budget`) & 4-Step Wizard
+Built for Alibaba Cloud International small-bill cost control (commonly referenced around the `< $0.50 USD` monthly round-down reference line) and flexible multi-account rotation across traffic, duty duration, and spend — featuring 5 turnkey wizard scenarios:
 - **100% Non-Destructive to Existing Setups**: The wizard exclusively creates a new, independent rotation group and never modifies or overwrites existing groups, keep-alive windows, or DNS records. Instances already in active groups are automatically locked against accidental conflicts.
-- **Two Smart Budgeting Strategies**:
+- **Composite Condition Rotation (`composite` · OR / AND)**: Freely combine **Monthly Traffic Cap (N GB)**, **Consecutive Duty Duration** (seamless day/hour conversion, up to 31 days / 744h), and **Monthly Spend Cap** with either **OR (rotate & `StopCharging` when any enabled condition triggers)** or **AND (rotate only when all enabled conditions are met)**; supports `stop_all` or `keep_lowest` fallback when every member reaches its monthly ceiling.
+- **Two Smart Budgeting Strategies (`budget`)**:
   - **Relay (`relay`, recommended)**: Set a per-account threshold (recommended `0.40–0.45 USD` to absorb 1–3h BSS billing lag). As the active account approaches the line, the controller automatically brings up the next healthy standby node, switches bound DNS smoothly, and stops the off-duty node with `StopCharging`.
   - **Equalize (`equalize`)**: Evaluates deduplicated monthly bills across accounts at hourly intervals and shifts duty to the lowest-spend account once the spread exceeds your hysteresis gap.
 - **High-Precision Billing & End-of-Month Protection**: Automatically deduplicates bills under the same Alibaba Cloud parent account, supports conservative unposted-usage estimation, displays 4-decimal `RoundDownDiscount` & product breakdowns, lets you choose between `stop_all` (hard budget lock) or `keep_lowest` (availability fallback) when all members reach the cap, and resets automatically on the 1st of each month (UTC+8).
@@ -181,6 +183,7 @@ Unexpected bills after stopping an instance usually come from forgotten hourly-b
 
 ### 4. Deep Alibaba Cloud (China & International) Ops Matrix & Productivity Enhancements (v3)
 Built against official verified Alibaba Cloud OpenAPIs across both China (`CNY`) and International (`USD`) accounts:
+- **Local Instance Labeling, Color Tags, Notes & Group-by-Account**: Set local display aliases (Unicode/Emoji supported, zero cloud write permission required, never overwritten by cloud sync, optional cloud rename sync), 8 color swatches, up to 8 custom tags, and 300-char ops notes; global color-coded **account pills** across table/card/rotation views with one-click **Group by Account**, tag filter chips, **batch tagging/coloring**, quick account remark/color edits without touching AccessKeys, **one-click `ssh root@IP` copy**, and purpose notes on accounts, DNS records, and rotation groups (auto-hidden in privacy mode).
 - **Coupons, Resource Packages, PrePaid Expiry & System Events**: Unified dashboard for cash coupons (including trial credits), active resource packages, and PrePaid ECS instances expiring within 14 days (automated `14/7/3`-day and `<10%` alerts), plus `DescribeInstanceHistoryEvents` proactive alerts for planned reboots, hardware faults, and spot preemption notices.
 - **Pre-Creation Real-Time Price Quote & Multi-Zone Spot Radar**: Live `DescribePrice` quotes before provisioning; scans 1-hour `DescribeSpotPriceHistory` across zones and automatically prioritizes the cheapest in-stock zone during Spot rebuilds.
 - **Security Group Quick-Allow, JIT Auto-Revoke & Home DDNS Whitelist**: One-click allow current client IP, set `1h / 3h / 24h` auto-revoking temporary rules (JIT), sync a home DDNS hostname every 5 minutes, and highlight risky `0.0.0.0/0` rules.
@@ -203,7 +206,7 @@ Every custom theme features its own spatial layout architecture (topbars, left i
 | **09** | **Nordic Sage** | `botanical` | Kyoto bamboo paper surfaces, botanical jade veining & warm cedar tones |
 | **10** | **Abyssal Tide** | `oceanic` | Mariana abyssal indigo, sonar wave motifs & luminous ocean cyan |
 | **11** | **Washi Sakura** | `sakura` | Echizen washi warmth, nocturnal gold-leaf sakura hero & crisp rose accents |
-| **12** | **Shadcn UI (New)** | `shadcn` | Classic Shadcn/ui Neutral Zinc grayscale, crisp 1px borders, Lucide stroke icons & dual-ring focus states |
+| **12** | **Shadcn UI (PR #2 · [`@AiLi1337`](https://github.com/AiLi1337))** | `shadcn` | Classic Shadcn/ui Neutral Zinc grayscale, crisp 1px borders, Lucide stroke icons & dual-ring focus states |
 
 ---
 
@@ -216,6 +219,8 @@ Every custom theme features its own spatial layout architecture (topbars, left i
 | **4-Step Lossless EIP Replacement** | Inspects **12 cloud attributes** (`BGP`/`BGP_PRO`, billing type, bandwidth, resource group, deletion protection, `CommonBandwidthPackage`) before swapping; auto-enrolls the new EIP into the original Shared Bandwidth Package and updates all bound DNS records; supports retaining the old IP for one-click lossless rollback. |
 | **Shift Schedules & Traffic Balancing** | **Shift**: `00:00–24:00` daily timetables, `1–31` monthly calendars (stackable with daily windows), fixed-hour rotation, idle gap full-stop, and automatic skip on stuck startup (`3×` / `180s`).<br>**Balance**: `1/3/6/12/24h` top-of-hour evaluation, manual trigger, per-member off-duty policy (`keep`/`stop`), and 10s fast-poll convergence. |
 | **Single-Node Keep-Alive Windows** | Independent daily time window (supports `24:00` and cross-midnight ranges like `20:00–06:00`) intersected with monthly day range (`1–31`); silent off-window stops without false alerts; automatically yields when joining a rotation group. |
+| **Local Labeling & Account Grouping** | **Local instance aliases** (no cloud write IAM needed, sync-safe), 8 color tags, up to 8 custom tags, ops notes & **batch tagging/coloring**; global color-coded **account pills**, one-click **Group by Account**, **one-click `ssh root@IP` copy**, and privacy-masked notes for accounts, DNS records & rotation groups. |
+| **Composite Rotation (OR / AND)** | Combine **Traffic Cap (N GB)**, **Consecutive Duty Duration** (day/hour conversion, ≤ 744h) & **Monthly Budget Cap** with **OR (rotate on any)** or **AND (rotate when all met)** logic, `StopCharging` handoff, exhaustion fallback (`stop_all`/`keep_lowest`) & 5th wizard scenario. |
 | **Budget Relay & 4-Step Wizard** | Multi-account `budget` mode (`relay` / `equalize`) + 4-step wizard; deduplicated parent-account billing, unposted estimate, 4-decimal `RoundDownDiscount`, exhaustion policy (`stop_all` / `keep_lowest`), monthly reset, and multi-pool runway forecasts. |
 | **Health Probes & Orphan Cost Audit** | **TCP/HTTP/HTTPS Health Probes** with SSRF guard, latency metrics, and auto-failover.<br>**Hidden Cost Audit** for idle EIPs, unattached disks, orphan snapshots, and `KeepCharging` stops with guarded cleanup. |
 | **Explicit Multi-Domain DNS & DoH** | Supports **Cloudflare / Alibaba Cloud DNS / Tencent DNSPod / Huawei Cloud DNS** with read-only connectivity tests; bind multiple subdomains or `@` to any instance or group, **single-click copy domains & resolved IPs** (blocked in privacy mode), and verify propagation via **AliDNS + Cloudflare DoH**; never writes empty records during transitions. |
@@ -498,7 +503,7 @@ Never use your root account AccessKey. Create a dedicated RAM user in the [Aliba
 go vet ./...
 go test -race -count=1 ./...
 
-# Frontend logic, 12-theme contract, global Umaru logo & privacy mask tests (118 tests)
+# Frontend logic, 12-theme contract, global Umaru logo & privacy mask tests (119 tests)
 node --test tests/*.cjs
 
 # Multi-viewport headless Chrome privacy & responsive layout audit
@@ -518,6 +523,7 @@ This project builds upon the open-source work, architecture, and libraries below
 | [`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor) (`main`) | **青柠** (NodeSeek `@qning` / [`@wang4386`](https://github.com/wang4386)), [`@xiamiyu123`](https://github.com/xiamiyu123), [`@260yinpan`](https://github.com/260yinpan), [`@GGBondHere`](https://github.com/GGBondHere), [`@imengying`](https://github.com/imengying), [`@kfqkfy`](https://github.com/kfqkfy) | MIT | Pioneering single-binary Go + SQLite Alibaba Cloud CDT monitor & ECS automation console (first CDT panel on NodeSeek); laid the foundation for shared-pool deduplication, `KeepCharging`/`StopCharging`, CNY/USD billing cache, scoped API keys, S3/WebDAV backups & multi-channel notifications |
 | [`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller) (`main`) | [`@Kori1c`](https://github.com/Kori1c), [`@xixi-zhao`](https://github.com/xixi-zhao) | MIT | Evolved from `wang4386/CDT-Monitor` with dual CMS + CDT verification, ECS creation wizard & managed EIP swaps, Passkey login, 6-decimal billing precision alignment, journal log motion & one-click crystal-sand privacy masking |
 | [`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management) (`main`) | [`@BeacherZ`](https://github.com/BeacherZ), [`@PyGuy2`](https://github.com/PyGuy2) | MIT | 4-step lossless EIP replacement (Shared Bandwidth Package re-join & old-IP rollback), shift schedules (`0–24h` / `1–31` days / gap stop / stuck-boot failover), hourly traffic balancing, single-node keep-alive windows, explicit multi-domain DNS bindings, `vnStat` minute probe calibration & standalone Bark alerts |
+| Community PR #2 Theme | [`@AiLi1337`](https://github.com/AiLi1337) | MIT | Contributed the 12th **Shadcn UI (Neutral Zinc)** grayscale theme palette, 1px hairline border spec & dual-ring focus system |
 
 ### 2. Third-Party Open-Source Libraries
 

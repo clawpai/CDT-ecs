@@ -4,7 +4,7 @@
 
 # CDT-ECS — 阿里云 ECS & CDT 智能流量守卫与多机编排控制台
 
-**三口径流量熔断 · 多号月费预算接力与干跑推演 · 安全组 JIT / 家庭 DDNS 白名单 · 实时询价与抢占低价雷达 · 代金券/资源包到期预警 · 十二套独立布局与专属打码主题**
+**三口径流量熔断 · 复合条件轮换（或/并）与月费预算接力 · 实例本地标注与多号分组 · 安全组 JIT / 家庭 DDNS · 实时询价与抢占雷达 · 十二套独立布局与专属打码主题**
 
 <p>
   <b>🇨🇳 简体中文</b> &nbsp;|&nbsp;
@@ -40,12 +40,12 @@
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h4>🛡️ 三口径流量护栏 &amp; 0.50 USD 预算接力</h4>
-      融合 <b>CDT 官方账本 + CMS 混合窗口 + 60 秒纯 POSIX 本地探针</b>；新增国际站月费控费接力与费用均摊，自动识别官方截尾抹零（<code>RoundDownDiscount</code>），严控单号月账单不超红线。
+      <h4>🛡️ 三口径流量护栏 · 复合轮换（或/并）&amp; 预算接力</h4>
+      融合 <b>CDT 官方账本 + CMS 混合窗口 + 60 秒纯 POSIX 本地探针</b>；支持多号月费预算接力（识别 <code>RoundDownDiscount</code> 抹零）与 <b>复合条件轮换（或 OR / 并 AND）</b>，自由组合流量红线、连续值班天数与月费预算。
     </td>
     <td width="50%" valign="top">
-      <h4>✨ 4 步一键轮换向导 &amp; 老配置零侵入</h4>
-      内置 <b>4 大场景模板</b>，自动预检 BSS 权限、同主账号流量池覆盖天数与停机模式；向导仅新建独立编排组，<b>绝不修改或覆盖任何已配置好的旧轮换与 DNS 记录</b>。
+      <h4>✨ 5 场景一键向导 · 实例本地标注 &amp; 多号分组</h4>
+      4 步向导零侵入保护老配置；支持 <b>实例本地改名、色标、多标签、运维便签、全局账号胶囊与按账号一键分组</b>（免云端写权限、不被同步覆盖），支持批量打标签与一键复制 <code>ssh root@IP</code>。
     </td>
   </tr>
   <tr>
@@ -55,7 +55,7 @@
     </td>
     <td width="50%" valign="top">
       <h4>🎨 12 套独立排版主题 · 专属打码 · 全局小埋 Logo</h4>
-      <b>默认经典暖系（小埋主题）</b>领衔，12 套独立空间排版 × 24 种明暗模式 + <b>12 套主题专属隐私打码肌理</b>；全站与网站 ICO（<code>9.5 KB</code>）默认使用小埋头像，16 款头像跨全主题全局自由切换。
+      <b>默认经典暖系（小埋主题）</b>领衔，含社区 PR #2（<a href="https://github.com/AiLi1337">@AiLi1337</a>）贡献的第 12 套 <b>Shadcn UI</b> 主题；12 套排版 × 24 明暗模式 + 专属打码肌理，16 款小埋头像全局自由切换。
     </td>
   </tr>
 </table>
@@ -64,6 +64,7 @@
 > - **初代开源底座**：溯源自 **[`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor)**（NodeSeek 站内首个阿里云 CDT 流量监控与 ECS 自动化控制面板）— 原作者 **青柠**（NodeSeek `@qning` / GitHub [`@wang4386`](https://github.com/wang4386)），以及贡献者 [`@xiamiyu123`](https://github.com/xiamiyu123)、[`@260yinpan`](https://github.com/260yinpan)、[`@GGBondHere`](https://github.com/GGBondHere)、[`@imengying`](https://github.com/imengying)、[`@kfqkfy`](https://github.com/kfqkfy)。
 > - **直接 Fork 分支**：本项目 **Fork 自 [`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller) 的 `main` 主分支**（基于 `wang4386/CDT-Monitor` 演进）— 作者 [`@Kori1c`](https://github.com/Kori1c) 及贡献者 [`@xixi-zhao`](https://github.com/xixi-zhao)，保留其单二进制 Go + SQLite 架构、三口径校验模型、费用中心精度对齐与一键晶砂打码设计。
 > - **多机编排融合**：同时深度融合吸收了 **[`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management) 的 `main` 主分支**核心特性 — 原作者 [`@BeacherZ`](https://github.com/BeacherZ) 及贡献者 [`@PyGuy2`](https://github.com/PyGuy2)（4 步向导无损换 IP 与共享带宽包入组、一日一轮/一月一轮排班与空档停机、单机保活运行窗口、显式多域名 DNS 绑定、纯 POSIX 探针与独立 Bark 推送）。
+> - **社区主题贡献**：感谢 [`@AiLi1337`](https://github.com/AiLi1337) 通过社区 PR #2 贡献第 12 套 **Shadcn UI（Neutral Zinc）** 主题设计与中性锌灰视觉规范。
 > - **整合重构与安全加固**：[`@clawpai`](https://github.com/clawpai)（详见文末[完整源码署名清单](#源码署名与第三方开源组件致谢)）。在此向三位上游项目原作者（**青柠 `@wang4386`**、**`@Kori1c`**、**`@BeacherZ`**）及所有社区贡献者致以诚挚感谢，本项目继续遵循 [MIT License](LICENSE) 开源共享。
 
 ---
@@ -118,7 +119,7 @@
   <tr>
     <td width="50%" align="center">
       <img src="image/13-rotation-wizard.webp" alt="4 步一键配置多机轮换与预算接力向导" />
-      <br /><sub><b>4 步一键轮换向导</b> · 国际站 0.5 USD 控费接力 / 流量均衡 / 定时排班 / 主备高可用，零侵入保护老配置</sub>
+      <br /><sub><b>4 步一键轮换向导（5 大场景模板）</b> · 国际站 0.5 USD 控费接力 / 复合条件轮换(或/并) / 流量均衡 / 定时排班 / 主备高可用，零侵入保护老配置</sub>
     </td>
     <td width="50%" align="center">
       <img src="image/14-orphan-resource-audit.webp" alt="云端隐形扣费体检与一键安全清理" />
@@ -162,10 +163,11 @@
 
 ## 核心新特性深度解析
 
-### 1. 多号月费预算接力（`budget` 模式）与 4 步一键轮换向导
-针对阿里云国际站小额月费控费（社区常参考的 `< $0.50 USD` 账单截尾参考线）及多账号长周期稳定运行需求，新增独立 `budget` 编排模式与 4 步可视化向导：
+### 1. 复合条件轮换（`composite` · 或 OR / 并 AND）、月费预算接力与 4 步向导
+针对阿里云国际站小额月费控费（社区常参考的 `< $0.50 USD` 账单截尾参考线）及多账号按流量/时长/预算灵活轮值的需求，提供 `composite` 与 `budget` 编排模式及 4 步可视化向导（内置 5 大场景模板）：
 - **老配置 100% 零侵入**：向导永远只创建全新独立编排组，绝不改动或覆盖您已经配置好的旧轮换组、单机保活与 DNS 绑定；已加入活跃编排组的实例自动加锁防止冲突。
-- **双控费策略**：
+- **复合条件轮换（`composite` · 或 OR / 并 AND）**：支持按 **「本月流量红线 N GB」**、**「本轮连续值班时长（天/小时无缝换算，上限 31 天 / 744 小时）」** 与 **「单号月费红线」** 自由勾选组合，可选 **「满足任一即省钱停机轮换（或 · OR）」** 或 **「全部勾选同时满足才轮换（并 · AND）」**；全员触及月度硬红线时支持全组省钱停机保护或保留余量最充裕节点继续服役。
+- **双控费策略（`budget`）**：
   - **接力控费（`relay`，推荐）**：推荐单号红线设为 `0.40–0.45 USD`（预留 1–3 小时 BSS 出账延迟缓冲），当前值班账号接近红线时自动拉起下一台健康备用节点、完成 DNS 平滑切换并将下班实例按 `StopCharging` 省钱停机。
   - **费用均摊（`equalize`）**：按整点间隔比较各账号当月有效账单，超过最小差值自动切至消费最低的账号，让多号开销保持均衡。
 - **高精度账单融合与防误判**：同阿里云主账号自动去重；支持开启**保守模式（含在途未出账估算）**；账单总览以四位小数精准呈现折前金额、优惠、官方截尾抹零（`RoundDownDiscount`）与产品构成；全员达到红线时可自选「全员停机严格锁预算」或「保留消费最低一台保业务」，次月 1 日（北京时间）自动重置。
@@ -181,6 +183,7 @@
 
 ### 4. 阿里云双站深度运维矩阵与体验增强（v3 新增）
 全面覆盖阿里云中国站（CNY）与国际站（USD）日常高频实操与风控，**所有云端接口均按官方 OpenAPI 实测核验**：
+- **实例本地改名 / 色标 / 多标签 / 运维便签与多号一键分组**：无需云端写权限即可在面板本地为实例设置别名（支持中文/Emoji，绝不被云端同步覆盖，亦可选同步云端名称）、8 色视觉色标、最多 8 个自定义标签与 300 字运维便签；列表、卡片与编排视图全局展示彩色**账号区分胶囊**，支持**按账号一键分组**、按标签筛选、**批量打标签/设色标**、快捷改账号备注色标（免重填 AccessKey）、**一键复制 `ssh root@IP`**，以及账号 / DNS 记录 / 编排组用途备注（隐私打码模式自动隐藏）。
 - **卡券 / 资源包 / 包年包月到期看板与系统运维预警**：统一汇总代金券（含试用金）余量、生效资源包额度与 14 天内到期包年包月 ECS，自动推送 `14/7/3` 天到期与 `<10%` 余量预警；周期轮询 `DescribeInstanceHistoryEvents`，主动预警硬件故障、计划重启与抢占回收事件。
 - **建机前实时询价与抢占低价雷达**：创建实例前直连 `DescribePrice` 精准测算折后实付价；一键扫描区域多可用区近 1 小时 `DescribeSpotPriceHistory` 现价并自动优先最便宜有库存可用区重建。
 - **安全组快捷放行、JIT 临时端口与家庭 DDNS 白名单**：支持一键放行本机公网 IP、设置 `1h / 3h / 24h` 到期自动撤销（JIT）、绑定家庭 DDNS 域名每 5 分钟自动更新白名单，并自动标红高危 `0.0.0.0/0` 端口。
@@ -203,7 +206,7 @@
 | **09** | **翠竹林风（新增）** | `Nordic Sage` | 京都翠竹宣纸质感、翡翠叶脉线条与雪松温润配色 |
 | **10** | **深海潮汐（新增）** | `Abyssal Tide` | 马里亚纳渊蓝、声呐波纹动效与高可读生物荧光青 |
 | **11** | **樱雾和纸** | `Washi Sakura` | 京都越前和纸肌理、月影樱瓣深色主视觉与金箔漆器点缀 |
-| **12** | **Shadcn UI（新增）** | `Neutral Zinc` | 经典 Shadcn/ui Neutral/Zinc 中性灰阶、1px 精细边框、Lucide 线性图标与双环焦点交互 |
+| **12** | **Shadcn UI（社区 PR #2 · [`@AiLi1337`](https://github.com/AiLi1337)）** | `Neutral Zinc` | 经典 Shadcn/ui Neutral/Zinc 中性灰阶、1px 精细边框、Lucide 线性图标与双环焦点交互 |
 
 ---
 
@@ -216,6 +219,8 @@
 | **4 步向导无损更换 EIP** | 先读取云端 **12 项配置**（`BGP`/`BGP_PRO` 线路、计费方式、独立基准带宽、资源组、删除保护、共享带宽包 `CommonBandwidthPackage`）生成签名核对单；新 EIP 绑定后自动加入原共享带宽包并同步全部关联 DNS；支持 **先保留旧 IP（可一键无损回退或确认后释放）** 与 **换完立即释放**，断点可续。 |
 | **联合换班 & 整点流量均衡** | **联合换班（Shift）**：支持一日一轮 `00:00–24:00` 时刻表、一月一轮 `1–31` 日排班（可叠加每日运行窗）与固定小时轮换，支持一键平摊、空档期全组停机待命、连续 3 次且超 180 秒启动卡死自动顺延接替。<br>**流量均衡（Balance）**：支持 `1/3/6/12/24` 小时整点网格评估、「立即均衡」及每成员下班策略（`keep` 只停不拉 / `stop` 自动停机），启停过渡期每 10 秒快轮询收敛。 |
 | **单机保活 & 运行窗口** | 按单台实例独立设置每日时间窗口（支持 `24:00` 与跨零点如 `20:00–06:00`）和每月日期窗口（`1–31` 日，小月自动对齐月末）的交集运行；窗口外静默停机不误报异常告警，入编排组自动让位防互搏。 |
+| **实例本地标注 & 多号分组提效** | 支持 **实例本地改名（免云端写权限、不被同步覆盖）**、8 色视觉色标、最多 8 个自定义标签、运维便签与 **批量打标签/设色标**；全局展示彩色 **账号胶囊（点击直达筛选）** 与 **按账号一键分组**，支持 **一键复制 `ssh root@IP`**，以及账号 / DNS 记录 / 编排组用途备注（打码自动隐藏）。 |
+| **复合条件轮换（或 OR / 并 AND）** | 自由组合 **流量红线 N GB / 连续值班 N 天（天/小时无缝换算，≤ 744h）/ 单号月费红线**，支持 **「满足任一即省钱停机轮换（或 OR）」** 与 **「全部同时满足才轮换（并 AND）」**，全员达月度红线可选全组省钱停机或保余量最充裕节点，内置向导第 5 场景模板。 |
 | **月费预算接力 & 一键向导** | 多号月费预算接力（`budget` 模式）与 4 步一键轮换向导（100% 不修改既有老编排组）：支持国际站 `0.50 USD` 参考线接力控费（`relay`）与多号费用均摊（`equalize`）、同阿里云主账号账单去重、在途未出账估算、官方截尾抹零（`RoundDownDiscount`）与产品构成展示、全员达红线停机/保业务兜底、次月 1 日自动重置，以及总池剩余流量与覆盖天数预测。 |
 | **周期探活 & 隐形扣费体检** | **周期性业务探活（TCP/HTTP/HTTPS）**：自定义端口 / 路径、延迟追踪与连续失败自动告警或故障转移（内置公网 IPv4 SSRF 防护）。<br>**隐形扣费体检与安全清理**：一键扫描闲置未绑定 EIP、未挂载云盘、超期孤儿快照及普通停机仍计费（`KeepCharging`）实例，清理前强制校验地域、删除保护与换 IP 保留锁。 |
 | **显式多域名 DNS 绑定 & DoH 核验** | 支持 **Cloudflare / 阿里云 DNS / 腾讯云 DNSPod / 华为云 DNS**（含只读一键连通性验证）；多条子域名或根域名 `@` 可绑定至任意单机或编排组，支持拖拽排序、**一键单点复制域名与解析 IP**（隐私打码模式自动拦截复制）及 **AliDNS + Cloudflare DoH 双通道生效核验**；停机、空档或换 IP 过渡期间自动保持原有效解析，绝不写入空记录。 |
@@ -539,7 +544,7 @@ curl -fsS http://127.0.0.1:43211/readyz
 go vet ./...
 go test -race -count=1 ./...
 
-# 前端逻辑、12 套主题视觉合约、全局小埋图标与隐私遮罩单测（118 项全量通过）
+# 前端逻辑、12 套主题视觉合约、全局小埋图标与隐私遮罩单测（119 项全量通过）
 node --test tests/*.cjs
 
 # 多视口无头浏览器隐私泄露与响应式布局测试（需安装 playwright-core 与本地 Chrome）
@@ -559,6 +564,7 @@ node tests/browser/privacy.cjs
 | [`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor)（`main`） | **青柠**（NodeSeek `@qning` / [`@wang4386`](https://github.com/wang4386)）、[`@xiamiyu123`](https://github.com/xiamiyu123)、[`@260yinpan`](https://github.com/260yinpan)、[`@GGBondHere`](https://github.com/GGBondHere)、[`@imengying`](https://github.com/imengying)、[`@kfqkfy`](https://github.com/kfqkfy) | MIT | 初代单机 Go + SQLite 阿里云 CDT 流量监控与 ECS 自动化控制底座（NodeSeek 站内首个 CDT 面板），奠定同账号流量池共享去重、`KeepCharging`/`StopCharging` 停机策略、CNY/USD 账单余额缓存、分级 API Key、WebDAV/S3 加密备份与多渠道通知基础架构 |
 | [`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller)（`main`） | [`@Kori1c`](https://github.com/Kori1c)、[`@xixi-zhao`](https://github.com/xixi-zhao) | MIT | 基于 `wang4386/CDT-Monitor` 演进扩展 CMS + CDT 双口径校验、ECS 实例向导创建与托管 EIP 更换、Passkey 登录、费用明细六位精度对齐、日志交互动效与一键晶砂隐私打码设计 |
 | [`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management)（`main`） | [`@BeacherZ`](https://github.com/BeacherZ)、[`@PyGuy2`](https://github.com/PyGuy2) | MIT | 4 步向导无损更换 EIP（含共享带宽包入组与旧 IP 保留回退）、联合换班（`0–24h` 时刻表 / `1–31` 日轮值 / 空档停机 / 启动故障顺延）、整点流量均衡、单机保活运行窗口、显式多域名 DNS 绑定、`vnStat` 分钟级探针校准与独立 Bark 推送方案 |
+| 社区 PR #2 主题贡献 | [`@AiLi1337`](https://github.com/AiLi1337) | MIT | 贡献第 12 套 **Shadcn UI（Neutral Zinc）** 主题配色体系、1px 边框规范与双环焦点交互设计 |
 
 ### 2. 内置与引用的第三方开源库署名
 
