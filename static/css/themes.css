@@ -180,6 +180,109 @@ details.pool-detail > summary::-webkit-details-marker { display: none; }
 details.pool-detail > summary::before { content: "▸"; font-size: 12px; color: var(--ink-muted); transition: transform .18s ease; }
 details.pool-detail[open] > summary::before { transform: rotate(90deg); }
 
+/* Deterministic fixed-track grids for quick 标注 / SSH / 改名/色标 actions across all 12 themes.
+   Zero `auto` tracks guarantees .fleet-head/.book-header align pixel-for-pixel with data rows
+   and never shift horizontally when toggling Privacy Mode. */
+.book-identity small.acct-note-line { font-family: inherit; }
+@media (min-width: 1181px) {
+  .overview .fleet-grid {
+    --cols: minmax(0, 1fr) 84px 84px 124px 82px 90px 152px 172px;
+  }
+  .screen-instances .fleet-grid {
+    --cols: minmax(0, 1fr) 76px 80px 118px 74px 82px 144px 214px;
+  }
+  .screen-instances .fleet-row { column-gap: 10px; }
+  .screen-instances .fleet-row .actions-cell { gap: 6px; }
+  .account-book .book-row {
+    grid-template-columns: minmax(0, 1.15fr) 118px minmax(168px, 1fr) 92px 96px 290px;
+    gap: 14px;
+  }
+  .account-book .book-actions { gap: 6px; }
+  .account-book .book-actions .btn { white-space: nowrap; }
+}
+@media (min-width: 1001px) and (max-width: 1180px) {
+  .overview .fleet-grid {
+    --cols: minmax(0, 1fr) 68px 76px 110px 72px 78px 128px 148px;
+  }
+  .screen-instances .fleet-grid {
+    --cols: minmax(0, 1fr) 64px 74px 108px 68px 74px 122px 184px;
+  }
+  .overview .fleet-row .actions-cell,
+  .screen-instances .fleet-row .actions-cell { gap: 5px; }
+  .overview .fleet-row .actions-cell .sticker,
+  .screen-instances .fleet-row .actions-cell .sticker { width: 14px; height: 14px; }
+  .account-book .book-row {
+    grid-template-columns: minmax(0, 1.15fr) 106px minmax(144px, 1fr) 82px 86px 244px;
+    gap: 8px;
+    padding-inline: 12px;
+  }
+  .account-book .book-actions { gap: 4px; }
+  .account-book .book-actions .btn { min-width: 0; padding: 3px 6px; font-size: 12px; gap: 3px; white-space: nowrap; }
+  .account-book .book-actions .btn .sticker { width: 14px; height: 14px; }
+  .account-book .book-options { width: 28px; height: 28px; line-height: 26px; }
+}
+@media (min-width: 791px) and (max-width: 1000px) {
+  .overview .fleet-grid {
+    --cols: minmax(0, 1fr) 58px 66px 96px 62px 68px 108px 92px;
+  }
+  .screen-instances .fleet-grid {
+    --cols: minmax(0, 1fr) 56px 64px 94px 60px 66px 102px 124px;
+  }
+  .overview .fleet-row .actions-cell,
+  .screen-instances .fleet-row .actions-cell { gap: 5px; }
+  .account-book .book-row {
+    grid-template-columns: minmax(0, 1.1fr) 94px minmax(126px, 1fr) 74px 76px 176px;
+    gap: 7px;
+    padding-inline: 11px;
+  }
+  .account-book .book-region-meta { gap: 4px; font-size: 11px; }
+  .account-book .acct-count-chip { padding: 1px 5px; font-size: 10.5px; }
+  .account-book .book-actions { gap: 3px; }
+  .account-book .book-actions .btn { min-width: 0; padding: 3px 5px; font-size: 11.5px; white-space: nowrap; }
+  .account-book .book-actions .btn > .sticker { display: none; }
+  .account-book .book-options { width: 26px; height: 26px; line-height: 24px; }
+}
+/* Tech theme keeps a 220px left command rail >=1200px; apply compact deterministic tracks up to 1400px */
+@media (min-width: 1200px) and (max-width: 1400px) {
+  :root[data-style="tech"] .overview .fleet-grid {
+    --cols: minmax(0, 1fr) 68px 76px 110px 72px 78px 128px 148px;
+  }
+  :root[data-style="tech"] .screen-instances .fleet-grid {
+    --cols: minmax(0, 1fr) 64px 74px 108px 68px 74px 122px 186px;
+  }
+  :root[data-style="tech"] .overview .fleet-row,
+  :root[data-style="tech"] .screen-instances .fleet-row {
+    padding-inline: 13px;
+    column-gap: 8px;
+    font-size: 13px;
+  }
+  :root[data-style="tech"] .overview .fleet-row .actions-cell,
+  :root[data-style="tech"] .screen-instances .fleet-row .actions-cell { gap: 5px; }
+  :root[data-style="tech"] .overview .fleet-row .actions-cell .link,
+  :root[data-style="tech"] .screen-instances .fleet-row .actions-cell .link { font-size: 12px; gap: 2px; }
+  :root[data-style="tech"] .overview .fleet-row .actions-cell .sticker,
+  :root[data-style="tech"] .screen-instances .fleet-row .actions-cell .sticker { width: 13px; height: 13px; }
+  :root[data-style="tech"] .account-book .book-row {
+    grid-template-columns: minmax(0, 1.15fr) 106px minmax(144px, 1fr) 82px 86px 248px;
+    gap: 8px;
+    padding-inline: 12px;
+  }
+  :root[data-style="tech"] .account-book .book-identity .ordinal { display: none; }
+  :root[data-style="tech"] .account-book .book-actions { gap: 4px; }
+  :root[data-style="tech"] .account-book .book-actions .btn { min-width: 0; padding: 3px 6px; font-size: 12px; gap: 3px; white-space: nowrap; }
+  :root[data-style="tech"] .account-book .book-actions .btn .sticker { width: 14px; height: 14px; }
+  :root[data-style="tech"] .account-book .book-options { width: 28px; height: 28px; line-height: 26px; }
+}
+@media (max-width: 790px) {
+  .overview .fleet-row .actions-cell,
+  .screen-instances .fleet-row .actions-cell {
+    flex-wrap: wrap; justify-content: flex-end; gap: 4px 8px;
+  }
+  .account-book .book-actions {
+    flex-wrap: wrap; justify-content: flex-end; gap: 3px 5px;
+  }
+}
+
 @media (max-width: 980px) {
   .style-trigger-label, .style-trigger-caret { display: none; }
   .tool.style-trigger { padding: 0; width: 34px; min-width: 32px; justify-content: center; }
@@ -326,7 +429,17 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
 :where([data-style]:not([data-style="classic"])) .online-count,
 :where([data-style]:not([data-style="classic"])) .owner-chip,
 :where([data-style]:not([data-style="classic"])) .domain-chip,
+:where([data-style]:not([data-style="classic"])) .acct-pill,
+:where([data-style]:not([data-style="classic"])) .user-tag,
+:where([data-style]:not([data-style="classic"])) .note-badge,
+:where([data-style]:not([data-style="classic"])) .acct-count-chip,
+:where([data-style]:not([data-style="classic"])) .tag-filter-chip,
+:where([data-style]:not([data-style="classic"])) .tag-preset-chip,
+:where([data-style]:not([data-style="classic"])) .tag-pill-removable,
+:where([data-style]:not([data-style="classic"])) .color-swatch-btn,
 :where([data-style]:not([data-style="classic"])) .ordinal { border-radius: var(--r-tag); }
+:where([data-style]:not([data-style="classic"])) :is(.acct-group-card, .composite-rule-box) { border-radius: var(--r-card); border-width: var(--bw); }
+:where([data-style]:not([data-style="classic"])) :is(.composite-cond-card, .composite-summary-box, .inst-note-preview) { border-radius: var(--r-ctrl); border-width: var(--bw); }
 :where([data-style]:not([data-style="classic"])) .auth-stage { justify-content: center; padding: clamp(24px, 5vh, 48px) clamp(20px, 8vw, 108px); }
 :where([data-style]:not([data-style="classic"])) .auth-showcase { width: min(404px, 100%); }
 
@@ -1687,6 +1800,56 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
 :root[data-style="shadcn"] .wizard-scenario-card:hover { background: var(--stripe); border-color: var(--sh-border-hover); }
 :root[data-style="shadcn"] .wizard-scenario-card.active {
   background: var(--sub); border-color: var(--button); box-shadow: 0 0 0 1px var(--button);
+}
+:root[data-style="shadcn"] .acct-pill {
+  background: var(--panel); border: 1px solid var(--border); color: var(--sh-muted-fg);
+}
+:root[data-style="shadcn"] button.acct-pill:hover {
+  background: var(--sub); border-color: var(--sh-border-hover); color: var(--ink);
+}
+:root[data-style="shadcn"] .user-tag {
+  background: var(--sub); border: 1px solid var(--border); color: var(--ink);
+}
+:root[data-style="shadcn"] .tag-filter-bar {
+  background: var(--stripe); border-top: 1px solid var(--border);
+}
+:root[data-style="shadcn"] .tag-filter-chip,
+:root[data-style="shadcn"] .tag-preset-chip,
+:root[data-style="shadcn"] .color-swatch-btn {
+  background: var(--panel); border: 1px solid var(--border); color: var(--ink-muted);
+}
+:root[data-style="shadcn"] :is(.tag-filter-chip, .tag-preset-chip, .color-swatch-btn):hover {
+  background: var(--sh-hover); border-color: var(--sh-border-hover); color: var(--ink);
+}
+:root[data-style="shadcn"] :is(.tag-filter-chip, .tag-preset-chip, .color-swatch-btn).active {
+  background: var(--button); border-color: var(--button); color: var(--button-ink); box-shadow: none;
+}
+:root[data-style="shadcn"] .tag-pill-removable {
+  background: var(--sub); border: 1px solid var(--border); color: var(--ink);
+}
+:root[data-style="shadcn"] .acct-count-chip {
+  background: var(--sub); border: 1px solid var(--border); color: var(--ink);
+}
+:root[data-style="shadcn"] .acct-count-chip:hover {
+  background: var(--sh-secondary-hover); border-color: var(--sh-border-hover);
+}
+:root[data-style="shadcn"] .acct-group-card {
+  background: var(--panel); border: 1px solid var(--border); box-shadow: var(--shadow);
+}
+:root[data-style="shadcn"] .acct-group-head {
+  background: var(--stripe); border-bottom: 1px solid var(--border);
+}
+:root[data-style="shadcn"] .composite-rule-box {
+  background: var(--stripe); border: 1px solid var(--border);
+}
+:root[data-style="shadcn"] .composite-cond-card {
+  background: var(--panel); border: 1px solid var(--border);
+}
+:root[data-style="shadcn"] .composite-cond-card.active {
+  border-color: var(--sh-border-hover); box-shadow: var(--shadow);
+}
+:root[data-style="shadcn"] .composite-summary-box {
+  background: var(--panel); border: 1px dashed var(--sh-border-hover); color: var(--ink);
 }
 
 /* Theme Studio popover, Login pill grid & Settings gallery under shadcn */

@@ -100,3 +100,174 @@ test('every Vue template handler and v-model root is exported by app.js setup()'
     assert.ok(exported.has(rootIdent), `v-model root ${rootIdent} is not returned by app.js setup()`);
   }
 });
+
+test('Track 3: labeling, account distinction, quick ops, composite OR/AND rotation & privacy guards', () => {
+  const vm = require('node:vm');
+  const appCss = fs.readFileSync(path.join(root, 'static/css/app.css'), 'utf8');
+  const themesCss = fs.readFileSync(path.join(root, 'static/css/themes.css'), 'utf8');
+
+  // 1. Asset cache-busters bumped cleanly
+  assert.ok(tpl.includes('static/css/app.css?v=__ASSET_VERSION__-cost7'), 'app.css cache-buster bumped');
+  assert.ok(tpl.includes('static/css/themes.css?v=__ASSET_VERSION__-themes11'), 'themes.css cache-buster bumped');
+  assert.ok(tpl.includes('static/js/app.js?v=__ASSET_VERSION__-themes7'), 'app.js cache-buster bumped');
+
+  // 2. New labeling & account quick-ops endpoints wired
+  assert.ok(appJs.includes("postJSON('save_instance_label'"), 'save_instance_label endpoint wired');
+  assert.ok(appJs.includes("postJSON('batch_label_instances'"), 'batch_label_instances endpoint wired');
+  assert.ok(appJs.includes("postJSON('save_account_group_label'"), 'save_account_group_label endpoint wired');
+
+  // 3. Universal helpers, modals, filters & account grouping wired
+  for (const sym of [
+    'COLOR_TAGS', 'QUICK_TAG_PRESETS', 'instDisplayName', 'instAccountLabel',
+    'instAccountSite', 'instAccountColor', 'instOptionLabel', 'protectedLabel',
+    'instanceAccountFilter', 'instanceTagFilter', 'instanceGroupByAccount',
+    'labelModal', 'batchLabelModal', 'accountLabelModal'
+  ]) {
+    assert.ok(appJs.includes(sym), `app.js must define ${sym}`);
+  }
+  assert.ok(tpl.includes('labelModal.open'), 'labelModal rendered in template.html');
+  assert.ok(tpl.includes('batchLabelModal.open'), 'batchLabelModal rendered in template.html');
+  assert.ok(tpl.includes('accountLabelModal.open'), 'accountLabelModal rendered in template.html');
+  assert.ok(tpl.includes('openLabelModal('), 'quick 标注 button present');
+  assert.ok(tpl.includes('openAccountLabelModal('), 'quick 改名/色标 button present');
+  assert.ok(tpl.includes('jumpToAccountInstances('), 'clickable account pill & count jump present');
+  assert.ok(tpl.includes('toggleGroupByAccount'), 'group-by-account toggle present');
+  assert.ok(tpl.includes('dnsForm.note'), 'DNS record note input present');
+  assert.ok(tpl.includes('rotationModal.form.note'), 'Rotation group note input present');
+
+  // 4. Composite OR/AND rotation UI & 5th wizard scenario wired
+  assert.ok(appJs.includes("id: 'composite_or_and'"), '5th wizard scenario composite_or_and defined');
+  assert.ok(appJs.includes("rg.mode === 'budget' || rg.mode === 'composite'"), 'composite evaluation calls budget_rotation_group');
+  assert.ok(tpl.includes('<option value="composite">'), 'composite option present in selectors');
+  assert.ok(tpl.includes('composite-rule-box'), 'composite condition builder present in template.html');
+  assert.ok(tpl.includes('compositeRuleSummary'), 'live composite rule summary present');
+
+  // 5. Privacy mask safety invariants
+  assert.match(appJs, /protectedName\s*=\s*i\s*=>[\s\S]*?if\s*\(\s*i\.customName\s*\)\s*return\s+true/, 'protectedName must mask customName in privacy mode');
+  assert.match(appJs, /instAccountLabel\s*=\s*\(inst\)\s*=>[\s\S]*?if\s*\(\s*privacy\.value\s*\)\s*return\s+`账号 #\$\{accountIndexOf\(inst\)\}`/, 'instAccountLabel must mask account remark as 账号 #N in privacy mode');
+  assert.ok(tpl.includes('v-if="!privacy && rec.note"'), 'DNS note must be hidden in privacy mode');
+  assert.ok(tpl.includes('v-if="!privacy && rg.plan?.note"'), 'Rotation group note must be hidden in privacy mode');
+  assert.ok(tpl.includes('v-if="!privacy && acc.note"'), 'Account note must be hidden in privacy mode');
+
+  // 6. CSS 12-theme compatibility, deterministic fixed tracks & Shadcn UI polish
+  for (const cls of ['.acct-pill', '.color-dot', '.user-tag', '.inst-sub-meta', '.orig-name-sub', '.acct-group-head', '.color-swatch-row', '.tag-filter-bar', '.composite-rule-box']) {
+    assert.ok(appCss.includes(cls), `app.css must style ${cls}`);
+  }
+  assert.ok(appCss.includes('.book-identity small.acct-note-line{font-family:inherit}'), 'app.css must give .acct-note-line higher specificity than .book-identity small');
+  assert.ok(themesCss.includes('.book-identity small.acct-note-line { font-family: inherit; }'), 'themes.css must preserve sans font-family for .acct-note-line');
+  assert.ok(themesCss.includes(':root[data-style="shadcn"] .acct-pill'), 'themes.css must polish new components for shadcn');
+  assert.ok(themesCss.includes(':root[data-style="shadcn"] .composite-rule-box'), 'themes.css must polish composite builder for shadcn');
+  assert.doesNotMatch(themesCss, /minmax\([^)]*auto\)/, 'themes.css must NOT use minmax(..., auto) on .fleet-row or .book-row');
+  assert.ok(themesCss.includes('@media (min-width: 1001px) and (max-width: 1180px)'), 'themes.css must split 1001-1180px breakpoint');
+  assert.ok(themesCss.includes('@media (min-width: 791px) and (max-width: 1000px)'), 'themes.css must split 791-1000px breakpoint');
+  assert.ok(themesCss.includes('@media (min-width: 1200px) and (max-width: 1400px)'), 'themes.css must scope compact tracks for tech 220px sidebar up to 1400px');
+
+  // 7. All 8 audit fixes + .orig-name-sub visual polish verified
+  // Fix #1: runWizardPreflight sends mode + composite params; selectWizardScenario resets preflight.
+  const preflightMatch = appJs.match(/const runWizardPreflight = async[\s\S]*?^\s{6}\};/m);
+  assert.ok(preflightMatch, 'runWizardPreflight should exist');
+  for (const field of ['mode: f.mode', 'triggerLogic', 'triggerTrafficGb', 'triggerDurationHours', 'triggerBudgetLimit', 'compositeExhaustedAction']) {
+    assert.ok(preflightMatch[0].includes(field), `runWizardPreflight must include ${field}`);
+  }
+  const selectScenarioMatch = appJs.match(/const selectWizardScenario = [\s\S]*?^\s{6}\};/m);
+  assert.ok(selectScenarioMatch && selectScenarioMatch[0].includes('wizardModal.preflight = null;'), 'selectWizardScenario must reset wizardModal.preflight');
+
+  // Fix #2 visual polish: .orig-name-sub sits on its own subtle line below .server-title-row (not inline next to .name).
+  assert.ok(tpl.includes('class="orig-name-sub mono"'), 'Instances table must render .orig-name-sub on its own line');
+  const titleRows = [...tpl.matchAll(/<div class="server-title-row">[\s\S]*?<\/div>/g)];
+  assert.ok(titleRows.length >= 2, 'expected server-title-row blocks in grouped and main tables');
+  for (const m of titleRows) {
+    assert.ok(!m[0].includes('orig-cloud-name') && !m[0].includes('orig-name-sub'), '.server-title-row must not share horizontal space with orig-cloud-name or orig-name-sub');
+  }
+
+  // Fix #3: execute real durationToHours, unpackDurationHours & onDurationUnitSwitch helpers via vm.
+  const durSnippetMatch = appJs.match(/const durationToHours = [\s\S]*?const buildCompositeRuleSummary =/);
+  assert.ok(durSnippetMatch, 'duration helper block must exist in app.js');
+  const durCode = durSnippetMatch[0].replace(/const buildCompositeRuleSummary =$/, '')
+    + '\nmodule.exports = { durationToHours, unpackDurationHours, onDurationUnitSwitch };';
+  const durSandbox = { module: { exports: {} }, rotationModal: { form: {} }, wizardModal: { form: {} } };
+  vm.runInNewContext(durCode, durSandbox);
+  const { durationToHours, unpackDurationHours, onDurationUnitSwitch } = durSandbox.module.exports;
+
+  // hour -> day must NOT clamp to 0.5; 6h -> 0.25d, 1h -> 0.05d floor, 12h -> 0.5d
+  const formA = { triggerDurationUnit: 'hour', triggerDurationValue: 6 };
+  onDurationUnitSwitch(formA, 'day');
+  assert.equal(formA.triggerDurationUnit, 'day');
+  assert.equal(formA.triggerDurationValue, 0.25);
+  onDurationUnitSwitch(formA, 'hour');
+  assert.equal(formA.triggerDurationUnit, 'hour');
+  assert.equal(formA.triggerDurationValue, 6);
+
+  const formB = { triggerDurationUnit: 'hour', triggerDurationValue: 1 };
+  onDurationUnitSwitch(formB, 'day');
+  assert.equal(formB.triggerDurationValue, 0.05);
+
+  const formC = { triggerDurationUnit: 'day', triggerDurationValue: 1.5 };
+  onDurationUnitSwitch(formC, 'hour');
+  assert.equal(formC.triggerDurationValue, 36);
+  onDurationUnitSwitch(formC, 'day');
+  assert.equal(formC.triggerDurationValue, 1.5);
+
+  // unpackDurationHours preserves half-day multiples (12h -> 0.5 day, 36h -> 1.5 day, 744h -> 31 day)
+  assert.deepEqual({ ...unpackDurationHours(12) }, { enabled: true, value: 0.5, unit: 'day' });
+  assert.deepEqual({ ...unpackDurationHours(36) }, { enabled: true, value: 1.5, unit: 'day' });
+  assert.deepEqual({ ...unpackDurationHours(72) }, { enabled: true, value: 3, unit: 'day' });
+  assert.deepEqual({ ...unpackDurationHours(744) }, { enabled: true, value: 31, unit: 'day' });
+  assert.deepEqual({ ...unpackDurationHours(6) }, { enabled: true, value: 6, unit: 'hour' });
+  assert.deepEqual({ ...unpackDurationHours(18) }, { enabled: true, value: 18, unit: 'hour' });
+  assert.equal(durationToHours(31, 'day'), 744);
+
+  // template duration inputs use min="0.05", step="any", dynamic :max="... ? 31 : 744"
+  assert.ok(tpl.includes('min="0.05" step="any" :max="rotationModal.form.triggerDurationUnit === \'day\' ? 31 : 744"'), 'rotationModal duration input must use dynamic 31/744 max & step=any');
+  assert.ok(tpl.includes('min="0.05" step="any" :max="wizardModal.form.triggerDurationUnit === \'day\' ? 31 : 744"'), 'wizardModal duration input must use dynamic 31/744 max & step=any');
+
+  // saveRotationGroup, wizardNextStep, submitRotationWizard validate duration in [1/60, 744]
+  const saveRotMatch = appJs.match(/const saveRotationGroup = async[\s\S]*?^\s{6}\};/m);
+  assert.ok(saveRotMatch && saveRotMatch[0].includes('1 / 60') && saveRotMatch[0].includes('<= 744'), 'saveRotationGroup must validate duration [1/60, 744]');
+  const wizNextMatch = appJs.match(/const wizardNextStep = async[\s\S]*?^\s{6}\};/m);
+  assert.ok(wizNextMatch && wizNextMatch[0].includes('1 / 60') && wizNextMatch[0].includes('<= 744'), 'wizardNextStep Step 3 must validate duration [1/60, 744]');
+
+  // Fix #4: composite exhausted phase badge
+  assert.ok(tpl.includes("((rg.phase==='budget_exhausted' && rg.mode==='composite') || rg.phase==='composite_exhausted') ? '全员达月度红线'"), 'composite budget_exhausted must display 全员达月度红线');
+
+  // Fix #5: handleLogoutLocal full cleanup
+  const logoutMatch = appJs.match(/const handleLogoutLocal = \(\) => \{[\s\S]*?^\s{6}\};/m);
+  assert.ok(logoutMatch, 'handleLogoutLocal should exist');
+  for (const token of [
+    'labelModal.inst = null', 'Object.assign(labelModal.form', 'Object.assign(batchLabelModal',
+    'Object.assign(accountLabelModal.form', 'cancelEditDNSRecord()', 'wizardModal.preflight = null',
+    "wizardModal.form.note = ''", "rotationModal.form.note = ''",
+    "instanceSearch.value = ''", "instanceFilter.value = 'all'", "instanceOwnerFilter.value = 'all'",
+    "instanceAccountFilter.value = 'all'", "instanceTagFilter.value = ''"
+  ]) {
+    assert.ok(logoutMatch[0].includes(token), `handleLogoutLocal must reset ${token}`);
+  }
+
+  // Fix #6: Enter-key re-entrancy guards
+  assert.match(appJs, /const saveInstanceLabel = async \(\) => \{\s*if \(labelModal\.busy\) return;/, 'saveInstanceLabel must guard labelModal.busy');
+  assert.match(appJs, /const saveBatchLabel = async \(\) => \{\s*if \(batchLabelModal\.busy\) return;/, 'saveBatchLabel must guard batchLabelModal.busy');
+  assert.match(appJs, /const saveAccountGroupLabel = async \(\) => \{\s*if \(accountLabelModal\.busy\) return;/, 'saveAccountGroupLabel must guard accountLabelModal.busy');
+
+  // Fix #7: saveAccountGroupLabel clears child instance accountRemark & remark cleanly
+  const saveAccLabelMatch = appJs.match(/const saveAccountGroupLabel = async[\s\S]*?^\s{6}\};/m);
+  assert.ok(saveAccLabelMatch && saveAccLabelMatch[0].includes('inst.accountRemark = nextRemark;') && saveAccLabelMatch[0].includes('inst.remark = nextRemark;'), 'saveAccountGroupLabel must update both inst.accountRemark and inst.remark cleanly on empty clear');
+
+  // 8. Vue 3 template compiles cleanly with zero syntax/directive errors
+  const start = tpl.indexOf('<div id="app"');
+  const end = tpl.lastIndexOf('<script src=');
+  const appHtml = tpl.slice(start, end);
+  const vueSrc = fs.readFileSync(path.join(root, 'static/vue.global.prod.js'), 'utf8');
+  const mockEl = () => ({ style: {}, setAttribute() {}, getAttribute() { return ''; }, innerHTML: '', textContent: '', children: [{}] });
+  const ctx = {
+    console, window: {}, self: {},
+    document: { createElement: mockEl, createElementNS: mockEl, createTextNode: mockEl, createComment: mockEl, querySelector: () => null },
+    navigator: { userAgent: '' }, SVGElement: function () {}, Element: function () {}
+  };
+  ctx.globalThis = ctx;
+  vm.runInNewContext(vueSrc, ctx);
+  const Vue = ctx.Vue || ctx.window.Vue;
+  const compileErrors = [];
+  const fn = Vue.compile(appHtml, { decodeEntities: (s) => s, onError: (e) => compileErrors.push(e) });
+  assert.equal(compileErrors.length, 0, `Vue.compile errors: ${compileErrors.map((e) => e.message).join('; ')}`);
+  assert.equal(typeof fn, 'function');
+});

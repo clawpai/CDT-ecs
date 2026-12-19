@@ -47,6 +47,9 @@ test('all 12 themes have local metadata-clean compressed assets and distinct pal
     assert.ok(themesCss.includes(`[data-style="${id}"]`), `missing CSS rules for [data-style="${id}"]`);
   }
   assert.ok(themesCss.includes('[data-style="shadcn"][data-theme="dark"]'), 'missing dark-mode CSS rules for [data-style="shadcn"]');
+  assert.doesNotMatch(themesCss, /minmax\([^)]*auto\)/, 'themes.css must use deterministic fixed tracks instead of minmax(..., auto)');
+  assert.ok(themesCss.includes(':root[data-style="tech"] .account-book .book-row'), 'tech theme must scope compact book-row tracks for its 220px sidebar');
+  assert.ok(themesCss.includes(':root[data-style="tech"] .screen-instances .fleet-grid'), 'tech theme must scope compact fleet-grid tracks for its 220px sidebar');
 });
 
 test('all 11 custom themes render completely distinct non-Umaru vector icon sets', () => {

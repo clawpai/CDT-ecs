@@ -288,6 +288,8 @@ func (s *Store) migrate() error {
 		{"accounts", "balance_alerted_at", "INTEGER DEFAULT 0"}, {"accounts", "budget_alerted_at", "INTEGER DEFAULT 0"},
 		{"accounts", "preferred_stop_mode", "TEXT DEFAULT ''"}, {"accounts", "sort_order", "INTEGER DEFAULT 0"},
 		{"accounts", "expired_time", "TEXT DEFAULT ''"}, {"accounts", "auto_release_time", "TEXT DEFAULT ''"}, {"accounts", "deletion_protection", "INTEGER DEFAULT 0"},
+		{"accounts", "custom_name", "TEXT DEFAULT ''"}, {"accounts", "custom_tags", "TEXT DEFAULT ''"}, {"accounts", "custom_note", "TEXT DEFAULT ''"}, {"accounts", "color_tag", "TEXT DEFAULT ''"},
+		{"dns_records", "note", "TEXT DEFAULT ''"},
 		{"traffic_probes", "net_mode", "TEXT DEFAULT 'eip'"}, {"traffic_probes", "peak_bytes", "REAL DEFAULT 0"},
 		{"traffic_probes", "offline_alerted_at", "INTEGER DEFAULT 0"},
 		{"traffic_probes", "cpu_pct", "REAL DEFAULT -1"}, {"traffic_probes", "mem_pct", "REAL DEFAULT -1"},
@@ -1103,7 +1105,8 @@ const accountSelectColumns = `id,
 		COALESCE(soft_breaker_state,''),COALESCE(soft_breaker_meta,''),COALESCE(balance_alerted_at,0),COALESCE(budget_alerted_at,0),
 		COALESCE(last_seen_at,0),COALESCE(missing_count,0),COALESCE(missing_since,0),COALESCE(cloud_presence,'present'),COALESCE(is_deleted,0),
 		COALESCE(preferred_stop_mode,''),COALESCE(sort_order,0),
-		COALESCE(expired_time,''),COALESCE(auto_release_time,''),COALESCE(deletion_protection,0)`
+		COALESCE(expired_time,''),COALESCE(auto_release_time,''),COALESCE(deletion_protection,0),
+		COALESCE(custom_name,''),COALESCE(custom_tags,''),COALESCE(custom_note,''),COALESCE(color_tag,'')`
 
 func (s *Store) scanAccount(scanner interface{ Scan(...any) error }) (app.Account, error) {
 	var a app.Account
@@ -1123,6 +1126,7 @@ func (s *Store) scanAccount(scanner interface{ Scan(...any) error }) (app.Accoun
 		&a.LastSeenAt, &a.MissingCount, &a.MissingSince, &a.CloudPresence, &a.IsDeleted,
 		&a.PreferredStopMode, &a.SortOrder,
 		&a.ExpiredTime, &a.AutoReleaseTime, &flags[8],
+		&a.CustomName, &a.CustomTags, &a.CustomNote, &a.ColorTag,
 	)
 	if err != nil {
 		return a, err
@@ -1236,6 +1240,160 @@ func (s *Store) UpdateAutoReleaseTime(id int64, iso string) error {
 		iso, time.Now().Unix(), id)
 	return err
 }
+
+// UpdateInstanceLabel persists local panel metadata (custom alias, tags, note,
+// and color token) without touching cloud-synced runtime fields.
+func (s *Store) UpdateInstanceLabel(id int64, customName, customTags, customNote, colorTag string) error {
+	if id <= 0 {
+		return fmt.Errorf("无效的实例 ID")
+	}
+	customName = app.TruncateRunes(customName, 60)
+	customTags = app.JoinTags(app.SplitTags(customTags))
+	customNote = app.TruncateRunes(customNote, 300)
+	colorTag = app.NormalizeColorTag(colorTag)
+	res, err := s.DB.Exec(`UPDATE accounts SET custom_name=?,custom_tags=?,custom_note=?,color_tag=?,updated_at=? WHERE id=? AND is_deleted=0`,
+		customName, customTags, customNote, colorTag, time.Now().Unix(), id)
+	if err != nil {
+		return err
+	}
+	if n, rErr := res.RowsAffected(); rErr == nil && n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// BatchUpdateInstanceLabels applies a bulk tag or color operation across
+// multiple active instances atomically inside one SQLite transaction.
+func (s *Store) BatchUpdateInstanceLabels(ids []int64, mode string, tags []string, colorTag string) (int, error) {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	switch mode {
+	case "add_tags", "set_tags", "clear_tags", "set_color":
+	default:
+		return 0, fmt.Errorf("无效的批量标识操作模式: %s", mode)
+	}
+	uniqueIDs := make([]int64, 0, len(ids))
+	seen := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	if len(uniqueIDs) == 0 {
+		return 0, fmt.Errorf("请至少选择一个有效实例")
+	}
+	normalizedTags := app.SplitTags(strings.Join(tags, ","))
+	joinedTags := strings.Join(normalizedTags, ",")
+	colorTag = app.NormalizeColorTag(colorTag)
+	now := time.Now().Unix()
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+
+	updated := 0
+	for _, id := range uniqueIDs {
+		switch mode {
+		case "add_tags":
+			var curTags string
+			err := tx.QueryRow(`SELECT COALESCE(custom_tags,'') FROM accounts WHERE id=? AND is_deleted=0`, id).Scan(&curTags)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return 0, err
+			}
+			merged := app.JoinTags(append(app.SplitTags(curTags), normalizedTags...))
+			res, err := tx.Exec(`UPDATE accounts SET custom_tags=?,updated_at=? WHERE id=? AND is_deleted=0`, merged, now, id)
+			if err != nil {
+				return 0, err
+			}
+			if n, rErr := res.RowsAffected(); rErr == nil && n > 0 {
+				updated++
+			}
+		case "set_tags":
+			res, err := tx.Exec(`UPDATE accounts SET custom_tags=?,updated_at=? WHERE id=? AND is_deleted=0`, joinedTags, now, id)
+			if err != nil {
+				return 0, err
+			}
+			if n, rErr := res.RowsAffected(); rErr == nil && n > 0 {
+				updated++
+			}
+		case "clear_tags":
+			res, err := tx.Exec(`UPDATE accounts SET custom_tags='',updated_at=? WHERE id=? AND is_deleted=0`, now, id)
+			if err != nil {
+				return 0, err
+			}
+			if n, rErr := res.RowsAffected(); rErr == nil && n > 0 {
+				updated++
+			}
+		case "set_color":
+			res, err := tx.Exec(`UPDATE accounts SET color_tag=?,updated_at=? WHERE id=? AND is_deleted=0`, colorTag, now, id)
+			if err != nil {
+				return 0, err
+			}
+			if n, rErr := res.RowsAffected(); rErr == nil && n > 0 {
+				updated++
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return updated, nil
+}
+
+// UpdateAccountGroupLabel updates an account group's display remark, color tag,
+// and operator note inside settings, and propagates the remark immediately to
+// all active child instances belonging to that group.
+func (s *Store) UpdateAccountGroupLabel(groupKey, remark, colorTag, note string) (*app.AccountGroup, error) {
+	groupKey = strings.TrimSpace(groupKey)
+	if groupKey == "" {
+		return nil, fmt.Errorf("缺少账号组标识")
+	}
+	remark = app.TruncateRunes(remark, 40)
+	colorTag = app.NormalizeColorTag(colorTag)
+	note = app.TruncateRunes(note, 200)
+
+	s.ActionMu.Lock()
+	defer s.ActionMu.Unlock()
+
+	groups, err := s.LoadGroups()
+	if err != nil {
+		return nil, err
+	}
+	idx := -1
+	for i := range groups {
+		if groups[i].GroupKey == groupKey {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return nil, fmt.Errorf("账号组不存在")
+	}
+	groups[idx].Remark = remark
+	groups[idx].ColorTag = colorTag
+	groups[idx].Note = note
+
+	if err := s.saveGroups(groups, false); err != nil {
+		return nil, err
+	}
+	if _, err := s.DB.Exec(`UPDATE accounts SET remark=? WHERE (group_key=? OR (group_key='' AND access_key_id=? AND region_id=?)) AND is_deleted=0`,
+		remark, groupKey, groups[idx].AccessKeyID, groups[idx].RegionID); err != nil {
+		return nil, err
+	}
+	updated := groups[idx]
+	updated.AccessKeySecret = ""
+	return &updated, nil
+}
+
 func (s *Store) writeAccount(a app.Account, observation bool) error {
 	if a.CloudPresence == "" {
 		a.CloudPresence = "present"
@@ -1260,6 +1418,10 @@ func (s *Store) writeAccount(a app.Account, observation bool) error {
 	if a.ID == 0 {
 		idValue = nil
 	}
+	customName := app.TruncateRunes(a.CustomName, 60)
+	customTags := app.JoinTags(app.SplitTags(a.CustomTags))
+	customNote := app.TruncateRunes(a.CustomNote, 300)
+	colorTag := app.NormalizeColorTag(a.ColorTag)
 	args := []any{
 		idValue, a.AccessKeyID, secret, a.RegionID, a.InstanceID, a.MaxTraffic,
 		boolInt(a.ScheduleEnabled), a.ScheduleMode, boolInt(a.ScheduleStartEnabled), boolInt(a.ScheduleStopEnabled), a.StartTime, a.StopTime, a.ScheduleWeekdays, a.StartCron, a.StopCron,
@@ -1275,10 +1437,11 @@ func (s *Store) writeAccount(a app.Account, observation bool) error {
 		a.LastSeenAt, a.MissingCount, a.MissingSince, a.CloudPresence, a.IsDeleted,
 		a.PreferredStopMode, a.SortOrder,
 		a.ExpiredTime, a.AutoReleaseTime, boolInt(a.DeletionProtection),
+		customName, customTags, customNote, colorTag,
 	}
-	columns := "id,access_key_id,access_key_secret,region_id,instance_id,max_traffic,schedule_enabled,schedule_mode,schedule_start_enabled,schedule_stop_enabled,start_time,stop_time,schedule_weekdays,start_cron,stop_cron,traffic_used,traffic_billing_month,instance_status,updated_at,last_keep_alive_at,auto_start_blocked,schedule_last_start_date,schedule_last_stop_date,schedule_stop_active,schedule_blocked_by_traffic,remark,site_type,group_key,instance_name,instance_type,instance_charge_type,spot_strategy,spot_price_limit,internet_max_bandwidth_out,public_ip,public_ip_mode,eip_allocation_id,eip_address,eip_managed,private_ip,vpc_id,vswitch_id,security_group_id,zone_id,cpu,memory,os_name,stopped_mode,health_status,traffic_api_status,traffic_api_message,protection_suspended,protection_suspend_reason,protection_suspend_notified_at,soft_breaker_state,soft_breaker_meta,balance_alerted_at,budget_alerted_at,last_seen_at,missing_count,missing_since,cloud_presence,is_deleted,preferred_stop_mode,sort_order,expired_time,auto_release_time,deletion_protection"
+	columns := "id,access_key_id,access_key_secret,region_id,instance_id,max_traffic,schedule_enabled,schedule_mode,schedule_start_enabled,schedule_stop_enabled,start_time,stop_time,schedule_weekdays,start_cron,stop_cron,traffic_used,traffic_billing_month,instance_status,updated_at,last_keep_alive_at,auto_start_blocked,schedule_last_start_date,schedule_last_stop_date,schedule_stop_active,schedule_blocked_by_traffic,remark,site_type,group_key,instance_name,instance_type,instance_charge_type,spot_strategy,spot_price_limit,internet_max_bandwidth_out,public_ip,public_ip_mode,eip_allocation_id,eip_address,eip_managed,private_ip,vpc_id,vswitch_id,security_group_id,zone_id,cpu,memory,os_name,stopped_mode,health_status,traffic_api_status,traffic_api_message,protection_suspended,protection_suspend_reason,protection_suspend_notified_at,soft_breaker_state,soft_breaker_meta,balance_alerted_at,budget_alerted_at,last_seen_at,missing_count,missing_since,cloud_presence,is_deleted,preferred_stop_mode,sort_order,expired_time,auto_release_time,deletion_protection,custom_name,custom_tags,custom_note,color_tag"
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
-	_, err = s.DB.Exec(`INSERT INTO accounts(`+columns+`) VALUES(`+placeholders+`) ON CONFLICT(id) DO UPDATE SET access_key_id=excluded.access_key_id,access_key_secret=excluded.access_key_secret,region_id=excluded.region_id,instance_id=excluded.instance_id,max_traffic=excluded.max_traffic,schedule_enabled=excluded.schedule_enabled,schedule_mode=excluded.schedule_mode,schedule_start_enabled=excluded.schedule_start_enabled,schedule_stop_enabled=excluded.schedule_stop_enabled,start_time=excluded.start_time,stop_time=excluded.stop_time,schedule_weekdays=excluded.schedule_weekdays,start_cron=excluded.start_cron,stop_cron=excluded.stop_cron,traffic_used=excluded.traffic_used,traffic_billing_month=excluded.traffic_billing_month,instance_status=excluded.instance_status,updated_at=excluded.updated_at,last_keep_alive_at=excluded.last_keep_alive_at,auto_start_blocked=CASE WHEN ? THEN accounts.auto_start_blocked ELSE excluded.auto_start_blocked END,schedule_last_start_date=excluded.schedule_last_start_date,schedule_stop_active=excluded.schedule_stop_active,schedule_last_stop_date=excluded.schedule_last_stop_date,schedule_blocked_by_traffic=CASE WHEN ? THEN accounts.schedule_blocked_by_traffic ELSE excluded.schedule_blocked_by_traffic END,remark=excluded.remark,site_type=excluded.site_type,group_key=excluded.group_key,instance_name=excluded.instance_name,instance_type=excluded.instance_type,instance_charge_type=excluded.instance_charge_type,spot_strategy=excluded.spot_strategy,spot_price_limit=excluded.spot_price_limit,internet_max_bandwidth_out=excluded.internet_max_bandwidth_out,public_ip=excluded.public_ip,public_ip_mode=excluded.public_ip_mode,eip_allocation_id=excluded.eip_allocation_id,eip_address=excluded.eip_address,eip_managed=excluded.eip_managed,private_ip=excluded.private_ip,vpc_id=excluded.vpc_id,vswitch_id=excluded.vswitch_id,security_group_id=excluded.security_group_id,zone_id=excluded.zone_id,cpu=excluded.cpu,memory=excluded.memory,os_name=excluded.os_name,stopped_mode=excluded.stopped_mode,health_status=excluded.health_status,traffic_api_status=excluded.traffic_api_status,traffic_api_message=excluded.traffic_api_message,protection_suspended=excluded.protection_suspended,protection_suspend_reason=excluded.protection_suspend_reason,protection_suspend_notified_at=excluded.protection_suspend_notified_at,soft_breaker_state=CASE WHEN ? THEN accounts.soft_breaker_state ELSE excluded.soft_breaker_state END,soft_breaker_meta=CASE WHEN ? THEN accounts.soft_breaker_meta ELSE excluded.soft_breaker_meta END,balance_alerted_at=excluded.balance_alerted_at,budget_alerted_at=excluded.budget_alerted_at,last_seen_at=excluded.last_seen_at,missing_count=excluded.missing_count,missing_since=excluded.missing_since,cloud_presence=excluded.cloud_presence,is_deleted=excluded.is_deleted,preferred_stop_mode=CASE WHEN ? AND excluded.preferred_stop_mode='' THEN accounts.preferred_stop_mode ELSE excluded.preferred_stop_mode END,sort_order=CASE WHEN ? AND excluded.sort_order=0 THEN accounts.sort_order ELSE excluded.sort_order END,expired_time=excluded.expired_time,auto_release_time=excluded.auto_release_time,deletion_protection=excluded.deletion_protection`, append(args, observation, observation, observation, observation, observation, observation)...)
+	_, err = s.DB.Exec(`INSERT INTO accounts(`+columns+`) VALUES(`+placeholders+`) ON CONFLICT(id) DO UPDATE SET access_key_id=excluded.access_key_id,access_key_secret=excluded.access_key_secret,region_id=excluded.region_id,instance_id=excluded.instance_id,max_traffic=excluded.max_traffic,schedule_enabled=excluded.schedule_enabled,schedule_mode=excluded.schedule_mode,schedule_start_enabled=excluded.schedule_start_enabled,schedule_stop_enabled=excluded.schedule_stop_enabled,start_time=excluded.start_time,stop_time=excluded.stop_time,schedule_weekdays=excluded.schedule_weekdays,start_cron=excluded.start_cron,stop_cron=excluded.stop_cron,traffic_used=excluded.traffic_used,traffic_billing_month=excluded.traffic_billing_month,instance_status=excluded.instance_status,updated_at=excluded.updated_at,last_keep_alive_at=excluded.last_keep_alive_at,auto_start_blocked=CASE WHEN ? THEN accounts.auto_start_blocked ELSE excluded.auto_start_blocked END,schedule_last_start_date=excluded.schedule_last_start_date,schedule_stop_active=excluded.schedule_stop_active,schedule_last_stop_date=excluded.schedule_last_stop_date,schedule_blocked_by_traffic=CASE WHEN ? THEN accounts.schedule_blocked_by_traffic ELSE excluded.schedule_blocked_by_traffic END,remark=excluded.remark,site_type=excluded.site_type,group_key=excluded.group_key,instance_name=excluded.instance_name,instance_type=excluded.instance_type,instance_charge_type=excluded.instance_charge_type,spot_strategy=excluded.spot_strategy,spot_price_limit=excluded.spot_price_limit,internet_max_bandwidth_out=excluded.internet_max_bandwidth_out,public_ip=excluded.public_ip,public_ip_mode=excluded.public_ip_mode,eip_allocation_id=excluded.eip_allocation_id,eip_address=excluded.eip_address,eip_managed=excluded.eip_managed,private_ip=excluded.private_ip,vpc_id=excluded.vpc_id,vswitch_id=excluded.vswitch_id,security_group_id=excluded.security_group_id,zone_id=excluded.zone_id,cpu=excluded.cpu,memory=excluded.memory,os_name=excluded.os_name,stopped_mode=excluded.stopped_mode,health_status=excluded.health_status,traffic_api_status=excluded.traffic_api_status,traffic_api_message=excluded.traffic_api_message,protection_suspended=excluded.protection_suspended,protection_suspend_reason=excluded.protection_suspend_reason,protection_suspend_notified_at=excluded.protection_suspend_notified_at,soft_breaker_state=CASE WHEN ? THEN accounts.soft_breaker_state ELSE excluded.soft_breaker_state END,soft_breaker_meta=CASE WHEN ? THEN accounts.soft_breaker_meta ELSE excluded.soft_breaker_meta END,balance_alerted_at=excluded.balance_alerted_at,budget_alerted_at=excluded.budget_alerted_at,last_seen_at=excluded.last_seen_at,missing_count=excluded.missing_count,missing_since=excluded.missing_since,cloud_presence=excluded.cloud_presence,is_deleted=excluded.is_deleted,preferred_stop_mode=CASE WHEN ? AND excluded.preferred_stop_mode='' THEN accounts.preferred_stop_mode ELSE excluded.preferred_stop_mode END,sort_order=CASE WHEN ? AND excluded.sort_order=0 THEN accounts.sort_order ELSE excluded.sort_order END,expired_time=excluded.expired_time,auto_release_time=excluded.auto_release_time,deletion_protection=excluded.deletion_protection,custom_name=CASE WHEN ? OR excluded.custom_name='' THEN accounts.custom_name ELSE excluded.custom_name END,custom_tags=CASE WHEN ? OR excluded.custom_tags='' THEN accounts.custom_tags ELSE excluded.custom_tags END,custom_note=CASE WHEN ? OR excluded.custom_note='' THEN accounts.custom_note ELSE excluded.custom_note END,color_tag=CASE WHEN ? OR excluded.color_tag='' THEN accounts.color_tag ELSE excluded.color_tag END`, append(args, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation)...)
 	return err
 }
 
@@ -1632,6 +1795,8 @@ func (s *Store) saveGroups(groups []app.AccountGroup, validateRegion bool) error
 		} else if existingSecrets != nil && existingSecrets[key] != "" {
 			secrets[key] = existingSecrets[key]
 		}
+		copyGroups[i].ColorTag = app.NormalizeColorTag(copyGroups[i].ColorTag)
+		copyGroups[i].Note = app.TruncateRunes(copyGroups[i].Note, 200)
 		copyGroups[i].ScheduleBlockedByTraffic = false // runtime state is stored on instances
 		copyGroups[i].AccessKeySecret = ""
 	}
@@ -1706,6 +1871,8 @@ func (s *Store) LoadGroups() ([]app.AccountGroup, error) {
 		}
 		groups[i].Owner = s.Owner(groups[i].AccessKeyID)
 		groups[i].SiteType = app.NormalizeSiteType(groups[i].SiteType)
+		groups[i].ColorTag = app.NormalizeColorTag(groups[i].ColorTag)
+		groups[i].Note = app.TruncateRunes(groups[i].Note, 200)
 		if groups[i].MaxTraffic <= 0 {
 			groups[i].MaxTraffic = 200
 		}

@@ -50,6 +50,7 @@ func (s *Store) SaveDNSRecord(rec app.DNSRecord) (*app.DNSRecord, error) {
 		return nil, err
 	}
 	rec.Record = normalized
+	rec.Note = app.TruncateRunes(rec.Note, 120)
 	rec.TargetKind = strings.TrimSpace(rec.TargetKind)
 	switch rec.TargetKind {
 	case "":
@@ -85,16 +86,16 @@ func (s *Store) SaveDNSRecord(rec app.DNSRecord) (*app.DNSRecord, error) {
 	}
 	now := time.Now().Unix()
 	if rec.ID > 0 {
-		_, err = s.DB.Exec(`UPDATE dns_records SET record=?,target_kind=?,target_id=?,proxied=?,ttl=?,updated_at=? WHERE id=?`,
-			rec.Record, rec.TargetKind, rec.TargetID, boolInt(rec.Proxied), rec.TTL, now, rec.ID)
+		_, err = s.DB.Exec(`UPDATE dns_records SET record=?,target_kind=?,target_id=?,note=?,proxied=?,ttl=?,updated_at=? WHERE id=?`,
+			rec.Record, rec.TargetKind, rec.TargetID, rec.Note, boolInt(rec.Proxied), rec.TTL, now, rec.ID)
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		var maxSort int
 		_ = s.DB.QueryRow(`SELECT COALESCE(MAX(sort_order),0) FROM dns_records`).Scan(&maxSort)
-		res, insErr := s.DB.Exec(`INSERT INTO dns_records(record,target_kind,target_id,proxied,ttl,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`,
-			rec.Record, rec.TargetKind, rec.TargetID, boolInt(rec.Proxied), rec.TTL, maxSort+1, now, now)
+		res, insErr := s.DB.Exec(`INSERT INTO dns_records(record,target_kind,target_id,note,proxied,ttl,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
+			rec.Record, rec.TargetKind, rec.TargetID, rec.Note, boolInt(rec.Proxied), rec.TTL, maxSort+1, now, now)
 		if insErr != nil {
 			return nil, insErr
 		}
@@ -132,7 +133,7 @@ func (s *Store) GetDNSRecord(id int64) (*app.DNSRecord, error) {
 }
 
 func (s *Store) ListDNSRecords() ([]app.DNSRecord, error) {
-	rows, err := s.DB.Query(`SELECT id,record,COALESCE(target_kind,''),COALESCE(target_id,0),COALESCE(proxied,0),COALESCE(ttl,120),COALESCE(last_ip,''),COALESCE(last_status,''),COALESCE(last_error,''),COALESCE(last_at,0),COALESCE(sort_order,0),COALESCE(created_at,0),COALESCE(updated_at,0) FROM dns_records ORDER BY CASE WHEN COALESCE(sort_order,0)>0 THEN 0 ELSE 1 END,COALESCE(sort_order,0),id`)
+	rows, err := s.DB.Query(`SELECT id,record,COALESCE(target_kind,''),COALESCE(target_id,0),COALESCE(note,''),COALESCE(proxied,0),COALESCE(ttl,120),COALESCE(last_ip,''),COALESCE(last_status,''),COALESCE(last_error,''),COALESCE(last_at,0),COALESCE(sort_order,0),COALESCE(created_at,0),COALESCE(updated_at,0) FROM dns_records ORDER BY CASE WHEN COALESCE(sort_order,0)>0 THEN 0 ELSE 1 END,COALESCE(sort_order,0),id`)
 	if err != nil {
 		return nil, err
 	}
@@ -141,7 +142,7 @@ func (s *Store) ListDNSRecords() ([]app.DNSRecord, error) {
 	for rows.Next() {
 		var r app.DNSRecord
 		var proxied int
-		if err := rows.Scan(&r.ID, &r.Record, &r.TargetKind, &r.TargetID, &proxied, &r.TTL, &r.LastIP, &r.LastStatus, &r.LastError, &r.LastAt, &r.SortOrder, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Record, &r.TargetKind, &r.TargetID, &r.Note, &proxied, &r.TTL, &r.LastIP, &r.LastStatus, &r.LastError, &r.LastAt, &r.SortOrder, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		r.Proxied = proxied != 0
@@ -156,12 +157,12 @@ func (s *Store) ListDNSRecords() ([]app.DNSRecord, error) {
 	accounts, _ := s.LoadAccounts(false)
 	accNames := make(map[int64]string, len(accounts))
 	for _, a := range accounts {
-		label := strings.TrimSpace(a.InstanceName)
+		label := a.DisplayName()
+		remark := strings.TrimSpace(a.Remark)
 		if label == "" {
-			label = strings.TrimSpace(a.Remark)
-		}
-		if label == "" {
-			label = a.InstanceID
+			label = remark
+		} else if remark != "" && !strings.EqualFold(remark, label) {
+			label = "[" + remark + "] " + label
 		}
 		accNames[a.ID] = label
 	}

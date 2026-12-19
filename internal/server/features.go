@@ -377,6 +377,15 @@ func (s *Server) enrichRotationGroups(list []app.RotationGroup) {
 			if !ok {
 				continue
 			}
+			m.CustomName = a.CustomName
+			m.ColorTag = a.ColorTag
+			m.CustomTags = app.SplitTags(a.CustomTags)
+			if g, hasG := groupByKey[a.GroupKey]; hasG {
+				m.AccountColor = g.ColorTag
+				if g.Remark != "" {
+					m.Remark = g.Remark
+				}
+			}
 			instUsed := a.TrafficUsed
 			if p, hasP := probeByAcc[a.ID]; hasP && p.Enabled && p.Online && p.BillingMonth == curMonth && p.LastReportAt > 0 && now.Unix()-p.LastReportAt <= 300 && app.BillingNow(time.Unix(p.LastReportAt, 0)).Format("2006-01") == curMonth {
 				apiAvail := a.TrafficAPIStatus == "ok" && (a.TrafficBillingMonth == curMonth || a.TrafficBillingMonth == "")
@@ -427,6 +436,49 @@ func (s *Server) enrichRotationGroups(list []app.RotationGroup) {
 		}
 	}
 	s.enrichRotationGroupBudgetsAndPools(list, accMap, groupByKey, poolByGroupKey, now)
+
+	usdRate := numberFloat(s.Store.GetSetting("usd_rate", "6.7088"))
+	if usdRate < 1 || usdRate > 20 {
+		usdRate = 7.0
+	}
+	for gi := range list {
+		rg := &list[gi]
+		if rg.Mode != "composite" {
+			continue
+		}
+		if rg.ActiveAccountID > 0 {
+			rg.DutyElapsedHours = worker.GetRotationDutyElapsedHours(s.Store, *rg, now)
+		}
+		hasTraffic := rg.Plan.TriggerTrafficGB > 0
+		hasBudget := rg.Plan.TriggerBudgetLimit > 0
+		logic := strings.ToLower(strings.TrimSpace(rg.Plan.TriggerLogic))
+		if logic != "and" {
+			logic = "or"
+		}
+		targetCurr := strings.ToUpper(strings.TrimSpace(rg.Plan.BudgetCurrency))
+		if targetCurr != "USD" && targetCurr != "CNY" && rg.PoolSummary != nil && rg.PoolSummary.BudgetCurrency != "" {
+			targetCurr = rg.PoolSummary.BudgetCurrency
+		}
+		for mi := range rg.Members {
+			m := &rg.Members[mi]
+			m.TrafficReached = hasTraffic && m.PoolAvailable && m.PoolTrafficUsed >= rg.Plan.TriggerTrafficGB
+			if hasBudget && !m.BudgetReached {
+				if m.BudgetExhausted {
+					m.BudgetReached = true
+				} else if m.CostAvailable {
+					eff := worker.ConvertCurrency(m.AccountEffective, m.CostCurrency, targetCurr, usdRate)
+					m.BudgetReached = eff >= rg.Plan.TriggerBudgetLimit
+				}
+			}
+			if !hasTraffic && !hasBudget {
+				m.CompositeExhausted = false
+			} else if logic == "and" {
+				m.CompositeExhausted = (!hasTraffic || m.TrafficReached) && (!hasBudget || m.BudgetReached)
+			} else {
+				m.CompositeExhausted = (hasTraffic && m.TrafficReached) || (hasBudget && m.BudgetReached)
+			}
+		}
+	}
 }
 
 func (s *Server) saveRotationGroup(w http.ResponseWriter, data map[string]any) {

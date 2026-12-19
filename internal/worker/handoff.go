@@ -128,10 +128,13 @@ func (w *Worker) resumeCut(ctx context.Context, g app.RotationGroup, all map[int
 		return "已回滚", true, nil
 	}
 	shouldStopOld := g.Mode == "shift" || g.Mode == "runtime"
-	if g.Mode == "balance" || g.Mode == "budget" {
+	if g.Mode == "balance" || g.Mode == "budget" || g.Mode == "composite" {
 		for _, m := range g.Members {
-			if m.AccountID == old.ID && m.OffAction == "stop" {
-				shouldStopOld = true
+			if m.AccountID == old.ID {
+				offAct := strings.ToLower(strings.TrimSpace(m.OffAction))
+				if offAct == "stop" || (offAct == "" && (g.Mode == "budget" || g.Mode == "composite")) {
+					shouldStopOld = true
+				}
 				break
 			}
 		}
@@ -142,7 +145,11 @@ func (w *Worker) resumeCut(ctx context.Context, g app.RotationGroup, all map[int
 			return "", true, fmt.Errorf("原节点无法确认")
 		}
 		oldCopy := old
-		if _, err := w.stopInstancePreferred(ctx, c, &oldCopy, mode, false); err != nil {
+		effectiveMode := mode
+		if g.Mode == "composite" && oldCopy.PreferredStopMode == "" && !strings.HasPrefix(oldCopy.SpotStrategy, "Spot") {
+			effectiveMode = "StopCharging"
+		}
+		if _, err := w.stopInstancePreferred(ctx, c, &oldCopy, effectiveMode, false); err != nil {
 			return "", true, err
 		}
 		_ = w.Store.SetInstanceStatus(old.ID, "Stopping")
@@ -152,5 +159,6 @@ func (w *Worker) resumeCut(ctx context.Context, g app.RotationGroup, all map[int
 	if err := w.Store.UpdateRotationActive(g.ID, a.ID, "业务复核通过", now); err != nil {
 		return "", true, err
 	}
+	w.setDutyStart(g.ID, a.ID, now.Unix())
 	return "交接完成", true, w.Store.SetSetting(cutKey(g.ID), "")
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -625,7 +626,14 @@ func (w *Worker) telegramInstance(id int64) string {
 	if err != nil {
 		return "🖥️ 实例不存在或已被清理。"
 	}
-	return fmt.Sprintf("🖥️ 实例详情\n\n%s\n%s %s  ·  %s\n\n🌐 公网 IP：%s\n⚙️ 规格：%s\n📦 实例流量：%s\n🆔 实例 ID：%s\n🕒 最后同步：%s", instanceDisplayName(*a), statusIcon(a.InstanceStatus), statusLabel(a.InstanceStatus), firstNonEmpty(a.RegionID, "未知区域"), firstNonEmpty(a.PublicIP, "暂无"), firstNonEmpty(a.InstanceType, "未知"), formatTraffic(a.TrafficUsed, a.MaxTraffic), firstNonEmpty(a.InstanceID, "未知"), telegramUpdatedAt(a.UpdatedAt))
+	extra := ""
+	if tags := app.SplitTags(a.CustomTags); len(tags) > 0 {
+		extra += "\n🏷️ 标签：" + strings.Join(tags, " · ")
+	}
+	if note := strings.TrimSpace(a.CustomNote); note != "" {
+		extra += "\n📝 备注：" + note
+	}
+	return fmt.Sprintf("🖥️ 实例详情\n\n%s\n%s %s  ·  %s\n\n🌐 公网 IP：%s\n⚙️ 规格：%s\n📦 实例流量：%s\n🆔 实例 ID：%s\n🕒 最后同步：%s%s", instanceDisplayName(*a), statusIcon(a.InstanceStatus), statusLabel(a.InstanceStatus), firstNonEmpty(a.RegionID, "未知区域"), firstNonEmpty(a.PublicIP, "暂无"), firstNonEmpty(a.InstanceType, "未知"), formatTraffic(a.TrafficUsed, a.MaxTraffic), firstNonEmpty(a.InstanceID, "未知"), telegramUpdatedAt(a.UpdatedAt), extra)
 }
 
 func (w *Worker) telegramReleaseConfirm(id int64, ttl time.Duration) string {
@@ -997,7 +1005,15 @@ func instanceStatusCounts(accounts []app.Account) (running, processing, stopped,
 	return
 }
 func instanceDisplayName(account app.Account) string {
-	return firstNonEmpty(account.Remark, account.InstanceName, account.InstanceID, "未命名实例")
+	name := account.DisplayName()
+	remark := strings.TrimSpace(account.Remark)
+	if name == "" {
+		return firstNonEmpty(remark, "未命名实例")
+	}
+	if remark != "" && !strings.EqualFold(remark, name) {
+		return fmt.Sprintf("[%s] %s", remark, name)
+	}
+	return name
 }
 func formatTraffic(used, max float64) string {
 	if max > 0 {
@@ -1046,14 +1062,22 @@ func (w *Worker) telegramRotations() string {
 		if !rg.Enabled {
 			state = "⏸️ 暂停"
 		} else if rg.Phase == "budget_exhausted" {
-			state = "🛑 全员达预算红线"
+			if rg.Mode == "composite" {
+				state = "🛑 全员达月度红线"
+			} else {
+				state = "🛑 全员达预算红线"
+			}
 		} else if rg.Phase == "gap" || rg.Phase == "window_off" {
 			state = "🌙 窗口外待机"
 		}
 		activeName := "无"
 		for _, m := range rg.Members {
 			if m.AccountID == rg.ActiveAccountID {
-				activeName = firstNonEmpty(m.InstanceName, m.Remark, m.InstanceID, fmt.Sprintf("#%d", m.AccountID))
+				label := firstNonEmpty(m.CustomName, m.InstanceName, m.InstanceID, fmt.Sprintf("#%d", m.AccountID))
+				if remark := strings.TrimSpace(m.Remark); remark != "" && !strings.EqualFold(remark, label) {
+					label = fmt.Sprintf("[%s] %s", remark, label)
+				}
+				activeName = label
 				break
 			}
 		}
@@ -1072,6 +1096,40 @@ func (w *Worker) telegramRotations() string {
 				}
 			}
 			extra = fmt.Sprintf(" · 单号红线 %.2f %s", rg.Plan.BudgetLimit, curr)
+		} else if rg.Mode == "composite" {
+			logicCN := "或"
+			if strings.EqualFold(strings.TrimSpace(rg.Plan.TriggerLogic), "and") {
+				logicCN = "并"
+			}
+			parts := make([]string, 0, 3)
+			if rg.Plan.TriggerTrafficGB > 0 {
+				parts = append(parts, fmt.Sprintf("流量≥%sGB", strconv.FormatFloat(rg.Plan.TriggerTrafficGB, 'f', -1, 64)))
+			}
+			if rg.Plan.TriggerDurationHours > 0 {
+				if rg.Plan.TriggerDurationHours >= 24 && math.Mod(rg.Plan.TriggerDurationHours, 24) < 1e-6 {
+					parts = append(parts, fmt.Sprintf("值班≥%.0f天", rg.Plan.TriggerDurationHours/24))
+				} else {
+					parts = append(parts, fmt.Sprintf("值班≥%sh", strconv.FormatFloat(rg.Plan.TriggerDurationHours, 'f', -1, 64)))
+				}
+			}
+			if rg.Plan.TriggerBudgetLimit > 0 {
+				curr := strings.ToUpper(strings.TrimSpace(rg.Plan.BudgetCurrency))
+				if curr != "USD" && curr != "CNY" {
+					curr = "USD"
+					for _, m := range rg.Members {
+						if !m.Disabled {
+							if app.NormalizeSiteType(m.SiteType) == "china" {
+								curr = "CNY"
+							}
+							break
+						}
+					}
+				}
+				parts = append(parts, fmt.Sprintf("月费≥%.2f %s", rg.Plan.TriggerBudgetLimit, curr))
+			}
+			if len(parts) > 0 {
+				extra = fmt.Sprintf(" · %s(%s)", strings.Join(parts, "/"), logicCN)
+			}
 		}
 		lines = append(lines, "", fmt.Sprintf("📌 %s [%s]%s", rg.Name, app.OwnerLabel(rg.Mode), extra), fmt.Sprintf("状态：%s  ·  值班：%s  ·  成员 %d 台", state, activeName, len(rg.Members)))
 		if rg.LastSwitchNote != "" {
@@ -1099,6 +1157,9 @@ func (w *Worker) rotationsKeyboard() map[string]any {
 		} else if rg.Mode == "budget" {
 			act = "budget"
 			label = "预算评估"
+		} else if rg.Mode == "composite" {
+			act = "budget"
+			label = "🔄 复合评估"
 		}
 		keyboard = append(keyboard, []map[string]string{{"text": fmt.Sprintf("⚡ %s · %s", rg.Name, label), "callback_data": fmt.Sprintf("m:rotact:%d:%s", rg.ID, act)}})
 	}

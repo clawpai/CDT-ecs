@@ -523,6 +523,9 @@ func (w *Worker) SimulateBudgetRotation(ctx context.Context, rg app.RotationGrou
 	daysLeft := max(1, daysInMonth-bjNow.Day()+1)
 
 	currency := w.budgetTargetCurrency(rg, members)
+	if rg.Mode == "composite" && rg.Plan.BudgetLimit <= 0 && rg.Plan.TriggerBudgetLimit > 0 {
+		rg.Plan.BudgetLimit = rg.Plan.TriggerBudgetLimit
+	}
 	limit := rg.Plan.BudgetLimit
 	if limit <= 0 {
 		if currency == "CNY" {

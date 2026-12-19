@@ -125,6 +125,31 @@ func (s *Server) testDNSConnection(w http.ResponseWriter, r *http.Request, data 
 func (s *Server) rotationWizardPreflight(w http.ResponseWriter, r *http.Request, data map[string]any) {
 	memberIDs := parseInt64Slice(data["memberIds"])
 	checkBSS := truthy(data["checkBss"])
+	mode := strings.ToLower(strings.TrimSpace(stringValue(data["mode"])))
+	planMap, _ := data["plan"].(map[string]any)
+	pickFloat := func(key string) float64 {
+		if data[key] != nil {
+			return numberFloat(data[key])
+		}
+		if planMap != nil && planMap[key] != nil {
+			return numberFloat(planMap[key])
+		}
+		return 0
+	}
+	pickStr := func(key string) string {
+		if v := strings.TrimSpace(stringValue(data[key])); v != "" {
+			return v
+		}
+		if planMap != nil {
+			return strings.TrimSpace(stringValue(planMap[key]))
+		}
+		return ""
+	}
+	triggerLogic := strings.ToLower(pickStr("triggerLogic"))
+	triggerTrafficGB := pickFloat("triggerTrafficGb")
+	triggerDurationHours := pickFloat("triggerDurationHours")
+	triggerBudgetLimit := pickFloat("triggerBudgetLimit")
+	compositeExhaustedAction := strings.ToLower(pickStr("compositeExhaustedAction"))
 	accounts, err := s.Store.LoadAccounts(false)
 	if err != nil {
 		s.error(w, http.StatusInternalServerError, "读取实例失败")
@@ -246,7 +271,14 @@ func (s *Server) rotationWizardPreflight(w http.ResponseWriter, r *http.Request,
 		warnings = append(warnings, fmt.Sprintf("所选实例中有 %d 台已启用独立「单机保活」：若继续加入启用的新编排组，这些实例的单机保活将自动让位停用；如需保持原单机保活不变，请取消勾选。", keepaliveCount))
 	}
 	if sharedBillingAccounts > 0 {
-		warnings = append(warnings, fmt.Sprintf("检测到 %d 组所选实例归属于同一个阿里云主账号，它们共享同一份月账单，预算接力无法在同账号内分摊月费，建议选择不同阿里云账号的实例。", sharedBillingAccounts))
+		if mode == "composite" {
+			warnings = append(warnings, fmt.Sprintf("检测到 %d 组所选实例归属于同一个阿里云主账号，它们共享同一份月账单与同区域 CDT 流量池；若复合条件包含流量或月费红线，建议选择不同阿里云账号的实例。", sharedBillingAccounts))
+		} else {
+			warnings = append(warnings, fmt.Sprintf("检测到 %d 组所选实例归属于同一个阿里云主账号，它们共享同一份月账单，预算接力无法在同账号内分摊月费，建议选择不同阿里云账号的实例。", sharedBillingAccounts))
+		}
+	}
+	if mode == "composite" && triggerBudgetLimit > 0 && s.Store.GetSetting("enable_billing", "0") != "1" {
+		warnings = append(warnings, "复合条件已开启月费红线，建议在创建时勾选“同步开启费用中心账单采集”以确保月费条件可实时评估。")
 	}
 	if spotCount > 0 {
 		warnings = append(warnings, fmt.Sprintf("所选实例含 %d 台抢占式实例：阿里云不支持抢占式开启 StopCharging（节省停机），停机期间仍可能产生费用，请留意预算消耗。", spotCount))
@@ -269,10 +301,17 @@ func (s *Server) rotationWizardPreflight(w http.ResponseWriter, r *http.Request,
 			"keepaliveCount":        keepaliveCount,
 			"nonStopChargingCount":  nonStopCharging,
 			"mixedCurrency":         len(currencies) > 1,
-			"billingEnabled":        s.Store.GetSetting("enable_billing", "0") == "1",
-			"ddnsReady":             s.ddnsReady(),
-			"warnings":              warnings,
-			"bssChecks":             bssChecks,
+			"billingEnabled":           s.Store.GetSetting("enable_billing", "0") == "1",
+			"ddnsReady":                s.ddnsReady(),
+			"mode":                     mode,
+			"requiresBilling":          mode == "budget" || (mode == "composite" && triggerBudgetLimit > 0),
+			"triggerLogic":             triggerLogic,
+			"triggerTrafficGb":         triggerTrafficGB,
+			"triggerDurationHours":     triggerDurationHours,
+			"triggerBudgetLimit":       triggerBudgetLimit,
+			"compositeExhaustedAction": compositeExhaustedAction,
+			"warnings":                 warnings,
+			"bssChecks":                bssChecks,
 		},
 	})
 }
@@ -308,6 +347,40 @@ func (s *Server) applyRotationWizard(w http.ResponseWriter, data map[string]any)
 	}
 	// Wizard ALWAYS creates a new group — never overwrites an existing group!
 	group.ID = 0
+	if strings.EqualFold(strings.TrimSpace(group.Mode), "composite") {
+		group.Mode = "composite"
+		pickStr := func(cur, key string) string {
+			if strings.TrimSpace(cur) != "" {
+				return cur
+			}
+			if v := strings.TrimSpace(stringValue(groupRaw[key])); v != "" {
+				return v
+			}
+			return strings.TrimSpace(stringValue(data[key]))
+		}
+		pickFloat := func(cur float64, key string) float64 {
+			if cur != 0 {
+				return cur
+			}
+			if groupRaw[key] != nil {
+				return numberFloat(groupRaw[key])
+			}
+			if data[key] != nil {
+				return numberFloat(data[key])
+			}
+			return 0
+		}
+		group.Plan.TriggerLogic = pickStr(group.Plan.TriggerLogic, "triggerLogic")
+		group.Plan.TriggerTrafficGB = pickFloat(group.Plan.TriggerTrafficGB, "triggerTrafficGb")
+		group.Plan.TriggerDurationHours = pickFloat(group.Plan.TriggerDurationHours, "triggerDurationHours")
+		group.Plan.TriggerBudgetLimit = pickFloat(group.Plan.TriggerBudgetLimit, "triggerBudgetLimit")
+		group.Plan.CompositeExhaustedAction = pickStr(group.Plan.CompositeExhaustedAction, "compositeExhaustedAction")
+		for i := range group.Members {
+			if strings.TrimSpace(group.Members[i].OffAction) == "" {
+				group.Members[i].OffAction = "stop"
+			}
+		}
+	}
 
 	enableBilling := truthy(data["enableBilling"])
 	applyStopCharging := truthy(data["applyStopCharging"])
@@ -556,6 +629,15 @@ func (s *Server) enrichRotationGroupBudgetsAndPools(list []app.RotationGroup, ac
 
 	for gi := range list {
 		rg := &list[gi]
+		hasBudgetCap := false
+		budgetCap := 0.0
+		if rg.Mode == "budget" && rg.Plan.BudgetLimit > 0 {
+			hasBudgetCap = true
+			budgetCap = rg.Plan.BudgetLimit
+		} else if rg.Mode == "composite" && rg.Plan.TriggerBudgetLimit > 0 {
+			hasBudgetCap = true
+			budgetCap = rg.Plan.TriggerBudgetLimit
+		}
 		if rg.Plan.HealthCheck != nil && rg.Plan.HealthCheck.Enabled {
 			if hs := worker.GetRotationHealthStatus(s.Store, rg.ID); hs != nil {
 				rg.HealthStatus = hs
@@ -683,6 +765,9 @@ func (s *Server) enrichRotationGroupBudgetsAndPools(list []app.RotationGroup, ac
 			identity := app.AccountBillingIdentity(owner, a.AccessKeyID, a.SiteType)
 			m.CostShared = idCount[identity] > 1
 			m.BudgetExhausted = exhaustedMap[identity]
+			if rg.Mode == "composite" && hasBudgetCap && m.BudgetExhausted {
+				m.BudgetReached = true
+			}
 
 			var billSum *cloud.BillOverviewSummary
 			var fetchedAt int64
@@ -725,8 +810,8 @@ func (s *Server) enrichRotationGroupBudgetsAndPools(list []app.RotationGroup, ac
 				if dailyBurn > 0 {
 					db := dailyBurn
 					m.AccountDailyBurn = &db
-					if rg.Mode == "budget" && rg.Plan.BudgetLimit > 0 {
-						limitInNative := worker.ConvertCurrency(rg.Plan.BudgetLimit, targetCurr, nativeCurr, usdRate)
+					if hasBudgetCap {
+						limitInNative := worker.ConvertCurrency(budgetCap, targetCurr, nativeCurr, usdRate)
 						rem := max(0, limitInNative-effectiveNative)
 						dl := rem / dailyBurn
 						if !math.IsNaN(dl) && !math.IsInf(dl, 0) {
@@ -734,8 +819,11 @@ func (s *Server) enrichRotationGroupBudgetsAndPools(list []app.RotationGroup, ac
 						}
 					}
 				}
-				if rg.Mode == "budget" && rg.Plan.BudgetLimit > 0 && effectiveTarget >= rg.Plan.BudgetLimit {
+				if hasBudgetCap && effectiveTarget >= budgetCap {
 					m.BudgetExhausted = true
+					if rg.Mode == "composite" {
+						m.BudgetReached = true
+					}
 				}
 
 				if !m.Disabled && !seenBillingIDs[identity] {
@@ -746,8 +834,8 @@ func (s *Server) enrichRotationGroupBudgetsAndPools(list []app.RotationGroup, ac
 					summary.TotalUnpostedEst += worker.ConvertCurrency(nativeUnposted, nativeCurr, targetCurr, usdRate)
 					summary.TotalRoundDown += worker.ConvertCurrency(billSum.RoundDownDiscount, nativeCurr, targetCurr, usdRate)
 					summary.TotalOutstanding += worker.ConvertCurrency(billSum.OutstandingAmount, nativeCurr, targetCurr, usdRate)
-					if rg.Mode == "budget" && rg.Plan.BudgetLimit > 0 {
-						totalBudgetRemaining += max(0, rg.Plan.BudgetLimit-effectiveTarget)
+					if hasBudgetCap {
+						totalBudgetRemaining += max(0, budgetCap-effectiveTarget)
 					}
 					if dailyBurn > 0 {
 						totalDailyCost += worker.ConvertCurrency(dailyBurn, nativeCurr, targetCurr, usdRate)
@@ -756,8 +844,8 @@ func (s *Server) enrichRotationGroupBudgetsAndPools(list []app.RotationGroup, ac
 			} else if !m.Disabled && !seenBillingIDs[identity] {
 				seenBillingIDs[identity] = true
 				summary.BillingAccountCount++
-				if rg.Mode == "budget" && rg.Plan.BudgetLimit > 0 && !exhaustedMap[identity] {
-					totalBudgetRemaining += rg.Plan.BudgetLimit
+				if hasBudgetCap && !exhaustedMap[identity] {
+					totalBudgetRemaining += budgetCap
 				}
 				if app.NormalizeSiteType(a.SiteType) == "china" {
 					currencies["CNY"] = true
@@ -781,8 +869,8 @@ func (s *Server) enrichRotationGroupBudgetsAndPools(list []app.RotationGroup, ac
 				summary.CoversMonthEndTraffic = &covers
 			}
 		}
-		if rg.Mode == "budget" && rg.Plan.BudgetLimit > 0 && summary.BillingAccountCount > 0 {
-			summary.TotalBudgetCap = rg.Plan.BudgetLimit * float64(summary.BillingAccountCount)
+		if hasBudgetCap && summary.BillingAccountCount > 0 {
+			summary.TotalBudgetCap = budgetCap * float64(summary.BillingAccountCount)
 			summary.TotalBudgetRemaining = max(0, totalBudgetRemaining)
 			basisTotal := summary.TotalSpent
 			if basis == "outstanding" {

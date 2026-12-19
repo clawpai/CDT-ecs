@@ -201,7 +201,27 @@ func (w *Worker) activeBudgetRotationAccounts() map[int64]budgetGroupAccountMeta
 		return res
 	}
 	for _, rg := range groups {
-		if !rg.Enabled || rg.Mode != "budget" || rg.Plan.BudgetLimit <= 0 || rg.Phase == "budget_exhausted" {
+		if !rg.Enabled || rg.Phase == "budget_exhausted" {
+			continue
+		}
+		var limit float64
+		switch rg.Mode {
+		case "budget":
+			if rg.Plan.BudgetLimit <= 0 {
+				continue
+			}
+			limit = rg.Plan.BudgetLimit
+		case "composite":
+			if rg.Plan.TriggerBudgetLimit <= 0 {
+				continue
+			}
+			logic := strings.ToLower(strings.TrimSpace(rg.Plan.TriggerLogic))
+			budgetAloneTriggers := logic != "and" || (rg.Plan.TriggerTrafficGB <= 0 && rg.Plan.TriggerDurationHours <= 0)
+			if !budgetAloneTriggers {
+				continue
+			}
+			limit = rg.Plan.TriggerBudgetLimit
+		default:
 			continue
 		}
 		curr := strings.ToUpper(strings.TrimSpace(rg.Plan.BudgetCurrency))
@@ -218,7 +238,7 @@ func (w *Worker) activeBudgetRotationAccounts() map[int64]budgetGroupAccountMeta
 				}
 			}
 		}
-		meta := budgetGroupAccountMeta{Limit: rg.Plan.BudgetLimit, Currency: curr}
+		meta := budgetGroupAccountMeta{Limit: limit, Currency: curr}
 		for _, m := range rg.Members {
 			if !m.Disabled {
 				res[m.AccountID] = meta

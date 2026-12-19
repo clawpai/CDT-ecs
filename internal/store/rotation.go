@@ -110,6 +110,13 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 	s.RotationMu.Lock()
 	defer s.RotationMu.Unlock()
 
+	g.Mode = strings.ToLower(strings.TrimSpace(g.Mode))
+	switch g.Mode {
+	case "shift", "balance", "failover", "runtime", "budget", "composite":
+	default:
+		g.Mode = "shift"
+	}
+
 	if g.Cycle != "" && g.Plan.Cycle == "" {
 		g.Plan.Cycle = g.Cycle
 	}
@@ -124,6 +131,10 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 	}
 
 	p := g.Plan
+	if g.Mode != "shift" {
+		p.Hours = nil
+	}
+	p.Note = app.TruncateRunes(p.Note, 200)
 	if p.Port < 0 || p.Port > 65535 || p.Grace < 0 || p.Grace > 1800 || p.Warm < 0 || p.Warm > 1800 || p.Cooldown < 0 || p.Cooldown > 86400 || len(p.Hours) != 0 && len(p.Hours) != 24 {
 		return nil, fmt.Errorf("请检查端口、时间及排班设置")
 	}
@@ -181,6 +192,67 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 		if p.BudgetIncludeUnposted == nil {
 			inc := true
 			p.BudgetIncludeUnposted = &inc
+		}
+	}
+	if g.Mode == "composite" {
+		switch strings.ToLower(strings.TrimSpace(p.TriggerLogic)) {
+		case "", "or":
+			p.TriggerLogic = "or"
+		case "and":
+			p.TriggerLogic = "and"
+		default:
+			return nil, fmt.Errorf("复合条件关系仅支持 or（任一满足）或 and（全部满足）")
+		}
+		if !(p.TriggerTrafficGB >= 0 && p.TriggerTrafficGB <= 1000000) {
+			return nil, fmt.Errorf("流量触发红线应在 0–1000000 GB 之间")
+		}
+		if !(p.TriggerDurationHours >= 0 && p.TriggerDurationHours <= 744) {
+			return nil, fmt.Errorf("值班时长触发红线应在 0–744 小时（31 天）之间")
+		}
+		if p.TriggerDurationHours > 0 && p.TriggerDurationHours < 1.0/60.0 {
+			return nil, fmt.Errorf("值班时长红线至少需 1 分钟（建议 ≥ 0.5 小时或 1 天）")
+		}
+		if !(p.TriggerBudgetLimit >= 0 && p.TriggerBudgetLimit <= 1000000) {
+			return nil, fmt.Errorf("月费触发红线应在 0–1000000 之间")
+		}
+		if p.TriggerTrafficGB <= 0 && p.TriggerDurationHours <= 0 && p.TriggerBudgetLimit <= 0 {
+			return nil, fmt.Errorf("复合条件轮换至少需开启一项触发条件（流量红线 / 值班时长 / 月费红线）")
+		}
+		switch strings.ToLower(strings.TrimSpace(p.CompositeExhaustedAction)) {
+		case "", "stop_all":
+			p.CompositeExhaustedAction = "stop_all"
+		case "keep_lowest":
+			p.CompositeExhaustedAction = "keep_lowest"
+		default:
+			return nil, fmt.Errorf("无效的全员超限策略: %s", p.CompositeExhaustedAction)
+		}
+		if p.TriggerBudgetLimit > 0 {
+			switch strings.ToUpper(strings.TrimSpace(p.BudgetCurrency)) {
+			case "", "USD", "CNY":
+				p.BudgetCurrency = strings.ToUpper(strings.TrimSpace(p.BudgetCurrency))
+			default:
+				return nil, fmt.Errorf("预算币种仅支持自动、USD 或 CNY")
+			}
+			switch strings.ToLower(strings.TrimSpace(p.BudgetBasis)) {
+			case "", "pretax":
+				p.BudgetBasis = "pretax"
+			case "outstanding":
+				p.BudgetBasis = "outstanding"
+			default:
+				return nil, fmt.Errorf("无效的账单统计口径")
+			}
+			if p.BudgetRefreshMinutes < 0 || p.BudgetRefreshMinutes > 360 {
+				return nil, fmt.Errorf("账单刷新间隔应在 5–360 分钟之间")
+			}
+			if p.BudgetRefreshMinutes == 0 {
+				p.BudgetRefreshMinutes = 15
+			} else if p.BudgetRefreshMinutes < 5 {
+				p.BudgetRefreshMinutes = 5
+			}
+			if p.BudgetIncludeUnposted == nil {
+				inc := true
+				p.BudgetIncludeUnposted = &inc
+			}
 		}
 	}
 	if p.HealthCheck != nil && p.HealthCheck.Enabled {
@@ -251,7 +323,7 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 		case "keep":
 			g.Members[i].OffAction = "keep"
 		default:
-			if g.Mode == "budget" {
+			if g.Mode == "budget" || g.Mode == "composite" {
 				g.Members[i].OffAction = "stop"
 			} else {
 				g.Members[i].OffAction = "keep"
@@ -282,11 +354,6 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 	g.Name = strings.TrimSpace(g.Name)
 	if g.Name == "" {
 		return nil, fmt.Errorf("编排组名称不能为空")
-	}
-	switch g.Mode {
-	case "shift", "balance", "failover", "runtime", "budget":
-	default:
-		g.Mode = "shift"
 	}
 	if g.Mode == "shift" {
 		cycle := p.Cycle
@@ -357,7 +424,7 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 			fmt.Sprint("cut_", g.ID), fmt.Sprint("plan_", g.ID), fmt.Sprint("budget_exhausted_", g.ID), fmt.Sprint("budget_eval_", g.ID), fmt.Sprint("rot_health_fail_", g.ID)); err != nil {
 			return nil, err
 		}
-		_, err = tx.Exec(`UPDATE rotation_groups SET name=?,mode=?,enabled=?,shift_hours=?,balance_diff_gb=?,domain_record=?,dns_mode=?,dns_proxied=?,phase=CASE WHEN phase='budget_exhausted' THEN 'normal' ELSE phase END,updated_at=? WHERE id=?`,
+		_, err = tx.Exec(`UPDATE rotation_groups SET name=?,mode=?,enabled=?,shift_hours=?,balance_diff_gb=?,domain_record=?,dns_mode=?,dns_proxied=?,phase=CASE WHEN phase IN ('budget_exhausted','composite_exhausted') THEN 'normal' ELSE phase END,updated_at=? WHERE id=?`,
 			g.Name, g.Mode, boolInt(g.Enabled), g.ShiftHours, g.BalanceDiffGB, strings.TrimSpace(g.DomainRecord), g.DNSMode, boolInt(g.DNSProxied), now, g.ID)
 		if err != nil {
 			return nil, err
@@ -506,6 +573,9 @@ func (s *Store) ListRotationGroups() ([]app.RotationGroup, error) {
 			if a, ok := accMap[m.AccountID]; ok {
 				m.InstanceID = a.InstanceID
 				m.InstanceName = a.InstanceName
+				m.CustomName = a.CustomName
+				m.ColorTag = a.ColorTag
+				m.CustomTags = app.SplitTags(a.CustomTags)
 				m.Remark = a.Remark
 				m.RegionID = a.RegionID
 				m.SiteType = app.NormalizeSiteType(a.SiteType)
@@ -544,8 +614,8 @@ func (s *Store) DeleteRotationGroup(id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?,?,?,?,?,?,?,?)`,
-		fmt.Sprint("cut_", id), fmt.Sprint("plan_", id), fmt.Sprint("rot_stall_", id), fmt.Sprint("rot_await_", id), fmt.Sprint("bal_eval_", id), fmt.Sprint("budget_exhausted_", id), fmt.Sprint("rot_health_", id), fmt.Sprint("rot_health_fail_", id), fmt.Sprint("budget_eval_", id)); err != nil {
+	if _, err := tx.Exec(`DELETE FROM settings WHERE key IN (?,?,?,?,?,?,?,?,?,?)`,
+		fmt.Sprint("cut_", id), fmt.Sprint("plan_", id), fmt.Sprint("rot_stall_", id), fmt.Sprint("rot_await_", id), fmt.Sprint("bal_eval_", id), fmt.Sprint("budget_exhausted_", id), fmt.Sprint("rot_health_", id), fmt.Sprint("rot_health_fail_", id), fmt.Sprint("budget_eval_", id), fmt.Sprint("rot_duty_start_", id)); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE dns_records SET target_kind='',target_id=0,last_status='unbound' WHERE target_kind='group' AND target_id=?`, id); err != nil {

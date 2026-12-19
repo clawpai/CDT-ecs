@@ -1,6 +1,64 @@
 package app
 
-import "time"
+import (
+	"strings"
+	"time"
+)
+
+// ValidColorTag returns a normalized palette token or empty string.
+func NormalizeColorTag(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "emerald", "sky", "amber", "rose", "violet", "cyan", "slate":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return ""
+	}
+}
+
+// TruncateRunes trims surrounding whitespace and caps a string at maxRunes Unicode code points.
+func TruncateRunes(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if maxRunes <= 0 || s == "" {
+		return ""
+	}
+	rs := []rune(s)
+	if len(rs) > maxRunes {
+		return strings.TrimSpace(string(rs[:maxRunes]))
+	}
+	return s
+}
+
+// SplitTags parses a comma/Chinese-comma separated tag list into up to 8 unique normalized tags.
+func SplitTags(raw string) []string {
+	raw = strings.ReplaceAll(raw, "，", ",")
+	raw = strings.ReplaceAll(raw, "、", ",")
+	raw = strings.ReplaceAll(raw, ";", ",")
+	raw = strings.ReplaceAll(raw, "；", ",")
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for _, p := range parts {
+		tag := TruncateRunes(p, 20)
+		if tag == "" {
+			continue
+		}
+		key := strings.ToLower(tag)
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, tag)
+		if len(out) >= 8 {
+			break
+		}
+	}
+	return out
+}
+
+// JoinTags normalizes a slice of tags back into comma-separated storage format.
+func JoinTags(tags []string) string {
+	return strings.Join(SplitTags(strings.Join(tags, ",")), ",")
+}
 
 // BeijingLocation is Alibaba Cloud CDT's billing timezone (UTC+8).
 var BeijingLocation = time.FixedZone("Asia/Shanghai", 8*3600)
@@ -25,6 +83,8 @@ type AccountGroup struct {
 	SiteType                 string           `json:"siteType"`
 	MaxTraffic               float64          `json:"maxTraffic"`
 	Remark                   string           `json:"remark"`
+	ColorTag                 string           `json:"colorTag,omitempty"`
+	Note                     string           `json:"note,omitempty"`
 	ScheduleEnabled          bool             `json:"scheduleEnabled"`
 	ScheduleMode             string           `json:"scheduleMode,omitempty"` // "daily" (default) or "cron"
 	ScheduleStartEnabled     bool             `json:"scheduleStartEnabled"`
@@ -110,6 +170,22 @@ type Account struct {
 	ExpiredTime              string
 	AutoReleaseTime          string
 	DeletionProtection       bool
+	CustomName               string
+	CustomTags               string
+	CustomNote               string
+	ColorTag                 string
+}
+
+// DisplayName returns the operator's local alias when set, falling back to
+// Alibaba Cloud's instance name and finally the instance ID.
+func (a Account) DisplayName() string {
+	if s := strings.TrimSpace(a.CustomName); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(a.InstanceName); s != "" {
+		return s
+	}
+	return strings.TrimSpace(a.InstanceID)
 }
 
 type KeepaliveRule struct {
@@ -143,6 +219,7 @@ type DNSRecord struct {
 	TargetKind string `json:"targetKind"` // "" | "account" | "group"
 	TargetID   int64  `json:"targetId"`
 	TargetName string `json:"targetName,omitempty"`
+	Note       string `json:"note,omitempty"`
 	Proxied    bool   `json:"proxied"`
 	TTL        int    `json:"ttl"`
 	LastIP     string `json:"lastIp"`
@@ -377,6 +454,13 @@ type RotationPlan struct {
 	BudgetExhaustedAction string               `json:"budgetExhaustedAction,omitempty"` // "stop_all" (default) | "keep_lowest"
 	BudgetRefreshMinutes  int                  `json:"budgetRefreshMinutes,omitempty"`  // default 15
 	HealthCheck           *RotationHealthCheck `json:"healthCheck,omitempty"`
+	Note                  string               `json:"note,omitempty"`
+	// Composite OR/AND trigger mode ("composite"):
+	TriggerLogic             string  `json:"triggerLogic,omitempty"`             // "or" (default) | "and"
+	TriggerTrafficGB         float64 `json:"triggerTrafficGb,omitempty"`         // monthly pool traffic redline (GB)
+	TriggerDurationHours     float64 `json:"triggerDurationHours,omitempty"`     // continuous duty duration (hours; N days = N*24)
+	TriggerBudgetLimit       float64 `json:"triggerBudgetLimit,omitempty"`       // monthly account spend redline
+	CompositeExhaustedAction string  `json:"compositeExhaustedAction,omitempty"` // "stop_all" (default) | "keep_lowest"
 }
 type RotationGroup struct {
 	Plan              RotationPlan          `json:"plan"`
@@ -399,6 +483,7 @@ type RotationGroup struct {
 	LastSwitchNote    string                `json:"lastSwitchNote"`
 	NextSwitchAt      int64                 `json:"nextSwitchAt,omitempty"`
 	NextEvalAt        int64                 `json:"nextEvalAt,omitempty"`
+	DutyElapsedHours  float64               `json:"dutyElapsedHours,omitempty"`
 	Phase             string                `json:"phase,omitempty"`
 	BoundDomains      []string              `json:"boundDomains,omitempty"`
 	PoolSummary       *RotationPoolSummary  `json:"poolSummary,omitempty"`
@@ -424,6 +509,10 @@ type RotationMember struct {
 	Enabled             *bool    `json:"enabled,omitempty"`
 	InstanceID          string   `json:"instanceId,omitempty"`
 	InstanceName        string   `json:"instanceName,omitempty"`
+	CustomName          string   `json:"customName,omitempty"`
+	ColorTag            string   `json:"colorTag,omitempty"`
+	AccountColor        string   `json:"accountColor,omitempty"`
+	CustomTags          []string `json:"customTags,omitempty"`
 	Remark              string   `json:"remark,omitempty"`
 	RegionID            string   `json:"regionId,omitempty"`
 	SiteType            string   `json:"siteType,omitempty"`
@@ -452,6 +541,9 @@ type RotationMember struct {
 	AccountDaysLeft     *float64 `json:"accountDaysLeft,omitempty"`
 	CostFetchedAt       int64    `json:"costFetchedAt,omitempty"`
 	BudgetExhausted     bool     `json:"budgetExhausted,omitempty"`
+	CompositeExhausted  bool     `json:"compositeExhausted,omitempty"`
+	TrafficReached      bool     `json:"trafficReached,omitempty"`
+	BudgetReached       bool     `json:"budgetReached,omitempty"`
 }
 
 type PasskeyMeta struct {

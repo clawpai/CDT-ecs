@@ -89,6 +89,38 @@
     { value: 'serverchan', label: 'Server酱 (SCT)', placeholder: 'https://sctapi.ftqq.com/SCTxxx.send' }
   ];
 
+  const COLOR_TAGS = [
+    { id: '', label: '默认', hex: '' },
+    { id: 'emerald', label: '翡翠绿', hex: '#10b981' },
+    { id: 'sky', label: '晴空蓝', hex: '#0ea5e9' },
+    { id: 'amber', label: '琥珀橙', hex: '#f59e0b' },
+    { id: 'rose', label: '珊瑚红', hex: '#f43f5e' },
+    { id: 'violet', label: '紫罗兰', hex: '#8b5cf6' },
+    { id: 'cyan', label: '青石蓝', hex: '#06b6d4' },
+    { id: 'slate', label: '岩灰', hex: '#64748b' }
+  ];
+  const COLOR_TAG_MAP = Object.fromEntries(COLOR_TAGS.filter((c) => c.id).map((c) => [c.id, c.hex]));
+  const COLOR_TAG_LABELS = Object.fromEntries(COLOR_TAGS.map((c) => [c.id, c.label]));
+  const AUTO_COLOR_PALETTE = ['emerald', 'sky', 'amber', 'rose', 'violet', 'cyan', 'slate'];
+  const QUICK_TAG_PRESETS = ['主力', '备机', '中转', '落地', '国际0.5刀', '抢占', '养号', '高危勿动'];
+
+  const colorTagHex = (token) => COLOR_TAG_MAP[String(token || '').toLowerCase()] || '';
+  const colorTagLabel = (token) => COLOR_TAG_LABELS[String(token || '').toLowerCase()] || '默认';
+  const hashColorToken = (seed) => {
+    const s = String(seed || '');
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return AUTO_COLOR_PALETTE[Math.abs(h) % AUTO_COLOR_PALETTE.length];
+  };
+  const parseTagTokens = (raw) => String(raw || '')
+    .replace(/[，、;；]+/g, ',')
+    .split(',')
+    .map((s) => s.trim().slice(0, 20))
+    .filter(Boolean);
+
   const b64uToBuf = (val) => {
     const pad = '='.repeat((4 - (val.length % 4)) % 4);
     const base64 = (val + pad).replace(/-/g, '+').replace(/_/g, '/');
@@ -218,17 +250,26 @@
         toasts.value=[];
         if(privacy.value){
           instanceSearch.value='';
+          instanceTagFilter.value='';
           logController.state.search='';
           menuAccount.value=-1;
           editingPasskeyId.value=0;
           selectedInstanceIds.value=[];
+          labelModal.open=false;
+          batchLabelModal.open=false;
+          accountLabelModal.open=false;
           closePalette();
           sim.result=null;
         }
       };
       const privateText=text=>window.ECSDashboard.privateLabel(text,config.value.Accounts);
-      const protectedName=i=>privacy.value && (!i.instanceName ||
-        i.instanceName===i.instanceId || i.instanceName===i.publicIp || i.instanceName===i.privateIp || privateText(i.instanceName));
+      const protectedLabel=text=>!!(privacy.value && String(text||'').trim());
+      const protectedName=i=>{
+        if(!privacy.value || !i) return false;
+        if(i.customName) return true;
+        const base=i.instanceName||'';
+        return !base || base===i.instanceId || base===i.publicIp || base===i.privateIp || privateText(base);
+      };
       // Only explicit disclosure releases the mask. Navigation never changes it.
       const protectClick=e=>{
         if(!privacy.value)return;
@@ -582,12 +623,78 @@
         nextTick(() => paletteInputEl.value?.focus());
       };
       const closePalette = () => { paletteOpen.value = false; };
+      // --- Universal Display Name, Account Identity & Color Helpers ---
+      const accountGroupOf = (inst) => {
+        if (!inst) return null;
+        const list = config.value.Accounts || [];
+        if (inst.groupKey) {
+          const hit = list.find((a) => a.groupKey === inst.groupKey);
+          if (hit) return hit;
+        }
+        if (inst.accountId) {
+          const matchedInst = instances.value.find((x) => x.id === inst.accountId);
+          if (matchedInst?.groupKey) return list.find((a) => a.groupKey === matchedInst.groupKey) || null;
+        }
+        return null;
+      };
+      const accountIndexOf = (groupKeyOrInst) => {
+        const list = config.value.Accounts || [];
+        const gk = typeof groupKeyOrInst === 'string'
+          ? groupKeyOrInst
+          : (groupKeyOrInst?.groupKey || (groupKeyOrInst?.accountId ? instances.value.find((x) => x.id === groupKeyOrInst.accountId)?.groupKey : '') || '');
+        const idx = gk ? list.findIndex((a) => a.groupKey === gk) : -1;
+        if (idx >= 0) return idx + 1;
+        return 1;
+      };
+      const instDisplayName = (inst) => {
+        if (!inst) return '';
+        const idNum = inst.id || inst.accountId || '';
+        return inst.customName || inst.displayName || inst.instanceName || inst.instanceId || (idNum ? `实例 #${idNum}` : '未命名实例');
+      };
+      const instAccountLabel = (inst) => {
+        if (!inst) return '账号';
+        if (privacy.value) return `账号 #${accountIndexOf(inst)}`;
+        const grp = accountGroupOf(inst);
+        return inst.accountRemark || grp?.remark || inst.remark || (inst.accountAkTail ? `AK..${inst.accountAkTail}` : '') || '账号';
+      };
+      const instAccountSite = (inst) => {
+        const grp = accountGroupOf(inst);
+        const st = inst?.siteType || grp?.siteType || 'china';
+        return st === 'china' ? '国内' : '国际';
+      };
+      const accountGroupColor = (acc) => {
+        if (acc?.colorTag && COLOR_TAG_MAP[acc.colorTag]) return acc.colorTag;
+        return hashColorToken(acc?.groupKey || acc?.AccessKeyId || acc?.remark || 'default');
+      };
+      const instAccountColor = (inst) => {
+        const grp = accountGroupOf(inst);
+        const explicit = inst?.accountColor || grp?.colorTag || '';
+        if (explicit && COLOR_TAG_MAP[explicit]) return explicit;
+        const seed = inst?.groupKey || grp?.groupKey || inst?.accountRemark || inst?.remark || String(inst?.accountId || inst?.id || '');
+        return hashColorToken(seed);
+      };
+      const instOptionLabel = (inst) => {
+        if (!inst) return '';
+        const site = instAccountSite(inst);
+        if (privacy.value) {
+          return `[账号 #${accountIndexOf(inst)}·${site}] 实例 #${inst.id} (${regionName(inst.regionId)})`;
+        }
+        const acct = instAccountLabel(inst);
+        const name = instDisplayName(inst);
+        const ipPart = inst.publicIp ? ` · ${inst.publicIp}` : '';
+        return `[${acct}·${site}] ${name} (${inst.regionId || ''}${ipPart})`;
+      };
+
       const paletteMatchedInstances = computed(() => {
         const q = paletteQuery.value.trim().toLowerCase();
         const list = instances.value || [];
         if (!q) return list.slice(0, 6);
         return list.filter((i) =>
-          [i.instanceName, i.instanceId, i.publicIp, i.regionId, i.remark].join(' ').toLowerCase().includes(q)
+          [
+            i.customName, i.displayName, i.instanceName, i.instanceId,
+            i.accountRemark, i.remark, i.customNote, ...(i.customTags || []),
+            i.publicIp, i.regionId, ...(i.boundDomains || [])
+          ].join(' ').toLowerCase().includes(q)
         ).slice(0, 8);
       });
       const paletteActions = computed(() => {
@@ -612,10 +719,33 @@
         item.run();
       };
 
-      // Instance filtering, busy map & overflow action popover
+      // Instance filtering, grouping, busy map & overflow action popover
       const instanceSearch = ref('');
       const instanceFilter = ref('all');
       const instanceOwnerFilter = ref('all');
+      const instanceAccountFilter = ref('all');
+      const instanceTagFilter = ref('');
+      const instanceGroupByAccount = ref(localStorage.getItem('ecs_inst_group_acct') === '1');
+      const toggleGroupByAccount = () => {
+        instanceGroupByAccount.value = !instanceGroupByAccount.value;
+        localStorage.setItem('ecs_inst_group_acct', instanceGroupByAccount.value ? '1' : '0');
+      };
+      const jumpToAccountInstances = (groupKey) => {
+        if (!groupKey) return;
+        instanceAccountFilter.value = groupKey;
+        activeTab.value = 'instances';
+      };
+      const clearInstanceFilters = () => {
+        instanceSearch.value = '';
+        instanceFilter.value = 'all';
+        instanceOwnerFilter.value = 'all';
+        instanceAccountFilter.value = 'all';
+        instanceTagFilter.value = '';
+        poolKey.value = '';
+      };
+      const hasActiveInstanceFilters = computed(() =>
+        !!(instanceSearch.value || instanceFilter.value !== 'all' || instanceOwnerFilter.value !== 'all' || instanceAccountFilter.value !== 'all' || instanceTagFilter.value || poolKey.value)
+      );
       const instanceViewMode = ref(localStorage.getItem('ecs_inst_view') || 'table');
       const setInstanceViewMode = (mode) => {
         instanceViewMode.value = mode === 'cards' ? 'cards' : 'table';
@@ -676,6 +806,54 @@
         ...(activeTab.value==='dashboard'&&selectedPool.value ? window.ECSDashboard.monthlySpend(config.value.Accounts,instances.value,selectedPool.value.members) : accountTotal.value)
       }));
       const costLabel=window.ECSDashboard.costLabel;
+      const allInstanceTags = computed(() => {
+        if (privacy.value) return [];
+        const counts = new Map();
+        for (const inst of instances.value) {
+          for (const tag of (inst.customTags || [])) {
+            const t = String(tag || '').trim();
+            if (!t) continue;
+            counts.set(t, (counts.get(t) || 0) + 1);
+          }
+        }
+        return [...counts.entries()]
+          .map(([tag, count]) => ({ tag, count }))
+          .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-CN'));
+      });
+      const accountFilterOptions = computed(() => {
+        const counts = new Map();
+        for (const inst of instances.value) {
+          const gk = inst.groupKey || '';
+          if (gk) counts.set(gk, (counts.get(gk) || 0) + 1);
+        }
+        const out = [];
+        const seen = new Set();
+        (config.value.Accounts || []).forEach((acc, idx) => {
+          const gk = acc.groupKey || '';
+          if (!gk || seen.has(gk)) return;
+          seen.add(gk);
+          out.push({
+            groupKey: gk,
+            label: privacy.value ? `账号 #${idx + 1}` : (acc.remark || acc.AccessKeyId || `账号 ${idx + 1}`),
+            site: (acc.siteType || 'china') === 'china' ? '国内' : '国际',
+            count: counts.get(gk) ?? (Number(acc.instanceCount) || 0),
+            color: accountGroupColor(acc)
+          });
+        });
+        for (const inst of instances.value) {
+          const gk = inst.groupKey || '';
+          if (!gk || seen.has(gk)) continue;
+          seen.add(gk);
+          out.push({
+            groupKey: gk,
+            label: privacy.value ? `账号 #${out.length + 1}` : (inst.accountRemark || inst.remark || '账号'),
+            site: instAccountSite(inst),
+            count: counts.get(gk) || 1,
+            color: instAccountColor(inst)
+          });
+        }
+        return out;
+      });
       const filteredInstances = computed(() => {
         const q = instanceSearch.value.trim().toLowerCase();
         return instances.value.filter((inst) => {
@@ -683,18 +861,59 @@
           if (instanceFilter.value === 'stopped' && inst.status !== 'Stopped') return false;
           if (instanceFilter.value === 'spot' && (!inst.spotStrategy || inst.spotStrategy === 'NoSpot')) return false;
           if (instanceFilter.value === 'alert' && !issue(inst)) return false;
+          if (instanceAccountFilter.value !== 'all' && inst.groupKey !== instanceAccountFilter.value) return false;
+          if (instanceTagFilter.value && !(inst.customTags || []).includes(instanceTagFilter.value)) return false;
           if (instanceOwnerFilter.value !== 'all') {
             const kind = inst.owner?.kind || 'free';
             if (instanceOwnerFilter.value === 'failover' && !['failover', 'runtime'].includes(kind)) return false;
             if (instanceOwnerFilter.value !== 'failover' && kind !== instanceOwnerFilter.value) return false;
           }
           if (!q) return true;
-          const hay = [inst.instanceName, inst.instanceId, inst.publicIp, inst.privateIp, inst.regionId, inst.remark, inst.instanceType, ...(inst.boundDomains || [])].join(' ').toLowerCase();
+          const hay = [
+            inst.customName, inst.displayName, inst.instanceName, inst.instanceId,
+            inst.accountRemark, inst.remark, inst.customNote, ...(inst.customTags || []),
+            inst.publicIp, inst.privateIp, inst.regionId, inst.instanceType, ...(inst.boundDomains || [])
+          ].join(' ').toLowerCase();
           return hay.includes(q);
         });
       });
 
       const visibleInstances=computed(()=>activeTab.value==='dashboard'?scopeInstances.value:filteredInstances.value);
+      const groupedVisibleInstances = computed(() => {
+        const byKey = new Map();
+        const accounts = config.value.Accounts || [];
+        for (const inst of visibleInstances.value) {
+          const gk = inst.groupKey || '__ungrouped__';
+          if (!byKey.has(gk)) {
+            const accIdx = accounts.findIndex((a) => a.groupKey === gk);
+            const acc = accIdx >= 0 ? accounts[accIdx] : null;
+            const displayIdx = accIdx >= 0 ? accIdx + 1 : byKey.size + 1;
+            const pool = rowPool(inst);
+            let monthlyCostLabel = '';
+            if (acc?.billing?.enabled && acc.billing.monthly_cost != null) {
+              monthlyCostLabel = formatCurrencyValue(acc.billing.monthly_cost, acc.billing.cost_currency || acc.billing.currency || ((acc.siteType || 'china') === 'china' ? 'CNY' : 'USD'));
+            }
+            byKey.set(gk, {
+              groupKey: gk,
+              account: acc,
+              accountIdx: displayIdx,
+              remark: privacy.value ? `账号 #${displayIdx}` : (acc?.remark || inst.accountRemark || inst.remark || `账号 ${displayIdx}`),
+              site: instAccountSite(inst),
+              regionId: acc?.regionId || inst.regionId || '',
+              color: acc ? accountGroupColor(acc) : instAccountColor(inst),
+              note: privacy.value ? '' : (acc?.note || ''),
+              pool,
+              monthlyCostLabel,
+              runningCount: 0,
+              items: []
+            });
+          }
+          const bucket = byKey.get(gk);
+          bucket.items.push(inst);
+          if (inst.status === 'Running') bucket.runningCount++;
+        }
+        return [...byKey.values()];
+      });
       // --- Formatting Helpers ---
       const formatGB = (v) => `${(Number(v) || 0).toFixed(2)} GB`;
       const formatPct = (v) => `${Math.min(999, Number(v) || 0).toFixed(1)}%`;
@@ -736,11 +955,20 @@
         settingsSubTab.value = 'ddns';
       };
 
-      const rotationModeLabel = (m) => ({ budget: '月费预算接力', runtime: '时长均衡', shift: '联合换班', balance: '流量均衡', failover: '主备切换' }[m] || m);
+      const rotationModeLabel = (m) => ({ budget: '月费预算接力', composite: '复合条件轮换', runtime: '时长均衡', shift: '联合换班', balance: '流量均衡', failover: '主备切换' }[m] || m);
+      const formatDutyDuration = (hours) => {
+        const h = Number(hours) || 0;
+        if (h <= 0) return '0 小时';
+        if (h >= 24) {
+          const days = h / 24;
+          return Number.isInteger(days) ? `${days} 天` : `${days.toFixed(1)} 天`;
+        }
+        return Number.isInteger(h) ? `${h} 小时` : `${h.toFixed(1)} 小时`;
+      };
       const ownerBadgeText = (inst) => {
         const own = inst?.owner;
         if (!own || !own.kind || own.kind === 'free') return '闲散手动';
-        const base = own.label || ({ keepalive: '单机保活', shift: '联合换班', balance: '流量均衡', budget: '预算接力', failover: '主备切换', runtime: '时长均衡' }[own.kind] || '闲散手动');
+        const base = own.label || ({ keepalive: '单机保活', shift: '联合换班', balance: '流量均衡', budget: '预算接力', composite: '复合轮换', failover: '主备切换', runtime: '时长均衡' }[own.kind] || '闲散手动');
         return own.duty && own.kind !== 'keepalive' ? `${base} · 当班` : base;
       };
       const formatMoneyPrecise = (val, currency = 'USD') => {
@@ -971,8 +1199,25 @@
         Object.assign(sgModal, { open: false, inst: null, loading: false, busy: false, sgId: '', clientIp: '', rules: [] });
         Object.assign(opsModal, { open: false, inst: null, instId: 0, busy: false, loadingSnaps: false, disks: [], snapshots: [] });
         Object.assign(caModal, { open: false, inst: null, loading: false, running: '', status: null, output: null, error: '' });
+        labelModal.open = false;
+        labelModal.busy = false;
+        labelModal.inst = null;
+        Object.assign(labelModal.form, { accountId: 0, customName: '', customTags: [], tagInput: '', customNote: '', colorTag: '', syncCloudName: false });
+        Object.assign(batchLabelModal, { open: false, busy: false, mode: 'add_tags', tags: [], tagInput: '', colorTag: '' });
+        accountLabelModal.open = false;
+        accountLabelModal.busy = false;
+        Object.assign(accountLabelModal.form, { groupKey: '', remark: '', colorTag: '', note: '' });
+        cancelEditDNSRecord();
+        wizardModal.preflight = null;
+        wizardModal.form.note = '';
+        rotationModal.form.note = '';
         for (const k of Object.keys(dnsVerifyMap)) delete dnsVerifyMap[k];
         selectedInstanceIds.value = [];
+        instanceSearch.value = '';
+        instanceFilter.value = 'all';
+        instanceOwnerFilter.value = 'all';
+        instanceAccountFilter.value = 'all';
+        instanceTagFilter.value = '';
         closeAllModals();
       };
 
@@ -1248,7 +1493,7 @@
       };
 
       const canDragInstances = computed(() =>
-        !privacy.value && !instanceSearch.value && instanceFilter.value === 'all' && instanceOwnerFilter.value === 'all' && instances.value.length > 1
+        !privacy.value && !instanceSearch.value && instanceFilter.value === 'all' && instanceOwnerFilter.value === 'all' && instanceAccountFilter.value === 'all' && !instanceTagFilter.value && !instanceGroupByAccount.value && instances.value.length > 1
       );
       const onInstanceDragStart = (inst) => { draggingInstId.value = inst.id; };
       const onInstanceDrop = async (targetInst) => {
@@ -1539,7 +1784,7 @@
       };
 
       // --- Explicit Multi-Record DNS Management ---
-      const dnsForm = reactive({ id: 0, record: '', targetValue: '', proxied: false, ttl: 120, busy: false, syncingAll: false });
+      const dnsForm = reactive({ id: 0, record: '', targetValue: '', note: '', proxied: false, ttl: 120, busy: false, syncingAll: false });
       const draggingDnsId = ref(null);
       const parseDnsTargetValue = (val) => {
         if (!val || !val.includes(':')) return { targetKind: '', targetId: 0 };
@@ -1552,6 +1797,7 @@
         dnsForm.id = rec.id || 0;
         dnsForm.record = rec.record || '';
         dnsForm.targetValue = formatDnsTargetValue(rec);
+        dnsForm.note = rec.note || '';
         dnsForm.proxied = !!rec.proxied;
         dnsForm.ttl = Number(rec.ttl) || 120;
       };
@@ -1559,6 +1805,7 @@
         dnsForm.id = 0;
         dnsForm.record = '';
         dnsForm.targetValue = '';
+        dnsForm.note = '';
         dnsForm.proxied = false;
         dnsForm.ttl = 120;
       };
@@ -1573,6 +1820,7 @@
             record: dnsForm.record.trim(),
             targetKind,
             targetId,
+            note: (dnsForm.note || '').trim(),
             proxied: !!dnsForm.proxied,
             ttl: Number(dnsForm.ttl) || 120
           });
@@ -2085,12 +2333,17 @@
       const rotationModal = reactive({
         open: false, busy: false,
         form: {
-          id: 0, name: '', mode: 'shift', enabled: false, shiftHours: 6, balanceDiffGb: 10,
+          id: 0, name: '', note: '', mode: 'shift', enabled: false, shiftHours: 6, balanceDiffGb: 10,
           shiftScheduleType: 'timetable', // 'timetable' | 'month' | 'hours'
           windowAllDay: true, windowStart: '08:00', windowEnd: '24:00',
           evalIntervalHours: 1, failoverEnabled: true,
           budgetLimit: 0.42, budgetCurrency: 'USD', budgetStrategy: 'relay', budgetDiff: 0.05,
           budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetExhaustedAction: 'stop_all', budgetRefreshMinutes: 15,
+          triggerLogic: 'or',
+          triggerTrafficEnabled: true, triggerTrafficGb: 180,
+          triggerDurationEnabled: true, triggerDurationValue: 3, triggerDurationUnit: 'day',
+          triggerBudgetEnabled: false, triggerBudgetLimit: 0.42,
+          compositeExhaustedAction: 'stop_all',
           hcEnabled: false, hcProtocol: 'tcp', hcPort: 443, hcPath: '/', hcIntervalSec: 60, hcTimeoutSec: 5, hcFailThreshold: 3, hcAction: 'alert_only',
           plan:{port:0,warm:0,grace:0,cooldown:0,simulate:false,hours:[]},
           fallbackIp:'', domainRecord: '', dnsMode: 'single_active', dnsProxied: false,
@@ -2098,6 +2351,70 @@
         }
       });
       const draggingRotMemberIdx = ref(-1);
+
+      const durationToHours = (val, unit) => {
+        const n = Number(val) || 0;
+        if (n <= 0) return 0;
+        return unit === 'day' ? Number((n * 24).toFixed(2)) : Number(n.toFixed(2));
+      };
+      const unpackDurationHours = (hours) => {
+        const h = Number(hours) || 0;
+        if (h <= 0) return { enabled: false, value: 3, unit: 'day' };
+        if (h >= 12 && Math.abs(h / 12 - Math.round(h / 12)) < 0.001) {
+          return { enabled: true, value: Number((h / 24).toFixed(2)), unit: 'day' };
+        }
+        return { enabled: true, value: Number(h.toFixed(2)), unit: 'hour' };
+      };
+      const setCompositeDurationPreset = (days) => {
+        rotationModal.form.triggerDurationEnabled = true;
+        rotationModal.form.triggerDurationUnit = 'day';
+        rotationModal.form.triggerDurationValue = days;
+      };
+      const setWizardDurationPreset = (days) => {
+        wizardModal.form.triggerDurationEnabled = true;
+        wizardModal.form.triggerDurationUnit = 'day';
+        wizardModal.form.triggerDurationValue = days;
+      };
+      const onDurationUnitSwitch = (formObj, nextUnit) => {
+        const prev = formObj.triggerDurationUnit;
+        if (prev === nextUnit) return;
+        const val = Number(formObj.triggerDurationValue) || 0;
+        if (val > 0) {
+          if (nextUnit === 'hour' && prev === 'day') {
+            formObj.triggerDurationValue = Math.round(val * 24 * 10) / 10;
+          } else if (nextUnit === 'day' && prev === 'hour') {
+            formObj.triggerDurationValue = Math.max(0.05, Number((val / 24).toFixed(2)));
+          }
+        }
+        formObj.triggerDurationUnit = nextUnit;
+      };
+      const buildCompositeRuleSummary = (f, fallbackCurrency = 'USD') => {
+        const parts = [];
+        if (f.triggerTrafficEnabled && Number(f.triggerTrafficGb) > 0) {
+          parts.push(`【本月流量 ≥ ${Number(f.triggerTrafficGb)} GB】`);
+        }
+        const durHrs = f.triggerDurationEnabled ? durationToHours(f.triggerDurationValue, f.triggerDurationUnit) : 0;
+        if (durHrs > 0) {
+          const desc = f.triggerDurationUnit === 'day'
+            ? `${Number(f.triggerDurationValue)} 天 (${durHrs}h)`
+            : `${durHrs} 小时`;
+          parts.push(`【本轮连续值班 ≥ ${desc}】`);
+        }
+        if (f.triggerBudgetEnabled && Number(f.triggerBudgetLimit) > 0) {
+          const cur = (f.budgetCurrency || fallbackCurrency || 'USD').toUpperCase();
+          parts.push(`【单号月费 ≥ ${formatMoneyPrecise(f.triggerBudgetLimit, cur)}】`);
+        }
+        if (!parts.length) {
+          return '请至少勾选启用 1 项切换条件（流量红线 / 连续值班时长 / 月费红线）。';
+        }
+        const joiner = f.triggerLogic === 'and' ? ' 且同时满足 ' : ' 或 ';
+        const tail = f.compositeExhaustedAction === 'keep_lowest'
+          ? '；若全员均触及月度红线，保留余量最充裕节点继续服役。'
+          : '；若全员均触及月度红线，全组省钱停机保护。';
+        return `当前规则：当值班账号满足 ${parts.join(joiner)} 时，自动省钱停机并切换下一台健康备机${tail}`;
+      };
+      const compositeRuleSummary = computed(() => buildCompositeRuleSummary(rotationModal.form, rotationModal.form.budgetCurrency || 'USD'));
+      const wizardCompositeRuleSummary = computed(() => buildCompositeRuleSummary(wizardModal.form, resolvedWizardCurrency.value));
 
       const syncRotationMemberConfigs = () => {
         const byId = new Map(rotationModal.form.memberConfigs.map((c) => [c.accountId, c]));
@@ -2111,13 +2428,13 @@
             endTime: '',
             startDay: 0,
             endDay: 0,
-            offAction: rotationModal.form.mode === 'budget' ? 'stop' : 'keep',
+            offAction: (rotationModal.form.mode === 'budget' || rotationModal.form.mode === 'composite') ? 'stop' : 'keep',
             disabled: false
           };
         });
       };
       watch(() => rotationModal.form.mode, (nextMode) => {
-        if (nextMode === 'budget' && !rotationModal.form.id) {
+        if ((nextMode === 'budget' || nextMode === 'composite') && !rotationModal.form.id) {
           rotationModal.form.memberConfigs.forEach((c) => {
             if (!c.offAction || c.offAction === 'keep') c.offAction = 'stop';
           });
@@ -2269,8 +2586,11 @@
           const ws = rg.windowStart || rg.plan?.windowStart || '';
           const we = rg.windowEnd || rg.plan?.windowEnd || '';
           const hc = rg.plan?.healthCheck || {};
+          const durUnpacked = unpackDurationHours(rg.plan?.triggerDurationHours);
+          const tTraffic = Number(rg.plan?.triggerTrafficGb) || 0;
+          const tBudget = Number(rg.plan?.triggerBudgetLimit) || 0;
           Object.assign(rotationModal.form, {
-            id: rg.id, name: rg.name, mode: rg.mode || 'shift', enabled: !!rg.enabled,
+            id: rg.id, name: rg.name, note: rg.plan?.note || '', mode: rg.mode || 'shift', enabled: !!rg.enabled,
             shiftHours: rg.shiftHours || 6, balanceDiffGb: rg.balanceDiffGb || 10,
             shiftScheduleType: schedType,
             windowAllDay: !ws && !we,
@@ -2286,6 +2606,15 @@
             budgetBasis: rg.plan?.budgetBasis || 'pretax',
             budgetExhaustedAction: rg.plan?.budgetExhaustedAction || 'stop_all',
             budgetRefreshMinutes: Number(rg.plan?.budgetRefreshMinutes) || 15,
+            triggerLogic: rg.plan?.triggerLogic === 'and' ? 'and' : 'or',
+            triggerTrafficEnabled: tTraffic > 0,
+            triggerTrafficGb: tTraffic > 0 ? tTraffic : 180,
+            triggerDurationEnabled: durUnpacked.enabled,
+            triggerDurationValue: durUnpacked.value,
+            triggerDurationUnit: durUnpacked.unit,
+            triggerBudgetEnabled: tBudget > 0,
+            triggerBudgetLimit: tBudget > 0 ? tBudget : 0.42,
+            compositeExhaustedAction: rg.plan?.compositeExhaustedAction || 'stop_all',
             hcEnabled: !!hc.enabled,
             hcProtocol: hc.protocol || 'tcp',
             hcPort: Number(hc.port) || 443,
@@ -2304,18 +2633,23 @@
               endTime: m.endTime || '',
               startDay: m.startDay || 1,
               endDay: m.endDay || 31,
-              offAction: m.offAction || (rg.mode === 'budget' ? 'stop' : 'keep'),
+              offAction: m.offAction || ((rg.mode === 'budget' || rg.mode === 'composite') ? 'stop' : 'keep'),
               disabled: !!m.disabled
             }))
           });
         } else {
           Object.assign(rotationModal.form, {
-            id: 0, name: '', mode: presetMode || 'shift', enabled: true, shiftHours: 12, balanceDiffGb: 5,
+            id: 0, name: '', note: '', mode: presetMode || 'shift', enabled: true, shiftHours: 12, balanceDiffGb: 5,
             shiftScheduleType: 'timetable',
             windowAllDay: true, windowStart: '08:00', windowEnd: '24:00',
             evalIntervalHours: 1, failoverEnabled: true,
-            budgetLimit: 0.42, budgetCurrency: 'USD', budgetStrategy: 'relay', budgetDiff: 0.05,
+            budgetLimit: 0.42, budgetCurrency: presetMode === 'composite' ? '' : 'USD', budgetStrategy: 'relay', budgetDiff: 0.05,
             budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetExhaustedAction: 'stop_all', budgetRefreshMinutes: 15,
+            triggerLogic: 'or',
+            triggerTrafficEnabled: true, triggerTrafficGb: 180,
+            triggerDurationEnabled: true, triggerDurationValue: 3, triggerDurationUnit: 'day',
+            triggerBudgetEnabled: false, triggerBudgetLimit: 0.42,
+            compositeExhaustedAction: 'stop_all',
             hcEnabled: false, hcProtocol: 'tcp', hcPort: 443, hcPath: '/', hcIntervalSec: 60, hcTimeoutSec: 5, hcFailThreshold: 3, hcAction: 'alert_only',
             plan:{port:0,warm:0,grace:30,cooldown:60,simulate:false,hours:[]},
             fallbackIp:'', domainRecord: '', dnsMode: 'single_active', dnsProxied: false,
@@ -2363,25 +2697,44 @@
           notifyToast(shiftSchedulePreview.value.error, 'warning');
           return;
         }
+        const isComposite = rotationModal.form.mode === 'composite';
+        const compTrafficGb = isComposite && rotationModal.form.triggerTrafficEnabled ? Math.max(0, Number(rotationModal.form.triggerTrafficGb) || 0) : 0;
+        const compDurationHrs = isComposite && rotationModal.form.triggerDurationEnabled ? durationToHours(rotationModal.form.triggerDurationValue, rotationModal.form.triggerDurationUnit) : 0;
+        const compBudgetLim = isComposite && rotationModal.form.triggerBudgetEnabled ? Math.max(0, Number(rotationModal.form.triggerBudgetLimit) || 0) : 0;
+        if (isComposite && rotationModal.form.triggerDurationEnabled && !(compDurationHrs >= 1 / 60 && compDurationHrs <= 744)) {
+          notifyToast('连续值班时长需在 1 分钟至 31 天（744 小时）之间', 'warning');
+          return;
+        }
+        if (isComposite && compTrafficGb <= 0 && compDurationHrs <= 0 && compBudgetLim <= 0) {
+          notifyToast('复合条件轮换需至少启用 1 项有效触发条件（流量红线 / 连续值班时长 / 月费红线）', 'warning');
+          return;
+        }
         rotationModal.busy = true;
         try {
           const isMonth = rotationModal.form.mode === 'shift' && rotationModal.form.shiftScheduleType === 'month';
           const isTimetable = rotationModal.form.mode === 'shift' && rotationModal.form.shiftScheduleType === 'timetable';
+          const isBudgetLike = rotationModal.form.mode === 'budget' || (isComposite && compBudgetLim > 0);
           const planPayload = {
             ...rotationModal.form.plan,
+            note: (rotationModal.form.note || '').trim(),
             cycle: isMonth ? 'month' : 'day',
             windowStart: isMonth && !rotationModal.form.windowAllDay ? rotationModal.form.windowStart : '',
             windowEnd: isMonth && !rotationModal.form.windowAllDay ? rotationModal.form.windowEnd : '',
             evalIntervalHours: (rotationModal.form.mode === 'balance' || (rotationModal.form.mode === 'budget' && rotationModal.form.budgetStrategy === 'equalize')) ? (Number(rotationModal.form.evalIntervalHours) || 0) : 0,
             failoverEnabled: rotationModal.form.failoverEnabled !== false,
             budgetLimit: rotationModal.form.mode === 'budget' ? (Number(rotationModal.form.budgetLimit) || 0) : 0,
-            budgetCurrency: rotationModal.form.mode === 'budget' ? (rotationModal.form.budgetCurrency || '') : '',
+            budgetCurrency: isBudgetLike ? (rotationModal.form.budgetCurrency || '') : '',
             budgetStrategy: rotationModal.form.mode === 'budget' ? (rotationModal.form.budgetStrategy || 'relay') : '',
             budgetDiff: rotationModal.form.mode === 'budget' ? (Number(rotationModal.form.budgetDiff) || 0.05) : 0,
-            budgetIncludeUnposted: rotationModal.form.mode === 'budget' ? !!rotationModal.form.budgetIncludeUnposted : undefined,
-            budgetBasis: rotationModal.form.mode === 'budget' ? (rotationModal.form.budgetBasis || 'pretax') : '',
+            budgetIncludeUnposted: isBudgetLike ? !!rotationModal.form.budgetIncludeUnposted : undefined,
+            budgetBasis: isBudgetLike ? (rotationModal.form.budgetBasis || 'pretax') : '',
             budgetExhaustedAction: rotationModal.form.mode === 'budget' ? (rotationModal.form.budgetExhaustedAction || 'stop_all') : '',
-            budgetRefreshMinutes: rotationModal.form.mode === 'budget' ? (Number(rotationModal.form.budgetRefreshMinutes) || 15) : 0,
+            budgetRefreshMinutes: isBudgetLike ? (Number(rotationModal.form.budgetRefreshMinutes) || 15) : 0,
+            triggerLogic: isComposite ? (rotationModal.form.triggerLogic === 'and' ? 'and' : 'or') : '',
+            triggerTrafficGb: isComposite ? compTrafficGb : 0,
+            triggerDurationHours: isComposite ? compDurationHrs : 0,
+            triggerBudgetLimit: isComposite ? compBudgetLim : 0,
+            compositeExhaustedAction: isComposite ? (rotationModal.form.compositeExhaustedAction || 'stop_all') : '',
             healthCheck: rotationModal.form.hcEnabled ? {
               enabled: true,
               protocol: rotationModal.form.hcProtocol || 'tcp',
@@ -2401,7 +2754,7 @@
             endTime: isTimetable ? (cfg.endTime || '') : '',
             startDay: isMonth ? (Number(cfg.startDay) || 0) : 0,
             endDay: isMonth ? (Number(cfg.endDay) || 0) : 0,
-            offAction: (rotationModal.form.mode === 'balance' || rotationModal.form.mode === 'budget') ? (cfg.offAction || (rotationModal.form.mode === 'budget' ? 'stop' : 'keep')) : 'stop',
+            offAction: (rotationModal.form.mode === 'balance' || rotationModal.form.mode === 'budget' || isComposite) ? (cfg.offAction || ((rotationModal.form.mode === 'budget' || isComposite) ? 'stop' : 'keep')) : 'stop',
             disabled: !!cfg.disabled
           }));
           const payload = {
@@ -2438,7 +2791,7 @@
           let action = forceAction || 'switch_rotation_group';
           if (!forceAction) {
             if (rg.mode === 'balance') action = 'balance_rotation_group';
-            else if (rg.mode === 'budget') action = 'budget_rotation_group';
+            else if (rg.mode === 'budget' || rg.mode === 'composite') action = 'budget_rotation_group';
           }
           const res = await API.postJSON(action, { id: rg.id });
           notifyToast(res.message || '执行完成', 'success');
@@ -2502,18 +2855,29 @@
           badge: '定时排班',
           title: '多机定时联合换班 / 故障主备高可用',
           desc: '支持一键平摊 24 小时时刻表或每月 1–31 日排班，或按优先级自动主备转移，异常超时自动顺延接替。'
+        },
+        {
+          id: 'composite_or_and',
+          badge: '或 OR / 并 AND',
+          title: '复合条件轮换（或/并 · 流量 N GB 或 N 天）',
+          desc: '自由组合「本月流量红线 + 连续值班天数 + 单号月费红线」，支持满足任一即切（OR）或全部满足才切（AND），自动省钱停机并同步共享域名。'
         }
       ];
-      const WIZARD_DEFAULT_NAMES = new Set(['', '国际站小额控费接力池', '多号预算控费池', 'CDT 流量均衡池', '多机定时换班池', '主备高可用池']);
+      const WIZARD_DEFAULT_NAMES = new Set(['', '国际站小额控费接力池', '多号预算控费池', 'CDT 流量均衡池', '多机定时换班池', '主备高可用池', '复合条件轮换池']);
       const wizardModal = reactive({
         open: false, step: 1, busy: false, testingBss: false, preflighting: false,
         scenario: 'intl_budget_05',
         membersTouched: false,
         preflight: null,
         form: {
-          name: '', mode: 'budget',
+          name: '', note: '', mode: 'budget',
           budgetLimit: 0.42, budgetCurrency: 'USD', budgetStrategy: 'relay', budgetDiff: 0.05,
           budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetExhaustedAction: 'stop_all', budgetRefreshMinutes: 15,
+          triggerLogic: 'or',
+          triggerTrafficEnabled: true, triggerTrafficGb: 180,
+          triggerDurationEnabled: true, triggerDurationValue: 3, triggerDurationUnit: 'day',
+          triggerBudgetEnabled: true, triggerBudgetLimit: 0.42,
+          compositeExhaustedAction: 'stop_all',
           balanceDiffGb: 10, evalIntervalHours: 1,
           shiftScheduleType: 'timetable', shiftHours: 12,
           domainRecord: '', dnsMode: 'single_active', dnsProxied: false, fallbackIp: '',
@@ -2542,6 +2906,7 @@
       };
       const selectWizardScenario = (id) => {
         wizardModal.scenario = id;
+        wizardModal.preflight = null;
         const f = wizardModal.form;
         const replaceName = WIZARD_DEFAULT_NAMES.has((f.name || '').trim());
         if (id === 'intl_budget_05') {
@@ -2566,6 +2931,17 @@
             mode: 'balance', balanceDiffGb: 10, evalIntervalHours: 1,
             enableBilling: false, applyStopCharging: true, grace: 30
           });
+        } else if (id === 'composite_or_and') {
+          Object.assign(f, {
+            name: replaceName ? '复合条件轮换池' : f.name,
+            mode: 'composite', triggerLogic: 'or',
+            triggerTrafficEnabled: true, triggerTrafficGb: 180,
+            triggerDurationEnabled: true, triggerDurationValue: 3, triggerDurationUnit: 'day',
+            triggerBudgetEnabled: true, triggerBudgetLimit: 0.42,
+            budgetCurrency: '', budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetRefreshMinutes: 15,
+            compositeExhaustedAction: 'stop_all',
+            enableBilling: true, applyStopCharging: true, grace: 30
+          });
         } else {
           Object.assign(f, {
             name: replaceName ? '多机定时换班池' : f.name,
@@ -2581,6 +2957,7 @@
         wizardModal.preflighting = false;
         wizardModal.membersTouched = false;
         wizardModal.form.name = '';
+        wizardModal.form.note = '';
         wizardModal.form.memberIds = [];
         wizardModal.form.domainRecord = '';
         wizardModal.form.dnsMode = 'single_active';
@@ -2604,10 +2981,20 @@
         if (checkBss) wizardModal.testingBss = true;
         else wizardModal.preflighting = true;
         try {
-          const res = await API.postJSON('rotation_wizard_preflight', {
-            memberIds: wizardModal.form.memberIds,
-            checkBss
-          });
+          const f = wizardModal.form;
+          const payload = {
+            memberIds: f.memberIds,
+            checkBss,
+            mode: f.mode
+          };
+          if (f.mode === 'composite') {
+            payload.triggerLogic = f.triggerLogic === 'and' ? 'and' : 'or';
+            payload.triggerTrafficGb = f.triggerTrafficEnabled ? Number(f.triggerTrafficGb) || 0 : 0;
+            payload.triggerDurationHours = f.triggerDurationEnabled ? durationToHours(f.triggerDurationValue, f.triggerDurationUnit) : 0;
+            payload.triggerBudgetLimit = f.triggerBudgetEnabled ? Number(f.triggerBudgetLimit) || 0 : 0;
+            payload.compositeExhaustedAction = f.compositeExhaustedAction || 'stop_all';
+          }
+          const res = await API.postJSON('rotation_wizard_preflight', payload);
           wizardModal.preflight = res.data;
           if (checkBss) {
             const okCnt = (res.data?.bssChecks || []).filter((c) => c.ok).length;
@@ -2700,6 +3087,19 @@
             notifyToast('单号月费切换红线必须大于 0', 'warning');
             return;
           }
+          if (f.mode === 'composite') {
+            const tTraffic = f.triggerTrafficEnabled ? Math.max(0, Number(f.triggerTrafficGb) || 0) : 0;
+            const tDurHrs = f.triggerDurationEnabled ? durationToHours(f.triggerDurationValue, f.triggerDurationUnit) : 0;
+            const tBudget = f.triggerBudgetEnabled ? Math.max(0, Number(f.triggerBudgetLimit) || 0) : 0;
+            if (f.triggerDurationEnabled && !(tDurHrs >= 1 / 60 && tDurHrs <= 744)) {
+              notifyToast('连续值班时长需在 1 分钟至 31 天（744 小时）之间', 'warning');
+              return;
+            }
+            if (tTraffic <= 0 && tDurHrs <= 0 && tBudget <= 0) {
+              notifyToast('复合条件轮换需至少启用 1 项有效触发条件（流量 / 时长 / 月费）', 'warning');
+              return;
+            }
+          }
           if (f.fallbackIp.trim() && !f.domainRecord.trim()) {
             notifyToast('设置备用 IPv4 时必须填写共享域名', 'warning');
             return;
@@ -2738,6 +3138,17 @@
             notifyToast('单号月费切换红线必须大于 0', 'warning');
             return;
           }
+          const wizCompTraffic = resolvedMode === 'composite' && f.triggerTrafficEnabled ? Math.max(0, Number(f.triggerTrafficGb) || 0) : 0;
+          const wizCompDurHrs = resolvedMode === 'composite' && f.triggerDurationEnabled ? durationToHours(f.triggerDurationValue, f.triggerDurationUnit) : 0;
+          const wizCompBudget = resolvedMode === 'composite' && f.triggerBudgetEnabled ? Math.max(0, Number(f.triggerBudgetLimit) || 0) : 0;
+          if (resolvedMode === 'composite' && f.triggerDurationEnabled && !(wizCompDurHrs >= 1 / 60 && wizCompDurHrs <= 744)) {
+            notifyToast('连续值班时长需在 1 分钟至 31 天（744 小时）之间', 'warning');
+            return;
+          }
+          if (resolvedMode === 'composite' && wizCompTraffic <= 0 && wizCompDurHrs <= 0 && wizCompBudget <= 0) {
+            notifyToast('复合条件轮换需至少启用 1 项有效触发条件（流量 / 时长 / 月费）', 'warning');
+            return;
+          }
           wizardModal.busy = true;
           try {
             const n = f.memberIds.length;
@@ -2746,7 +3157,7 @@
                 accountId: accId,
                 priority: idx + 1,
                 slotName: `节点 ${idx + 1}`,
-                offAction: (resolvedMode === 'budget' || f.applyStopCharging) ? 'stop' : 'keep',
+                offAction: (resolvedMode === 'budget' || resolvedMode === 'composite' || f.applyStopCharging) ? 'stop' : 'keep',
                 disabled: false
               };
               if (resolvedMode === 'shift' && f.shiftScheduleType === 'timetable') {
@@ -2767,6 +3178,7 @@
               warm: 0,
               cooldown: 60,
               simulate: !!simulateOnly,
+              note: (f.note || '').trim(),
               hours: [],
               cycle: (resolvedMode === 'shift' && f.shiftScheduleType === 'month') ? 'month' : 'day',
               evalIntervalHours: (resolvedMode === 'balance' || (resolvedMode === 'budget' && f.budgetStrategy === 'equalize')) ? (f.evalIntervalHours === 0 ? 0 : (Number(f.evalIntervalHours) || 1)) : 0,
@@ -2781,6 +3193,18 @@
               plan.budgetBasis = f.budgetBasis || 'pretax';
               plan.budgetExhaustedAction = f.budgetExhaustedAction || 'stop_all';
               plan.budgetRefreshMinutes = Number(f.budgetRefreshMinutes) || 15;
+            } else if (resolvedMode === 'composite') {
+              plan.triggerLogic = f.triggerLogic === 'and' ? 'and' : 'or';
+              plan.triggerTrafficGb = wizCompTraffic;
+              plan.triggerDurationHours = wizCompDurHrs;
+              plan.triggerBudgetLimit = wizCompBudget;
+              plan.compositeExhaustedAction = f.compositeExhaustedAction || 'stop_all';
+              if (wizCompBudget > 0) {
+                plan.budgetCurrency = f.budgetCurrency || '';
+                plan.budgetIncludeUnposted = !!f.budgetIncludeUnposted;
+                plan.budgetBasis = f.budgetBasis || 'pretax';
+                plan.budgetRefreshMinutes = Number(f.budgetRefreshMinutes) || 15;
+              }
             }
             if (f.enableHealthCheck) {
               plan.healthCheck = {
@@ -2795,7 +3219,7 @@
               };
             }
             const res = await API.postJSON('apply_rotation_wizard', {
-              enableBilling: resolvedMode === 'budget' && !!f.enableBilling,
+              enableBilling: (resolvedMode === 'budget' || (resolvedMode === 'composite' && wizCompBudget > 0)) && !!f.enableBilling,
               applyStopCharging: !!f.applyStopCharging,
               group: {
                 name: f.name.trim(),
@@ -2966,12 +3390,12 @@
         let count = 0;
         for (const inst of source) {
           if (!inst.publicIp) continue;
-          const alias = String(inst.instanceName || inst.remark || inst.instanceId || ('ecs-' + inst.id))
+          const alias = String(instDisplayName(inst) || inst.remark || inst.instanceId || ('ecs-' + inst.id))
             .replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || ('ecs-' + inst.id);
           lines.push(`Host ${alias}`);
           lines.push(`    HostName ${inst.publicIp}`);
           lines.push(`    User root`);
-          lines.push(`    # Region: ${inst.regionId}  Instance: ${inst.instanceId}`);
+          lines.push(`    # Region: ${inst.regionId}  Instance: ${inst.instanceId}  Account: ${instAccountLabel(inst)}`);
           lines.push('');
           count++;
         }
@@ -2988,16 +3412,19 @@
         const source = onlySelected && selectedInstanceIds.value.length
           ? instances.value.filter((i) => selectedInstanceIds.value.includes(i.id))
           : visibleInstances.value;
-        const rows = [['实例名称', '实例ID', '地域', '状态', '公网IP', '带宽(Mbps)', '本月出站(GB)', '归属策略']];
+        const rows = [['面板名称', '云端原名', '所属账号', '实例ID', '地域', '状态', '公网IP', '带宽(Mbps)', '本月出站(GB)', '标签', '归属策略']];
         for (const inst of source) {
           rows.push([
+            privacy.value ? '***' : instDisplayName(inst),
             privacy.value ? '***' : (inst.instanceName || inst.instanceId),
+            privacy.value ? '***' : `${instAccountLabel(inst)} (${instAccountSite(inst)})`,
             privacy.value ? '***' : inst.instanceId,
             inst.regionId || '',
             statusText(inst.status),
             privacy.value ? '***' : (inst.publicIp || ''),
             inst.internetMaxBandwidthOut || 0,
             Number(inst.effectiveTrafficUsed ?? inst.trafficUsed ?? 0).toFixed(2),
+            privacy.value ? '***' : (inst.customTags || []).join(' / '),
             ownerBadgeText(inst)
           ]);
         }
@@ -3009,6 +3436,227 @@
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 15000);
         notifyToast(`已导出 ${source.length} 条实例清单`, 'success');
+      };
+
+      // --- 1-Click Instance Label / Rename, Batch Labeling & Account Group Quick Label ---
+      const mergeTagList = (existing, incoming) => {
+        const out = [];
+        const seen = new Set();
+        for (const raw of [...(existing || []), ...(incoming || [])]) {
+          const t = String(raw || '').trim().slice(0, 20);
+          if (!t) continue;
+          const k = t.toLowerCase();
+          if (seen.has(k)) continue;
+          seen.add(k);
+          out.push(t);
+          if (out.length >= 8) break;
+        }
+        return out;
+      };
+
+      const labelModal = reactive({
+        open: false, busy: false, inst: null,
+        form: {
+          accountId: 0,
+          customName: '',
+          customTags: [],
+          tagInput: '',
+          customNote: '',
+          colorTag: '',
+          syncCloudName: false
+        }
+      });
+      const openLabelModal = (inst) => {
+        if (!inst) return;
+        labelModal.inst = inst;
+        Object.assign(labelModal.form, {
+          accountId: inst.id,
+          customName: inst.customName || '',
+          customTags: Array.isArray(inst.customTags) ? inst.customTags.slice(0, 8) : [],
+          tagInput: '',
+          customNote: inst.customNote || '',
+          colorTag: inst.colorTag || '',
+          syncCloudName: false
+        });
+        labelModal.open = true;
+      };
+      const addLabelTagsFromInput = () => {
+        const tokens = parseTagTokens(labelModal.form.tagInput);
+        if (!tokens.length) return;
+        const merged = mergeTagList(labelModal.form.customTags, tokens);
+        if (labelModal.form.customTags.length + tokens.length > 8 && merged.length === 8) {
+          notifyToast('最多支持 8 个自定义标签', 'warning', 2200);
+        }
+        labelModal.form.customTags = merged;
+        labelModal.form.tagInput = '';
+      };
+      const toggleLabelPresetTag = (tag) => {
+        const idx = labelModal.form.customTags.findIndex((t) => t.toLowerCase() === tag.toLowerCase());
+        if (idx >= 0) {
+          labelModal.form.customTags.splice(idx, 1);
+        } else {
+          if (labelModal.form.customTags.length >= 8) {
+            notifyToast('最多支持 8 个自定义标签', 'warning', 2200);
+            return;
+          }
+          labelModal.form.customTags.push(tag);
+        }
+      };
+      const removeLabelTag = (tag) => {
+        labelModal.form.customTags = labelModal.form.customTags.filter((t) => t !== tag);
+      };
+      const saveInstanceLabel = async () => {
+        if (labelModal.busy) return;
+        addLabelTagsFromInput();
+        const f = labelModal.form;
+        labelModal.busy = true;
+        try {
+          const res = await API.postJSON('save_instance_label', {
+            accountId: f.accountId,
+            customName: f.customName.trim().slice(0, 60),
+            customTags: f.customTags.slice(0, 8),
+            customNote: f.customNote.trim().slice(0, 300),
+            colorTag: f.colorTag || '',
+            syncCloudName: !!f.syncCloudName
+          });
+          const target = instances.value.find((x) => x.id === f.accountId);
+          if (target) {
+            const nextCustomName = res.data?.customName ?? f.customName.trim().slice(0, 60);
+            const nextTags = Array.isArray(res.data?.customTags) ? res.data.customTags : f.customTags.slice(0, 8);
+            const nextNote = res.data?.customNote ?? f.customNote.trim().slice(0, 300);
+            const nextColor = res.data?.colorTag ?? (f.colorTag || '');
+            target.customName = nextCustomName;
+            target.customTags = nextTags;
+            target.customNote = nextNote;
+            target.colorTag = nextColor;
+            if (res.data?.instanceName) target.instanceName = res.data.instanceName;
+            target.displayName = res.data?.displayName || nextCustomName || target.instanceName || target.instanceId;
+          }
+          labelModal.open = false;
+          const cloudWarn = res.cloudSyncWarning || res.cloudWarning || res.warning;
+          if (cloudWarn) {
+            notifyToast(`本地别名与标注已保存，但同步云端名称提示：${cloudWarn}`, 'warning', 5200);
+          } else {
+            notifyToast(res.message || '实例别名与标注已保存', 'success', 2600);
+          }
+          fetchStatusData().catch(() => {});
+          if (activeTab.value === 'rotation') fetchRotationGroups().catch(() => {});
+        } catch (err) {
+          notifyToast(err.message, 'error');
+        } finally {
+          labelModal.busy = false;
+        }
+      };
+
+      const batchLabelModal = reactive({
+        open: false, busy: false,
+        mode: 'add_tags', // 'add_tags' | 'set_tags' | 'clear_tags' | 'set_color'
+        tags: [], tagInput: '', colorTag: ''
+      });
+      const openBatchLabelModal = () => {
+        if (!selectedInstanceIds.value.length) {
+          notifyToast('请先勾选至少一台实例', 'warning');
+          return;
+        }
+        batchLabelModal.mode = 'add_tags';
+        batchLabelModal.tags = [];
+        batchLabelModal.tagInput = '';
+        batchLabelModal.colorTag = '';
+        batchLabelModal.open = true;
+      };
+      const addBatchTagsFromInput = () => {
+        const tokens = parseTagTokens(batchLabelModal.tagInput);
+        if (!tokens.length) return;
+        batchLabelModal.tags = mergeTagList(batchLabelModal.tags, tokens);
+        batchLabelModal.tagInput = '';
+      };
+      const toggleBatchPresetTag = (tag) => {
+        const idx = batchLabelModal.tags.findIndex((t) => t.toLowerCase() === tag.toLowerCase());
+        if (idx >= 0) batchLabelModal.tags.splice(idx, 1);
+        else if (batchLabelModal.tags.length < 8) batchLabelModal.tags.push(tag);
+        else notifyToast('最多支持 8 个标签', 'warning', 2000);
+      };
+      const removeBatchTag = (tag) => {
+        batchLabelModal.tags = batchLabelModal.tags.filter((t) => t !== tag);
+      };
+      const saveBatchLabel = async () => {
+        if (batchLabelModal.busy) return;
+        addBatchTagsFromInput();
+        const ids = selectedInstanceIds.value.slice();
+        if (!ids.length) { notifyToast('请先勾选实例', 'warning'); return; }
+        if ((batchLabelModal.mode === 'add_tags' || batchLabelModal.mode === 'set_tags') && !batchLabelModal.tags.length) {
+          notifyToast('请至少选择或输入一个标签', 'warning');
+          return;
+        }
+        batchLabelModal.busy = true;
+        try {
+          const res = await API.postJSON('batch_label_instances', {
+            accountIds: ids,
+            mode: batchLabelModal.mode,
+            tags: batchLabelModal.tags.slice(0, 8),
+            colorTag: batchLabelModal.colorTag || ''
+          });
+          notifyToast(res.message || `已更新 ${ids.length} 台实例标注`, 'success');
+          batchLabelModal.open = false;
+          selectedInstanceIds.value = [];
+          await fetchStatusData();
+        } catch (err) {
+          notifyToast(err.message, 'error');
+        } finally {
+          batchLabelModal.busy = false;
+        }
+      };
+
+      const accountLabelModal = reactive({
+        open: false, busy: false,
+        form: { groupKey: '', remark: '', colorTag: '', note: '' }
+      });
+      const openAccountLabelModal = (acc) => {
+        if (!acc) return;
+        Object.assign(accountLabelModal.form, {
+          groupKey: acc.groupKey || '',
+          remark: acc.remark || '',
+          colorTag: acc.colorTag || '',
+          note: acc.note || ''
+        });
+        accountLabelModal.open = true;
+      };
+      const saveAccountGroupLabel = async () => {
+        if (accountLabelModal.busy) return;
+        const f = accountLabelModal.form;
+        if (!f.groupKey) return;
+        const nextRemark = f.remark.trim().slice(0, 40);
+        const nextColor = f.colorTag || '';
+        const nextNote = f.note.trim().slice(0, 200);
+        accountLabelModal.busy = true;
+        try {
+          const res = await API.postJSON('save_account_group_label', {
+            groupKey: f.groupKey,
+            remark: nextRemark,
+            colorTag: nextColor,
+            note: nextNote
+          });
+          const acc = (config.value.Accounts || []).find((a) => a.groupKey === f.groupKey);
+          if (acc) {
+            acc.remark = nextRemark;
+            acc.colorTag = nextColor;
+            acc.note = nextNote;
+          }
+          for (const inst of instances.value) {
+            if (inst.groupKey === f.groupKey) {
+              inst.accountRemark = nextRemark;
+              inst.remark = nextRemark;
+              inst.accountColor = nextColor;
+            }
+          }
+          accountLabelModal.open = false;
+          notifyToast(res.message || '账号备注与色标已更新', 'success', 2600);
+          Promise.all([fetchConfig(true), fetchStatusData(), fetchOverviewCharts()]).catch(() => {});
+        } catch (err) {
+          notifyToast(err.message, 'error');
+        } finally {
+          accountLabelModal.busy = false;
+        }
       };
       const deleteRotationGroup = async (rg) => {
         const res = await askConfirm({ title: '删除编排组', message: `确定删除编排组「${rg.name}」？不会影响实例本身。`, confirmText: '删除', danger: true });
@@ -3027,7 +3675,7 @@
         open: false, editIndex: -1, busy: false, testing: false, testResult: null,
         form: {
           AccessKeyId: '', AccessKeySecret: '', regionId: 'cn-hongkong', maxTraffic: 200,
-          remark: '', siteType: 'china', groupKey: '',
+          remark: '', colorTag: '', note: '', siteType: 'china', groupKey: '',
           scheduleEnabled: false, scheduleMode: 'daily', scheduleStartEnabled: true, scheduleStopEnabled: true,
           startTime: '08:00', stopTime: '23:00', scheduleWeekdays: '', startCron: '0 8 * * 1-5', stopCron: '0 23 * * 1-5',
           balanceAlertThreshold: 0, monthlyBudgetLimit: 0, budgetAction: 'notify_only', budgetExtrapolate: false
@@ -3048,6 +3696,8 @@
             regionId: acc.regionId || 'cn-hongkong',
             maxTraffic: Number(acc.maxTraffic) || 200,
             remark: acc.remark || '',
+            colorTag: acc.colorTag || '',
+            note: acc.note || '',
             siteType: acc.siteType || 'china',
             groupKey: acc.groupKey || '',
             scheduleEnabled: !!acc.scheduleEnabled,
@@ -3067,7 +3717,7 @@
         } else {
           Object.assign(accountModal.form, {
             AccessKeyId: '', AccessKeySecret: '', regionId: 'cn-hongkong', maxTraffic: 200,
-            remark: '', siteType: 'china', groupKey: '',
+            remark: '', colorTag: '', note: '', siteType: 'china', groupKey: '',
             scheduleEnabled: false, scheduleMode: 'daily', scheduleStartEnabled: true, scheduleStopEnabled: true,
             startTime: '08:00', stopTime: '23:00', scheduleWeekdays: '', startCron: '0 8 * * 1-5', stopCron: '0 23 * * 1-5',
             balanceAlertThreshold: 0, monthlyBudgetLimit: 0, budgetAction: 'notify_only', budgetExtrapolate: false
@@ -3889,6 +4539,9 @@
         caModal.open = false;
         batchAudit.open = false;
         budgetSim.open = false;
+        labelModal.open = false;
+        batchLabelModal.open = false;
+        accountLabelModal.open = false;
         closeEipModal();
         keepaliveModal.open = false;
         closeCreateModal();
@@ -3991,7 +4644,7 @@
           if (paletteOpen.value) { closePalette(); return; }
           if (confirmDialog.open) { resolveConfirm(false); return; }
           if(tasks.open){tasks.open=false;return}
-          for(const modal of [bwModal,probeModal,sgModal,opsModal,caModal,batchAudit,budgetSim,keepaliveModal,spotModal,rotationModal,wizardModal,accountModal,billingModal]){
+          for(const modal of [labelModal,batchLabelModal,accountLabelModal,bwModal,probeModal,sgModal,opsModal,caModal,batchAudit,budgetSim,keepaliveModal,spotModal,rotationModal,wizardModal,accountModal,billingModal]){
             if(modal.open){modal.open=false;return}
           }
           if(eipModal.open){closeEipModal();return}
@@ -4084,11 +4737,12 @@
         ...extra,
         setHour:(hour,id)=>{const p=rotationModal.form.plan;if(p.hours.length!==24)p.hours=Array(24).fill(0);p.hours[hour]=Number(id)},
         // constants
-        REGIONS, OS_OPTIONS, INSTANCE_TYPES, WEEKDAYS, WEBHOOK_PRESETS, currentOrigin,
+        REGIONS, OS_OPTIONS, INSTANCE_TYPES, WEEKDAYS, WEBHOOK_PRESETS, COLOR_TAGS, QUICK_TAG_PRESETS, currentOrigin,
         themeMode, isDark, setTheme, cycleTheme, themeText, uiStyle, setUiStyle, styleMenuOpen, themeList, currentThemeMeta, motion, allowMotion, nav, privacy, togglePrivacy, showBrand, displayedLogo, logoChoice, logos, logo, bandwidth, poolIndex, rowPool, shortcutKey, pageTitle,
         readError,backupStatus,activity,pools,poolKey,summary,displayUsedGb,multiPool,protectionLabel,poolProtection,gb,issue,regionName,meterState,poolWarning,poolWarnings,
-        alertList,visibleInstances,sparkline,lastSample,costLabel,trendPoints,
-        privateText,safeLog,accountTotal,protectedName,protectClick,localGif,gifSelected,useGif,selectPortrait,importLogoGif,removeLogoGif,savedThreshold,savedAction,savedBillingEnabled,openInstanceLogs,
+        alertList,visibleInstances,groupedVisibleInstances,sparkline,lastSample,costLabel,trendPoints,
+        privateText,protectedLabel,safeLog,accountTotal,protectedName,protectClick,localGif,gifSelected,useGif,selectPortrait,importLogoGif,removeLogoGif,savedThreshold,savedAction,savedBillingEnabled,openInstanceLogs,
+        colorTagHex,colorTagLabel,accountGroupColor,accountIndexOf,instDisplayName,instAccountLabel,instAccountSite,instAccountColor,instOptionLabel,
         reloadView,tasks,showTasks,resumeTask,revealTask,sim,simulate,uploadBackup,toggleDay,recommended,recommendQuota,discover,
         // auth
         booting, initialized, loggedIn, passwordLoginEnabled, passkeyEnabled, passkeySupported,
@@ -4098,9 +4752,9 @@
         activeTab, settingsSubTab, mobileMenuOpen, menuAccount, toasts, notifyToast, dismissToast,
         confirmDialog, resolveConfirm,
         // core data
-        config, settingsDirty, instances, filteredInstances, systemLastRun, syncInterval, syncingAll, versionInfo,
+        config, settingsDirty, instances, filteredInstances, allInstanceTags, accountFilterOptions, systemLastRun, syncInterval, syncingAll, versionInfo,
         scopeInstances,runningCount, stoppedCount, spotCount, onlineProbeCount, configuredProbeCount, softBreakerCount,
-        billingSummary, instanceSearch, instanceFilter, instanceOwnerFilter, instanceViewMode, setInstanceViewMode, canDragInstances, draggingInstId, onInstanceDragStart, onInstanceDrop, busyIds, openMenuId, toggleActionMenu, closeActionMenu,
+        billingSummary, instanceSearch, instanceFilter, instanceOwnerFilter, instanceAccountFilter, instanceTagFilter, instanceGroupByAccount, toggleGroupByAccount, jumpToAccountInstances, clearInstanceFilters, hasActiveInstanceFilters, instanceViewMode, setInstanceViewMode, canDragInstances, draggingInstId, onInstanceDragStart, onInstanceDrop, busyIds, openMenuId, toggleActionMenu, closeActionMenu,
         drawerOpen, drawerInst, drawerChartRange, drawerChartEl, drawerHistoryLoading, openInstanceDrawer, closeInstanceDrawer,
         paletteOpen, paletteQuery, paletteInputEl, openPalette, closePalette, paletteMatchedInstances, paletteActions, runPaletteAction,
         // charts
@@ -4110,12 +4764,15 @@
         // logs
         logController, LogView,
         // formatting & helpers
-        formatGB, formatPct, formatRate, formatTime, formatCountdown, formatCurrencyValue, formatBillingAmount, formatMoneyPrecise,
+        formatGB, formatPct, formatRate, formatTime, formatCountdown, formatDutyDuration, formatCurrencyValue, formatBillingAmount, formatMoneyPrecise,
         statusText, statusBadgeClass, softBreakerLabel, thresholdActionLabel, rotationModeLabel, ddnsConfigured, goConfigureDDNS, ownerBadgeText, ownerBadgeClass, healthStateLabel, healthStateClass, copyText,
-        // instance actions & F5 batch
+        // instance actions & F5 batch & quick labeling
         syncAllInstances, runMonitorNow, updatePreferredStopMode, refreshInstance, controlInstance, rebootInstance, replaceInstanceIP, startFreshEipReplace,
         openVnc, recoverSoftBreaker, releaseInstance,
         selectedInstanceIds, allVisibleSelected, batchBusy, toggleSelectInstance, toggleSelectAllVisible, clearInstanceSelection, runBatchAction, exportSSHConfig, exportInstancesCSV,
+        labelModal, openLabelModal, addLabelTagsFromInput, toggleLabelPresetTag, removeLabelTag, saveInstanceLabel,
+        batchLabelModal, openBatchLabelModal, addBatchTagsFromInput, toggleBatchPresetTag, removeBatchTag, saveBatchLabel,
+        accountLabelModal, openAccountLabelModal, saveAccountGroupLabel,
         // modals & wizard & F1/F3/F4/F6
         bwModal, openBandwidthModal, saveBandwidth,
         probeModal, openProbeModal, generateProbeToken, saveProbeSettings, removeProbe,
@@ -4125,6 +4782,7 @@
         createModal, openCreateModal, onCreateAccountChange, fetchCreateDiskOptions, previewCreateECS, submitCreateECS, closeCreateModal,
         spotModal, openSpotModalForInstance, editSpotTemplate, onSpotOsChange, saveSpotTemplate, deleteSpotTemplate, triggerSpotRebuild,
         rotationModal, draggingRotMemberIdx, openRotationModal, toggleRotationMember, moveRotationMember, onRotMemberDrop, equalSplitShiftHours, equalSplitShiftDays, shiftSchedulePreview, rotationTimelineSegments, saveRotationGroup, switchRotationNow, probeRotationHealthNow, deleteRotationGroup,
+        setCompositeDurationPreset, setWizardDurationPreset, onDurationUnitSwitch, compositeRuleSummary, wizardCompositeRuleSummary,
         WIZARD_SCENARIOS, wizardModal, wizardSelectableInstances, resolvedWizardCurrency, openRotationWizard, selectWizardScenario, toggleWizardMember, runWizardPreflight, wizardCoverageEstimate, wizardNextStep, copyBssRamPolicy, submitRotationWizard,
         refreshingBilling, refreshAllBilling, orphanAudit, scanOrphanResources, cleanupOrphanItem,
         accountModal, openAccountModal, isWeekdaySelected, toggleWeekday, runAccountPermissionTest, saveAccountModal, deleteAccountGroup, syncAccountGroup, restoreScheduleBlock,

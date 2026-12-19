@@ -878,6 +878,12 @@ func (s *Server) authenticatedAction(w http.ResponseWriter, r *http.Request, act
 		s.batchTestAccounts(w, r)
 	case "save_logo_preset":
 		s.saveLogoPreset(w, data)
+	case "save_instance_label":
+		s.saveInstanceLabel(w, r, data)
+	case "batch_label_instances":
+		s.batchLabelInstances(w, data)
+	case "save_account_group_label":
+		s.saveAccountGroupLabel(w, data)
 	case "preview_eip_replace":
 		s.previewEIPReplace(w, r, data)
 	case "start_eip_replace":
@@ -1272,7 +1278,7 @@ func (s *Server) config(w http.ResponseWriter) {
 		}
 		items = append(items, map[string]any{
 			"rate": s.fx(), "ownerKey": g.Owner, "AccessKeyId": g.AccessKeyID, "AccessKeySecret": "********", "AccessKeySecretSet": g.AccessKeySecret != "",
-			"regionId": g.RegionID, "maxTraffic": g.MaxTraffic, "remark": g.Remark, "siteType": g.SiteType, "groupKey": g.GroupKey,
+			"regionId": g.RegionID, "maxTraffic": g.MaxTraffic, "remark": g.Remark, "colorTag": g.ColorTag, "note": g.Note, "siteType": g.SiteType, "groupKey": g.GroupKey,
 			"windows": g.Windows, "poolAlias": g.PoolAlias, "scheduleEnabled": g.ScheduleEnabled, "scheduleMode": fallback(g.ScheduleMode, "daily"),
 			"scheduleStartEnabled": g.ScheduleStartEnabled, "scheduleStopEnabled": g.ScheduleStopEnabled,
 			"startTime": g.StartTime, "stopTime": g.StopTime, "scheduleWeekdays": g.ScheduleWeekdays,
@@ -1576,6 +1582,17 @@ func laterTimestamp(current, candidate string) string {
 
 func (s *Server) status(w http.ResponseWriter) {
 	accounts, _ := s.Store.LoadAccounts(false)
+	groups, _ := s.Store.LoadGroups()
+	groupByKey := make(map[string]app.AccountGroup, len(groups))
+	groupByAKRegion := make(map[string]app.AccountGroup, len(groups))
+	for _, g := range groups {
+		if g.GroupKey != "" {
+			groupByKey[g.GroupKey] = g
+		}
+		if g.AccessKeyID != "" && g.RegionID != "" {
+			groupByAKRegion[g.AccessKeyID+"|"+strings.ToLower(g.RegionID)] = g
+		}
+	}
 	probes, _ := s.Store.ListProbes()
 	probeByAcc := make(map[int64]app.TrafficProbe, len(probes))
 	for _, p := range probes {
@@ -1655,10 +1672,22 @@ func (s *Server) status(w http.ResponseWriter) {
 		if attempt.FirstAt > 0 && now.Unix()-attempt.FirstAt >= 90 {
 			attempt.Phase = "overdue"
 		}
-		label := a.Remark
-		if label == "" {
-			label = maskKey(a.AccessKeyID)
+		grp, hasGrp := groupByKey[a.GroupKey]
+		if !hasGrp && a.AccessKeyID != "" && a.RegionID != "" {
+			grp = groupByAKRegion[a.AccessKeyID+"|"+strings.ToLower(a.RegionID)]
 		}
+		accRemark := strings.TrimSpace(grp.Remark)
+		if accRemark == "" {
+			accRemark = strings.TrimSpace(a.Remark)
+		}
+		if accRemark == "" {
+			accRemark = maskKey(a.AccessKeyID)
+		}
+		customTags := app.SplitTags(a.CustomTags)
+		if customTags == nil {
+			customTags = []string{}
+		}
+		label := accRemark
 		owner := owners[a.ID]
 		var kaInfo any
 		if ka, ok := keepalives[a.ID]; ok {
@@ -1678,6 +1707,8 @@ func (s *Server) status(w http.ResponseWriter) {
 		data = append(data, map[string]any{
 			"trafficStop": attempt.Phase,
 			"id":          a.ID, "accountId": a.ID, "instanceId": a.InstanceID, "instanceName": a.InstanceName,
+			"customName": a.CustomName, "displayName": a.DisplayName(), "customTags": customTags, "customNote": a.CustomNote, "colorTag": a.ColorTag,
+			"siteType": app.NormalizeSiteType(a.SiteType), "accountRemark": accRemark, "accountColor": grp.ColorTag, "accountAkTail": akTail(a.AccessKeyID),
 			"instanceType": a.InstanceType, "instanceChargeType": a.InstanceChargeType,
 			"expiredTime": a.ExpiredTime, "autoReleaseTime": a.AutoReleaseTime, "deletionProtection": a.DeletionProtection,
 			"spotStrategy": a.SpotStrategy, "spotPriceLimit": a.SpotPriceLimit,
@@ -2267,8 +2298,15 @@ func (s *Server) saveAccounts(data map[string]any) ([]string, error) {
 		return nil, err
 	}
 	if raw, ok := data["Accounts"].([]any); ok {
+		type groupLabelPresence struct {
+			hasColor bool
+			hasNote  bool
+		}
+		oldGroups, _ := s.Store.LoadGroups()
 		groups := make([]app.AccountGroup, 0, len(raw))
+		labelPresence := make([]groupLabelPresence, 0, len(raw))
 		for _, v := range raw {
+			rawMap, _ := v.(map[string]any)
 			b, _ := json.Marshal(v)
 			var g app.AccountGroup
 			if json.Unmarshal(b, &g) != nil || strings.TrimSpace(g.AccessKeyID) == "" || strings.TrimSpace(g.RegionID) == "" || !validServerRegionID(g.RegionID) {
@@ -2276,6 +2314,29 @@ func (s *Server) saveAccounts(data map[string]any) ([]string, error) {
 			}
 			g.AccessKeyID = strings.TrimSpace(g.AccessKeyID)
 			g.RegionID = strings.TrimSpace(g.RegionID)
+			var prevGroup *app.AccountGroup
+			for i := range oldGroups {
+				o := &oldGroups[i]
+				if (g.GroupKey != "" && o.GroupKey == g.GroupKey) || (o.AccessKeyID == g.AccessKeyID && strings.EqualFold(o.RegionID, g.RegionID)) {
+					prevGroup = o
+					break
+				}
+			}
+			var presence groupLabelPresence
+			if rawMap != nil {
+				_, presence.hasColor = rawMap["colorTag"]
+				_, presence.hasNote = rawMap["note"]
+				if prevGroup != nil {
+					if !presence.hasColor {
+						g.ColorTag = prevGroup.ColorTag
+					}
+					if !presence.hasNote {
+						g.Note = prevGroup.Note
+					}
+				}
+			}
+			g.ColorTag = app.NormalizeColorTag(g.ColorTag)
+			g.Note = app.TruncateRunes(g.Note, 200)
 			if g.ScheduleEnabled && g.ScheduleMode == "windows" {
 				if err := worker.ValidateWindows(g.Windows); err != nil {
 					return warnings, err
@@ -2286,13 +2347,11 @@ func (s *Server) saveAccounts(data map[string]any) ([]string, error) {
 			{
 				if g.AccessKeySecret == "********" {
 					matched := false
-					if old, _ := s.Store.LoadGroups(); old != nil {
-						for _, o := range old {
-							if o.GroupKey == g.GroupKey && o.AccessKeyID == g.AccessKeyID && strings.EqualFold(o.RegionID, g.RegionID) && o.AccessKeySecret != "" && o.AccessKeySecret != "********" {
-								g.AccessKeySecret = o.AccessKeySecret
-								matched = true
-								break
-							}
+					for _, o := range oldGroups {
+						if o.GroupKey == g.GroupKey && o.AccessKeyID == g.AccessKeyID && strings.EqualFold(o.RegionID, g.RegionID) && o.AccessKeySecret != "" && o.AccessKeySecret != "********" {
+							g.AccessKeySecret = o.AccessKeySecret
+							matched = true
+							break
 						}
 					}
 					if !matched {
@@ -2316,6 +2375,7 @@ func (s *Server) saveAccounts(data map[string]any) ([]string, error) {
 						}
 					}
 					groups = append(groups, g)
+					labelPresence = append(labelPresence, presence)
 				}
 			}
 		}
@@ -2324,6 +2384,27 @@ func (s *Server) saveAccounts(data map[string]any) ([]string, error) {
 		err := func() error {
 			s.Store.ActionMu.Lock()
 			defer s.Store.ActionMu.Unlock()
+			if freshOldGroups, loadErr := s.Store.LoadGroups(); loadErr == nil {
+				for i := range groups {
+					fp := labelPresence[i]
+					if fp.hasColor && fp.hasNote {
+						continue
+					}
+					for j := range freshOldGroups {
+						o := &freshOldGroups[j]
+						if (groups[i].GroupKey != "" && o.GroupKey == groups[i].GroupKey) ||
+							(o.AccessKeyID == groups[i].AccessKeyID && strings.EqualFold(o.RegionID, groups[i].RegionID)) {
+							if !fp.hasColor {
+								groups[i].ColorTag = app.NormalizeColorTag(o.ColorTag)
+							}
+							if !fp.hasNote {
+								groups[i].Note = app.TruncateRunes(o.Note, 200)
+							}
+							break
+						}
+					}
+				}
+			}
 			var err error
 			if err := s.Store.SaveGroups(groups); err != nil {
 				return err
@@ -3627,7 +3708,7 @@ func (s *Server) csrfOK(w http.ResponseWriter, r *http.Request) bool {
 }
 func (s *Server) mutating(a string) bool {
 	switch a {
-	case "save_insights", "set_maintenance", "upload_backup", "discover_regions", "simulate_traffic", "save_config", "upload_logo", "clear_logs", "logout", "create_ecs", "consume_ecs_create_task", "fetch_instances", "test_account", "preview_ecs_create", "get_bill_details", "get_vnc_url", "get_ecs_disk_options", "control_instance", "reboot_instance", "modify_bandwidth", "recover_soft_breaker", "delete_instance", "replace_instance_ip", "refresh_account", "sync_account_group", "sync_instances", "restore_schedule_block", "send_test_email", "send_test_telegram", "send_test_webhook", "send_test_bark", "passkey_register_start", "passkey_register_finish", "rename_passkey", "delete_passkey", "create_backup", "restore_backup", "preview_backup", "create_probe_token", "set_probe_mode", "delete_probe", "calibrate_probe", "save_spot_template", "delete_spot_template", "trigger_spot_rebuild", "save_rotation_group", "delete_rotation_group", "switch_rotation_group", "balance_rotation_group", "budget_rotation_group", "probe_rotation_health", "rotation_wizard_preflight", "apply_rotation_wizard", "refresh_billing", "scan_orphan_resources", "cleanup_orphan_resource", "test_dns_connection", "verify_dns_record", "batch_instance_action", "create_api_key", "revoke_api_key", "revoke_session", "revoke_other_sessions", "start_eip_replace", "rollback_eip_replace", "retry_eip_replace", "release_old_eip", "save_keepalive", "delete_keepalive", "set_preferred_stop_mode", "reorder_instances", "save_dns_record", "bind_dns_record", "delete_dns_record", "reorder_dns_records", "sync_dns_record", "sync_all_dns_records", "run_monitor_now", "get_account_assets", "estimate_ecs_price", "get_spot_price_radar", "get_security_group_rules", "add_security_group_rule", "revoke_security_group_rule", "modify_instance_attr", "set_auto_release_time", "list_instance_snapshots", "create_temp_snapshot", "reset_disk_snapshot", "replace_system_disk", "cloud_assistant_status", "cloud_assistant_exec", "get_instance_metrics", "simulate_budget_rotation", "batch_test_accounts", "save_logo_preset":
+	case "save_insights", "set_maintenance", "upload_backup", "discover_regions", "simulate_traffic", "save_config", "upload_logo", "clear_logs", "logout", "create_ecs", "consume_ecs_create_task", "fetch_instances", "test_account", "preview_ecs_create", "get_bill_details", "get_vnc_url", "get_ecs_disk_options", "control_instance", "reboot_instance", "modify_bandwidth", "recover_soft_breaker", "delete_instance", "replace_instance_ip", "refresh_account", "sync_account_group", "sync_instances", "restore_schedule_block", "send_test_email", "send_test_telegram", "send_test_webhook", "send_test_bark", "passkey_register_start", "passkey_register_finish", "rename_passkey", "delete_passkey", "create_backup", "restore_backup", "preview_backup", "create_probe_token", "set_probe_mode", "delete_probe", "calibrate_probe", "save_spot_template", "delete_spot_template", "trigger_spot_rebuild", "save_rotation_group", "delete_rotation_group", "switch_rotation_group", "balance_rotation_group", "budget_rotation_group", "probe_rotation_health", "rotation_wizard_preflight", "apply_rotation_wizard", "refresh_billing", "scan_orphan_resources", "cleanup_orphan_resource", "test_dns_connection", "verify_dns_record", "batch_instance_action", "create_api_key", "revoke_api_key", "revoke_session", "revoke_other_sessions", "start_eip_replace", "rollback_eip_replace", "retry_eip_replace", "release_old_eip", "save_keepalive", "delete_keepalive", "set_preferred_stop_mode", "reorder_instances", "save_dns_record", "bind_dns_record", "delete_dns_record", "reorder_dns_records", "sync_dns_record", "sync_all_dns_records", "run_monitor_now", "get_account_assets", "estimate_ecs_price", "get_spot_price_radar", "get_security_group_rules", "add_security_group_rule", "revoke_security_group_rule", "modify_instance_attr", "set_auto_release_time", "list_instance_snapshots", "create_temp_snapshot", "reset_disk_snapshot", "replace_system_disk", "cloud_assistant_status", "cloud_assistant_exec", "get_instance_metrics", "simulate_budget_rotation", "batch_test_accounts", "save_logo_preset", "save_instance_label", "batch_label_instances", "save_account_group_label":
 		return true
 	}
 	return false
@@ -3651,14 +3732,19 @@ func (s *Server) dispatchEvent(ctx context.Context, event notify.Event) {
 }
 
 func accountDisplay(account app.Account) string {
-	if account.Remark != "" {
-		return account.Remark
+	remark := strings.TrimSpace(account.Remark)
+	custom := strings.TrimSpace(account.CustomName)
+	if custom != "" {
+		if remark != "" && !strings.EqualFold(remark, custom) {
+			return remark + " / " + custom
+		}
+		return custom
 	}
-	if account.InstanceName != "" {
-		return account.InstanceName
+	if remark != "" {
+		return remark
 	}
-	if account.InstanceID != "" {
-		return account.InstanceID
+	if display := account.DisplayName(); display != "" {
+		return display
 	}
 	return maskKey(account.AccessKeyID)
 }

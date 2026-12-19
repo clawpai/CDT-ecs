@@ -134,7 +134,11 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 		offAct := m.OffAction
 		if offAct == "" {
-			offAct = "keep"
+			if rg.Mode == "composite" || rg.Mode == "budget" {
+				offAct = "stop"
+			} else {
+				offAct = "keep"
+			}
 		}
 		offActionByAcc[m.AccountID] = offAct
 		a, ok := accMap[m.AccountID]
@@ -608,6 +612,18 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 			}
 		}
 
+	case "composite":
+		compRes := w.evaluateCompositeGroup(ctx, rg, eligible, preHealthEligible, allMembers, poolSnapByAcc, offActionByAcc, currentIdx, now, shutdownMode, sim, forceNext, forceBalance)
+		slotKey = compRes.slotKey
+		nextSwitchAt = compRes.nextSwitchAt
+		nextEvalAt = compRes.nextEvalAt
+		if compRes.handled {
+			return compRes.handledMsg, compRes.handledErr
+		}
+		target = compRes.target
+		switchReason = compRes.switchReason
+		noChangeNote = compRes.noChangeNote
+
 	case "failover":
 		if forceNext && currentIdx >= 0 {
 			target = eligible[(currentIdx+1)%len(eligible)]
@@ -628,7 +644,7 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 	}
 
-	if !forceNext && !hasShiftTimetable(rg) && len(rg.Plan.Hours) == 24 {
+	if rg.Mode == "shift" && !forceNext && !hasShiftTimetable(rg) && len(rg.Plan.Hours) == 24 {
 		b := app.BillingNow(now)
 		nextSwitchAt = b.Truncate(time.Hour).Add(time.Hour).Unix()
 		pinned := rg.Plan.Hours[b.Hour()]
@@ -777,18 +793,22 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 	}
 
 	// Never stop a standby reserved for an imminent shift.
-	// In balance/budget modes, honor per-member OffAction ("stop" vs "keep").
-	if (rg.Mode == "shift" || rg.Mode == "runtime" || rg.Mode == "balance" || rg.Mode == "budget") && rg.DNSMode != "round_robin" {
+	// In balance/budget/composite modes, honor per-member OffAction ("stop" vs "keep").
+	if (rg.Mode == "shift" || rg.Mode == "runtime" || rg.Mode == "balance" || rg.Mode == "budget" || rg.Mode == "composite") && rg.DNSMode != "round_robin" {
 		for _, member := range allMembers {
 			if member.ID == warmID || w.passive(member.ID, time.Now()) || member.ID == target.ID || member.InstanceStatus != "Running" {
 				continue
 			}
-			if (rg.Mode == "balance" || rg.Mode == "budget") && offActionByAcc[member.ID] != "stop" {
+			if (rg.Mode == "balance" || rg.Mode == "budget" || rg.Mode == "composite") && offActionByAcc[member.ID] != "stop" {
 				continue
 			}
 			if client := w.clientForAccount(member); client != nil {
 				mCopy := member
-				if _, err := w.stopInstancePreferred(ctx, client, &mCopy, shutdownMode, false); err != nil {
+				effectiveShutdown := shutdownMode
+				if rg.Mode == "composite" && mCopy.PreferredStopMode == "" && !strings.HasPrefix(mCopy.SpotStrategy, "Spot") {
+					effectiveShutdown = "StopCharging"
+				}
+				if _, err := w.stopInstancePreferred(ctx, client, &mCopy, effectiveShutdown, false); err != nil {
 					return "", fmt.Errorf("目标已就绪，旧实例停机失败: %w", err)
 				} else {
 					_ = w.Store.SetInstanceStatus(member.ID, "Stopping")
@@ -806,6 +826,9 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 		if err := w.Store.UpdateRotationActive(rg.ID, target.ID, switchReason, now); err != nil {
 			return "", err
+		}
+		if target.ID != rg.ActiveAccountID {
+			w.setDutyStart(rg.ID, target.ID, now.Unix())
 		}
 		domainLabel := firstNonEmpty(strings.Join(rg.BoundDomains, ", "), rg.DomainRecord, "未绑定")
 		w.Store.AddLog("info", fmt.Sprintf("编排组 [%s] %s", rg.Name, switchReason))

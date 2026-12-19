@@ -208,6 +208,13 @@ func (s *Server) saveDNSRecord(w http.ResponseWriter, data map[string]any) {
 		s.error(w, http.StatusBadRequest, "DNS 记录参数无效")
 		return
 	}
+	if rawNote, hasNote := data["note"]; hasNote {
+		rec.Note = app.TruncateRunes(stringValue(rawNote), 120)
+	} else if rec.ID > 0 {
+		if existing, err := s.Store.GetDNSRecord(rec.ID); err == nil && existing != nil {
+			rec.Note = existing.Note
+		}
+	}
 	saved, err := s.Store.SaveDNSRecord(rec)
 	if err != nil {
 		s.error(w, http.StatusBadRequest, err.Error())
