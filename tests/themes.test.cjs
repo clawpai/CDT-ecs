@@ -10,9 +10,9 @@ const Dashboard = require('../static/js/dashboard.js');
 
 const h = (tag, attrs, children) => ({ tag, attrs: attrs || {}, children: children || [] });
 
-test('all 11 themes have local metadata-clean compressed assets and distinct palettes', () => {
+test('all 12 themes have local metadata-clean compressed assets and distinct palettes', () => {
   const root = path.resolve(__dirname, '..');
-  const expected = ['classic', 'minimal', 'tech', 'flat', 'apple', 'aurora', 'cyber', 'inkgold', 'botanical', 'oceanic', 'sakura'];
+  const expected = ['classic', 'minimal', 'tech', 'flat', 'apple', 'aurora', 'cyber', 'inkgold', 'botanical', 'oceanic', 'sakura', 'shadcn'];
   assert.deepEqual(Themes.THEMES.map((t) => t.id), expected);
 
   let customAssetBytes = 0;
@@ -41,16 +41,22 @@ test('all 11 themes have local metadata-clean compressed assets and distinct pal
   assert.ok(customAssetBytes < 140 * 1024, `expected compressed custom theme assets < 140KB, got ${customAssetBytes}B`);
   assert.equal(Themes.normalizeStyle('unknown-style'), 'classic');
   for (const id of expected) assert.equal(Themes.normalizeStyle(id), id);
+
+  const themesCss = fs.readFileSync(path.join(root, 'static/css/themes.css'), 'utf8');
+  for (const id of expected.filter((x) => x !== 'classic')) {
+    assert.ok(themesCss.includes(`[data-style="${id}"]`), `missing CSS rules for [data-style="${id}"]`);
+  }
+  assert.ok(themesCss.includes('[data-style="shadcn"][data-theme="dark"]'), 'missing dark-mode CSS rules for [data-style="shadcn"]');
 });
 
-test('all 10 custom themes render completely distinct non-Umaru vector icon sets', () => {
+test('all 11 custom themes render completely distinct non-Umaru vector icon sets', () => {
   const root = path.resolve(__dirname, '..');
   const html = fs.readFileSync(path.join(root, 'template.html'), 'utf8');
   const window = { Vue: { h }, ECSThemes: Themes, ECSDashboard: Dashboard };
   vm.runInNewContext(fs.readFileSync(path.join(root, 'static/js/stickers.js'), 'utf8'), { window });
 
   const stickerNames = [...new Set([...html.matchAll(/<sticker\s+name="([^"]+)"/g)].map((m) => m[1]))];
-  const nonClassic = ['minimal', 'tech', 'flat', 'apple', 'aurora', 'cyber', 'inkgold', 'botanical', 'oceanic', 'sakura'];
+  const nonClassic = ['minimal', 'tech', 'flat', 'apple', 'aurora', 'cyber', 'inkgold', 'botanical', 'oceanic', 'sakura', 'shadcn'];
 
   for (const name of stickerNames) {
     const rendered = nonClassic.map((style) => {
@@ -60,12 +66,12 @@ test('all 10 custom themes render completely distinct non-Umaru vector icon sets
       assert.equal(vnode.children[0].tag, 'svg');
       return json;
     });
-    assert.equal(new Set(rendered).size, 10, `sticker "${name}" must be distinct across all 10 custom themes`);
+    assert.equal(new Set(rendered).size, nonClassic.length, `sticker "${name}" must be distinct across all ${nonClassic.length} custom themes`);
   }
 
   for (const navItem of Dashboard.nav) {
     const navRendered = nonClassic.map((style) => JSON.stringify(Themes.renderIconByTheme(h, style, navItem.id, true)));
-    assert.equal(new Set(navRendered).size, 10, `nav icon "${navItem.id}" must be distinct across all 10 custom themes`);
+    assert.equal(new Set(navRendered).size, nonClassic.length, `nav icon "${navItem.id}" must be distinct across all ${nonClassic.length} custom themes`);
   }
 });
 
@@ -127,9 +133,9 @@ test('script asset URLs avoid EasyPrivacy/uBlock Origin Lite filter substrings l
   }
 });
 
-test('all 10 custom themes provide lightweight bespoke privacy mosaic SVGs with clean specificity', () => {
+test('all 11 custom themes provide lightweight bespoke privacy mosaic SVGs with clean specificity', () => {
   const root = path.resolve(__dirname, '..');
-  const nonClassic = ['minimal', 'tech', 'flat', 'apple', 'aurora', 'cyber', 'inkgold', 'botanical', 'oceanic', 'sakura'];
+  const nonClassic = ['minimal', 'tech', 'flat', 'apple', 'aurora', 'cyber', 'inkgold', 'botanical', 'oceanic', 'sakura', 'shadcn'];
   let totalBytes = 0;
   for (const id of nonClassic) {
     const p = path.join(root, 'static/img/themes', id, 'mosaic.svg');

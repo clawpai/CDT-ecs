@@ -4,7 +4,7 @@
 
 # CDT-ECS — Alibaba Cloud ECS & CDT Smart Traffic Guard & Multi-Node Orchestrator
 
-**Tri-Source Traffic Protection · Budget Relay & Dry-Run · SG JIT & Home DDNS · Real-Time Pricing & Spot Radar · Coupons/Packages · 11 Studio Layouts & Bespoke Privacy Mosaics**
+**Tri-Source Traffic Protection · Budget Relay & Dry-Run · SG JIT & Home DDNS · Real-Time Pricing & Spot Radar · Coupons/Packages · 12 Studio Layouts & Bespoke Privacy Mosaics**
 
 <p>
   <a href="README.MD">🇨🇳 简体中文</a> &nbsp;|&nbsp;
@@ -15,11 +15,11 @@
 [![Docker Image](https://img.shields.io/badge/GHCR-ghcr.io%2Fclawpai%2Fcdt--ecs-0ea5e9?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs)
 [![Platform](https://img.shields.io/badge/Arch-linux%2Famd64%20%7C%20linux%2Farm64-10b981?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/clawpai/CDT-ecs/actions)
 [![Stack](https://img.shields.io/badge/Go%201.26%20%2B%20SQLite%20%2B%20Vue%203-f59e0b?style=for-the-badge&logo=go&logoColor=white)](#full-feature-matrix)
-[![Themes](https://img.shields.io/badge/Themes-11%20Studio%20Styles-ec4899?style=for-the-badge)](#5-11-distinct-studio-layouts-bespoke-privacy-mosaics--global-umaru-logo)
+[![Themes](https://img.shields.io/badge/Themes-12%20Studio%20Styles-ec4899?style=for-the-badge)](#5-12-distinct-studio-layouts-bespoke-privacy-mosaics--global-umaru-logo)
 [![License](https://img.shields.io/badge/License-MIT-8b5cf6?style=for-the-badge)](LICENSE)
 
 <p>
-  <a href="#live-screenshots--11-theme-studio">Screenshots</a> ·
+  <a href="#live-screenshots--12-theme-studio">Screenshots</a> ·
   <a href="#whats-new-in-v3">New Features</a> ·
   <a href="#full-feature-matrix">Features</a> ·
   <a href="#quick-deploy--upgrade">Quick Deploy</a> ·
@@ -54,8 +54,8 @@
       One-click scan for idle unassociated EIPs, unattached disks, stale orphan snapshots, and stopped <code>KeepCharging</code> ECS instances with guarded cleanup; plus <b>TCP / HTTP / HTTPS</b> health probes with automatic failover.
     </td>
     <td width="50%" valign="top">
-      <h4>🎨 11 Distinct Layouts · Bespoke Mosaics · Global Umaru Logo</h4>
-      Led by the default <b>Cozy Warm (Umaru)</b> theme, 11 distinct layout architectures × 22 light/dark modes + <b>11 bespoke privacy mosaic textures</b>; global default Umaru logo &amp; compressed ICO (<code>9.5 KB</code>) with 16 Umaru avatars selectable across every theme.
+      <h4>🎨 12 Distinct Layouts · Bespoke Mosaics · Global Umaru Logo</h4>
+      Led by the default <b>Cozy Warm (Umaru)</b> theme, 12 distinct layout architectures × 24 light/dark modes + <b>12 bespoke privacy mosaic textures</b>; global default Umaru logo &amp; compressed ICO (<code>9.5 KB</code>) with 16 Umaru avatars selectable across every theme.
     </td>
   </tr>
 </table>
@@ -68,11 +68,11 @@
 
 ---
 
-## Live Screenshots & 11-Theme Studio
+## Live Screenshots & 12-Theme Studio
 
 > **Privacy Notice**: Every screenshot below was rendered locally using **RFC 5737 / RFC 2606 documentation addresses** (`203.0.113.x`, `198.51.100.x`, `example.com`) with all image metadata stripped. Zero real cloud credentials, IPs, or personal data are exposed.
 
-### 1. Default Featured Theme (Cozy Warm · Umaru) & 11-Theme Studio Gallery
+### 1. Default Featured Theme (Cozy Warm · Umaru) & 12-Theme Studio Gallery
 
 <table>
   <tr>
@@ -88,8 +88,8 @@
 </table>
 
 <p align="center">
-  <img src="image/08-theme-studio-gallery.webp" alt="11-Theme Visual Studio Gallery" width="96%" />
-  <br /><sub><b>11-Theme Visual Studio Gallery</b> · Instant live switching across Cozy Warm (Umaru), Swiss Minimal, Orbital HUD, Pure Bauhaus, Liquid Glass, Aurora Prism, Cyber Neon, Atelier Gold, Nordic Sage, Abyssal Tide &amp; Washi Sakura</sub>
+  <img src="image/08-theme-studio-gallery.webp" alt="12-Theme Visual Studio Gallery" width="96%" />
+  <br /><sub><b>12-Theme Visual Studio Gallery</b> · Instant live switching across Cozy Warm (Umaru), Swiss Minimal, Orbital HUD, Pure Bauhaus, Liquid Glass, Aurora Prism, Cyber Neon, Atelier Gold, Nordic Sage, Abyssal Tide, Washi Sakura &amp; Shadcn UI</sub>
 </p>
 
 ### 2. Three New Studio Themes & Flagship Capabilities
@@ -187,8 +187,8 @@ Built against official verified Alibaba Cloud OpenAPIs across both China (`CNY`)
 - **ECS High-Frequency Ops Box & Opt-In Cloud Assistant (Default OFF)**: Rename instance, POST password reset, toggle `DeletionProtection`, schedule `AutoReleaseTime`, create auto-expiring temporary rollback snapshots, or safely reinstall OS matching CPU architecture; optional Cloud Assistant channel is **disabled by default** and strictly locked to 3 built-in safe templates (install/uninstall 60s probe, read-only host check) — zero arbitrary shell execution.
 - **Lightweight Host Telemetry & Workflow Boosters**: CPU / Memory / Disk / Load panel in the instance drawer (reads zero-API local probe `/proc` first, falls back to CMS `DescribeMetricLast`); **Budget Relay Dry-Run timeline simulator**, **batch account permission audit**, **dual-resolver DoH DNS propagation verifier (AliDNS + Cloudflare)**, **single-click Domain & Resolved IP copy (privacy-mask protected)**, **non-destructive `.ecsbkp` restore preview with SHA-256 tamper verification**, **daily spend spike alerts**, **alert storm coalescing (critical first)**, and **post-EIP-swap port probe & probe offline calibration**.
 
-### 5. 11 Distinct Studio Layouts, Bespoke Privacy Mosaics & Global Umaru Logo
-Every custom theme features its own spatial layout architecture (topbars, left icon/wide rails, split cards, floating glass strips, GPU composite-only motion) while preserving the **Cozy Warm (Umaru)** default theme intact. All 10 custom themes include **tailored lightweight SVG privacy mosaics** (~11 KB combined), and the entire console + multi-resolution `/favicon.ico` (`9.5 KB`) defaults globally to the first Umaru portrait (`元气小埋`), with all **16 Umaru avatars** selectable globally across all 11 themes:
+### 5. 12 Distinct Studio Layouts, Bespoke Privacy Mosaics & Global Umaru Logo
+Every custom theme features its own spatial layout architecture (topbars, left icon/wide rails, split cards, floating glass strips, GPU composite-only motion) while preserving the **Cozy Warm (Umaru)** default theme intact. All 11 custom themes include **tailored lightweight SVG privacy mosaics** (`< 16 KB` combined), and the entire console + multi-resolution `/favicon.ico` (`9.5 KB`) defaults globally to the first Umaru portrait (`元气小埋`), with all **16 Umaru avatars** selectable globally across all 12 themes:
 
 | # | Theme Name | Style ID | Visual Direction |
 | :-: | :--- | :--- | :--- |
@@ -200,9 +200,10 @@ Every custom theme features its own spatial layout architecture (topbars, left i
 | **06** | **Aurora Prism** | `aurora` | Polar gradient iridescence, prism borders & soft starlight ambience |
 | **07** | **Cyber Neon** | `cyber` | Chamfered cybernetic chassis, dual-tone neon accents & scanline texture |
 | **08** | **Atelier Gold** | `inkgold` | Obsidian matte black paired with 18K brushed champagne gold details |
-| **09** | **Nordic Sage (New)** | `botanical` | Kyoto bamboo paper surfaces, botanical jade veining & warm cedar tones |
-| **10** | **Abyssal Tide (New)** | `oceanic` | Mariana abyssal indigo, sonar wave motifs & luminous ocean cyan |
-| **11** | **Washi Sakura (New)** | `sakura` | Echizen washi warmth, nocturnal gold-leaf sakura hero & crisp rose accents |
+| **09** | **Nordic Sage** | `botanical` | Kyoto bamboo paper surfaces, botanical jade veining & warm cedar tones |
+| **10** | **Abyssal Tide** | `oceanic` | Mariana abyssal indigo, sonar wave motifs & luminous ocean cyan |
+| **11** | **Washi Sakura** | `sakura` | Echizen washi warmth, nocturnal gold-leaf sakura hero & crisp rose accents |
+| **12** | **Shadcn UI (New)** | `shadcn` | Classic Shadcn/ui Neutral Zinc grayscale, crisp 1px borders, Lucide stroke icons & dual-ring focus states |
 
 ---
 
@@ -497,7 +498,7 @@ Never use your root account AccessKey. Create a dedicated RAM user in the [Aliba
 go vet ./...
 go test -race -count=1 ./...
 
-# Frontend logic, 11-theme contract, global Umaru logo & privacy mask tests (118 tests)
+# Frontend logic, 12-theme contract, global Umaru logo & privacy mask tests (118 tests)
 node --test tests/*.cjs
 
 # Multi-viewport headless Chrome privacy & responsive layout audit

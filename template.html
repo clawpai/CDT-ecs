@@ -9,7 +9,7 @@
   <link id="app-touch-icon" rel="apple-touch-icon" href="static/img/umaru-avatar.webp">
   <link rel="stylesheet" href="static/css/app.css?v=__ASSET_VERSION__-cost6">
   <link rel="stylesheet" href="static/css/layout.css?v=__ASSET_VERSION__">
-  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes9">
+  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes10">
 </head>
 <body>
 <div id="app" v-cloak :class="{'no-motion':!allowMotion}">
@@ -84,7 +84,7 @@
           </div>
           <div class="stack" style="gap:10px;margin-top:22px;padding-top:16px;border-top:1px solid var(--border)">
             <div class="row-between">
-              <span class="text-xs text-muted">界面风格（11 套）</span>
+              <span class="text-xs text-muted">界面风格（12 套）</span>
               <button type="button" class="btn btn-xs" @click="cycleTheme"><sticker :name="themeMode==='system'?'system':isDark?'moon':'sun'"></sticker>
                 {{ themeMode === 'dark' ? '深色' : themeMode === 'light' ? '浅色' : '跟随系统' }}
               </button>
@@ -125,7 +125,7 @@
             </button>
             <div v-if="styleMenuOpen" class="style-popover" role="dialog" aria-label="选择界面风格" data-share-safe @click.stop>
               <div class="style-popover-head">
-                <span>界面主题工坊（11 套独立风格）</span>
+                <span>界面主题工坊（12 套独立风格）</span>
                 <span>{{ currentThemeMeta.name }}</span>
               </div>
               <div class="style-popover-list">
@@ -1402,8 +1402,8 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
           <div class="bento-card span-12">
             <div class="card-head bordered">
               <div>
-                <h2 class="card-title"><sticker name="palette"></sticker>多主题视觉工坊（11 套独立风格）</h2>
-                <p class="card-sub">十一套完全独立的界面语言、专属压缩徽标、定制矢量图标库与 GPU 动态光效，点击即刻无刷新切换（右上角亦可随时快速切换）</p>
+                <h2 class="card-title"><sticker name="palette"></sticker>多主题视觉工坊（12 套独立风格）</h2>
+                <p class="card-sub">十二套完全独立的界面语言、专属压缩徽标、定制矢量图标库与 GPU 动态光效，点击即刻无刷新切换（右上角亦可随时快速切换）</p>
               </div>
               <span class="tag tag-signal">{{ currentThemeMeta.name }} · {{ themeText }}</span>
             </div>
@@ -1442,7 +1442,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
                   <button type="button" class="seg-btn" :class="{ active: themeMode === 'system' }" data-share-safe @click="setTheme('system', $event)"><sticker name="system"></sticker>跟随系统</button>
                 </div>
               </div>
-              <div class="field"><div class="field-label">小埋头像 <small>全局生效 · 适用于全部 11 套主题与网站图标 (ICO)</small></div>
+              <div class="field"><div class="field-label">小埋头像 <small>全局生效 · 适用于全部 12 套主题与网站图标 (ICO)</small></div>
                 <div class="logo-options" role="group" aria-label="小埋头像">
                   <button v-for="l in logos" :key="l.id" type="button" :aria-pressed="!gifSelected && !brand.logo_url && logoChoice===l.id" @click="selectPortrait(l.id)">
                     <img :src="logo(l.id)" alt="">{{l.label}}
@@ -3026,11 +3026,11 @@ docker compose pull && docker compose up -d</div>
 <script src="static/js/journal-panel.js?v=__ASSET_VERSION__"></script>
 <script src="static/js/journal-motion.js?v=__ASSET_VERSION__"></script>
 <script src="static/js/api.js?v=__ASSET_VERSION__"></script>
-<script src="static/js/charts.js?v=__ASSET_VERSION__-themes5"></script>
+<script src="static/js/charts.js?v=__ASSET_VERSION__-themes7"></script>
 <script src="static/js/dashboard.js?v=__ASSET_VERSION__-cost5"></script>
 <script src="static/js/insights.js?v=__ASSET_VERSION__-insights1"></script>
-<script src="static/js/themes.js?v=__ASSET_VERSION__-themes6"></script>
-<script src="static/js/stickers.js?v=__ASSET_VERSION__-themes6"></script>
+<script src="static/js/themes.js?v=__ASSET_VERSION__-themes7"></script>
+<script src="static/js/stickers.js?v=__ASSET_VERSION__-themes7"></script>
 <script src="static/js/app.js?v=__ASSET_VERSION__-themes6"></script>
 </body>
 </html>
