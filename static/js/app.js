@@ -6,6 +6,17 @@
   const Charts = window.ECSCharts;
   const ThemeEngine = window.ECSThemes;
   const BillingDisplay = window.ECSBillingDisplay;
+  const createSafeStorage = (name) => {
+    let storage = null;
+    try { storage = window[name] || null; } catch (_) {}
+    return {
+      getItem(key) { try { return storage?.getItem(key) ?? null; } catch (_) { return null; } },
+      setItem(key, value) { try { storage?.setItem(key, String(value)); } catch (_) {} },
+      removeItem(key) { try { storage?.removeItem(key); } catch (_) {} }
+    };
+  };
+  const localStore = createSafeStorage('localStorage');
+  const sessionStore = createSafeStorage('sessionStorage');
   const fallbackLogView = {
     safeMessage: (msg) => String(msg || ''),
     create() {
@@ -146,6 +157,9 @@
     RemoteBackup:{enabled:false,provider:'webdav',url:'',user:'',password:'',secret:'',region:'',time:'03:00'},
     shutdown_mode: 'KeepCharging',
     force_stop: false,
+    auto_throttle_enabled: false,
+    auto_throttle_percent: 85,
+    auto_throttle_mbps: 50,
     threshold_action: 'stop_and_notify',
     keep_alive: false,
     monthly_auto_start: false,
@@ -179,12 +193,13 @@
 
   const app = createApp({
     setup() {
-      const themeMode = ref(localStorage.getItem('ecs_theme') || 'system');
-      const uiStyle = ref(ThemeEngine ? ThemeEngine.normalizeStyle(localStorage.getItem('ecs_ui_style') || 'classic') : 'classic');
+      const themeMode = ref(localStore.getItem('ecs_theme') || 'system');
+      const uiStyle = ref(ThemeEngine ? ThemeEngine.normalizeStyle(localStore.getItem('ecs_ui_style') || 'classic') : 'classic');
       const styleMenuOpen = ref(false);
       const themeList = ThemeEngine ? ThemeEngine.THEMES : [];
       const currentThemeMeta = computed(() => (ThemeEngine ? ThemeEngine.getThemeMeta(uiStyle.value) : { id: 'classic', name: '经典暖系', short: '经典', swatches: ['#FFF8F1', '#FFB36B', '#AC461E', '#157055'], logo: 'static/img/umaru-avatar.webp' }));
-      const systemDark = ref(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches || false);
+      const colorSchemeMedia = window.matchMedia?.('(prefers-color-scheme: dark)') || null;
+      const systemDark = ref(!!colorSchemeMedia?.matches);
       const isDark = computed(() => themeMode.value === 'dark' || (themeMode.value === 'system' && systemDark.value));
 
       const applyTheme = () => {
@@ -195,7 +210,7 @@
       const setTheme = (mode, ev) => {
         const commit = () => {
           themeMode.value = mode;
-          localStorage.setItem('ecs_theme', mode);
+          localStore.setItem('ecs_theme', mode);
           applyTheme();
           nextTick(() => {
             renderDashboardCharts();
@@ -211,7 +226,7 @@
         if (uiStyle.value === next) return;
         const commit = () => {
           uiStyle.value = next;
-          localStorage.setItem('ecs_ui_style', next);
+          localStore.setItem('ecs_ui_style', next);
           applyTheme();
           nextTick(() => {
             renderDashboardCharts();
@@ -231,7 +246,7 @@
       const VALID_SETTINGS_TABS = new Set(['protection', 'automation', 'ddns', 'notify', 'apikeys', 'security', 'brand']);
       const readBrandCache = () => {
         try {
-          const raw = localStorage.getItem('ecs_brand_cache');
+          const raw = localStore.getItem('ecs_brand_cache');
           if (!raw) return null;
           const parsed = JSON.parse(raw);
           return parsed && typeof parsed === 'object' ? parsed : null;
@@ -239,7 +254,7 @@
       };
       const persistBrandCache = (b) => {
         try {
-          localStorage.setItem('ecs_brand_cache', JSON.stringify({
+          localStore.setItem('ecs_brand_cache', JSON.stringify({
             name: String(b?.name || 'ECS 控制台'),
             logo_url: String(b?.logo_url || ''),
             logo_preset: String(b?.logo_preset || 'umaru')
@@ -247,15 +262,15 @@
         } catch (_) {}
       };
       const cachedBrand = readBrandCache();
-      const hadAuthHint = ref(localStorage.getItem('ecs_auth_hint') === '1');
+      const hadAuthHint = ref(localStore.getItem('ecs_auth_hint') === '1');
       const setAuthHint = (on) => {
         hadAuthHint.value = !!on;
         try {
           if (on) {
-            localStorage.setItem('ecs_auth_hint', '1');
+            localStore.setItem('ecs_auth_hint', '1');
             document.documentElement.dataset.authHint = '1';
           } else {
-            localStorage.removeItem('ecs_auth_hint');
+            localStore.removeItem('ecs_auth_hint');
             delete document.documentElement.dataset.authHint;
           }
         } catch (_) {}
@@ -279,14 +294,14 @@
       const setupForm = reactive({ setup_token: '', admin_password: '', confirm_password: '', traffic_threshold: 95 });
 
       // Navigation & UI chrome
-      const savedTab = sessionStorage.getItem('ecs_active_tab') || '';
+      const savedTab = sessionStore.getItem('ecs_active_tab') || '';
       const activeTab = ref(hadAuthHint.value && VALID_TABS.has(savedTab) ? savedTab : 'dashboard');
-      const privacy = ref(sessionStorage.getItem('ecs_share_mask') === 'on');
+      const privacy = ref(sessionStore.getItem('ecs_share_mask') === 'on');
       const showBrand = computed(()=>privacy.value?'ECS 控制台':brand.name);
       const togglePrivacy = () => {
         privacy.value=!privacy.value;
         getSelection()?.removeAllRanges();
-        sessionStorage.setItem('ecs_share_mask',privacy.value?'on':'off');
+        sessionStore.setItem('ecs_share_mask',privacy.value?'on':'off');
         toasts.value=[];
         if(privacy.value){
           instanceSearch.value='';
@@ -324,7 +339,7 @@
         togglePrivacy();
       };
       const safeLog=window.ECSDashboard.safeLog;
-      const savedSettingsSubTab = sessionStorage.getItem('ecs_settings_sub_tab') || '';
+      const savedSettingsSubTab = sessionStore.getItem('ecs_settings_sub_tab') || '';
       const settingsSubTab = ref(hadAuthHint.value && VALID_SETTINGS_TABS.has(savedSettingsSubTab) ? savedSettingsSubTab : 'protection');
       const mobileMenuOpen = ref(false);
       const menuAccount=ref(-1);
@@ -351,6 +366,9 @@
         resolver: null
       });
       const askConfirm = (opts) => new Promise((resolve) => {
+        if (confirmDialog.open && confirmDialog.resolver) {
+          confirmDialog.resolver({ ok: false, extra: false });
+        }
         Object.assign(confirmDialog, {
           open: true,
           title: opts.title || '请确认操作',
@@ -392,18 +410,18 @@
       const overviewCharts = reactive({ history_24h: [], history_30d: [], account_bars: [] });
       const dashboardChartRange = ref('24h');
       const trendChartEl = ref(null);
-      const motion=ref(localStorage.getItem('ecs_motion')!=='off' && localStorage.getItem('ecs_fx_level')!=='off');
-      watch(motion,v=>{localStorage.setItem('ecs_motion',v?'on':'off');if(v)localStorage.removeItem('ecs_fx_level')});
+      const motion=ref(localStore.getItem('ecs_motion')!=='off' && localStore.getItem('ecs_fx_level')!=='off');
+      watch(motion,v=>{localStore.setItem('ecs_motion',v?'on':'off');if(v)localStore.removeItem('ecs_fx_level')});
       const {nav, issue, logos, logo, bandwidth} = window.ECSDashboard;
-      const previousLogo = localStorage.getItem('ecs_logo_style');
+      const previousLogo = localStore.getItem('ecs_logo_style');
       const logoChoice = ref(logos.some(l=>l.id===previousLogo) ? previousLogo : 'umaru');
       const reducedMedia=window.matchMedia('(prefers-reduced-motion: reduce)');
       const reduce=ref(reducedMedia.matches);
       const reducedChanged=e=>{reduce.value=e.matches};
       const allowMotion=computed(()=>motion.value&&!reduce.value);
       // This browser's optional, user-provided GIF never goes to the server.
-      const localGif=ref(localStorage.getItem('ecs_local_logo_gif')||'');
-      const gifSelected=ref(localStorage.getItem('ecs_logo_source')==='gif' && !!localGif.value);
+      const localGif=ref(localStore.getItem('ecs_local_logo_gif')||'');
+      const gifSelected=ref(localStore.getItem('ecs_logo_source')==='gif' && !!localGif.value);
       const displayedLogo=computed(()=>{
         const fallbackLogo = logo(logoChoice.value);
         if(!privacy.value && gifSelected.value)return allowMotion.value?localGif.value:fallbackLogo;
@@ -435,7 +453,7 @@
       watch([displayedLogo, privacy, logoChoice], syncFavicon, { immediate: true });
       const useGif=value=>{
         gifSelected.value=value;
-        localStorage.setItem('ecs_logo_source',value?'gif':'static');
+        localStore.setItem('ecs_logo_source',value?'gif':'static');
       };
       const selectPortrait = async (id) => {
         const valid = logos.some((l) => l.id === id) ? id : 'umaru';
@@ -480,16 +498,16 @@
           });
           const image=new Image();image.src=src;
           await image.decode();
-          localStorage.setItem('ecs_local_logo_gif',src);
+          localStore.setItem('ecs_local_logo_gif',src);
           localGif.value=src;useGif(true);
           notifyToast(allowMotion.value?'本机 GIF 已启用':'GIF 已保存，减少动效时显示静态头像','success');
         }catch(error){notifyToast(error.name==='QuotaExceededError'?'浏览器空间不足，请使用较小的 GIF':error.message,'error')}
       };
       const removeLogoGif=()=>{
         useGif(false);localGif.value='';
-        localStorage.removeItem('ecs_local_logo_gif');
+        localStore.removeItem('ecs_local_logo_gif');
       };
-      watch(logoChoice,id=>localStorage.setItem('ecs_logo_style',id));
+      watch(logoChoice,id=>localStore.setItem('ecs_logo_style',id));
       const shortcutKey = /Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
       const themeText = computed(()=>({dark:'深色',light:'浅色',system:'跟随系统'})[themeMode.value]);
       const pageTitle=computed(()=>({dashboard:'流量总览',accounts:'账号与费用',rotation:'自动化',logs:'运行日志',settings:'设置',instances:'实例管理',about:'版本信息'})[activeTab.value]);
@@ -543,6 +561,102 @@
         return msg?label+' · '+msg:'';
       };
       const poolWarnings=computed(()=>(selectedPool.value?[selectedPool.value]:pools.value).map(poolWarning).filter(Boolean));
+      const trafficSourceLabel = (src) => ({
+        probe: '本地 15s 探针',
+        cms: '云监控 CMS (1–2m)',
+        cdt: 'CDT 官方账单 (5–15m)',
+        none: '待采样'
+      })[src] || '待采样';
+      const trafficSourceShort = (inst) => {
+        if (!inst) return '—';
+        if (inst.probe?.online) {
+          return inst.probe.lastRateBps > 0 ? ('探针 · ' + formatRate(inst.probe.lastRateBps)) : '探针 15s 实时';
+        }
+        if (inst.effectiveTrafficSource === 'cdt' || inst.trafficScope === 'account') return 'CDT 账单 (5–15m延迟)';
+        if (inst.effectiveTrafficSource === 'cms') return 'CMS (1–2m延迟)';
+        return '等待采集';
+      };
+      const protectionGradeMeta = (grade) => ({
+        realtime: { label: '探针准实时兜底', cls: 'tag-live' },
+        guarded: { label: '探针守护中', cls: 'tag-signal' },
+        delayed: { label: '云端延迟 · 建议装探针', cls: 'tag-warn' },
+        risk: { label: '高带宽缓冲风险', cls: 'tag-cutoff' },
+        notify_only: { label: '仅告警 · 不停机', cls: 'tag-warn' },
+        dry_run: { label: '演练模拟中 · 未保护', cls: 'tag-warn' }
+      })[grade] || { label: '常规监控', cls: 'tag-muted' };
+      const formatBurnMinutes = (min) => {
+        if (min == null || !Number.isFinite(Number(min))) return '—';
+        const m = Number(min);
+        if (m < 1) return '< 1 分钟';
+        if (m < 60) return m.toFixed(1) + ' 分钟';
+        if (m < 1440) return (m / 60).toFixed(1) + ' 小时';
+        return (m / 1440).toFixed(1) + ' 天';
+      };
+      const bandwidthBurstPreview = (mbps, inst) => {
+        const bw = Number(mbps) || 0;
+        const gbPerMin = bw > 0 ? (bw * 60) / (8 * 1073.741824) : 0;
+        const gbPerHour = gbPerMin * 60;
+        const pool = inst ? rowPool(inst) : null;
+        const headroom = pool?.available ? Number(pool.headroom || 0) : null;
+        const burnMin = (headroom != null && headroom > 0 && gbPerMin > 0) ? (headroom / gbPerMin) : null;
+        return { bw, gbPerMin, gbPerHour, headroom, burnMin };
+      };
+      const overviewTrafficCertainty = computed(() => {
+        const list = visiblePools.value || [];
+        const severity = { dry_run: 5, notify_only: 4, risk: 3, delayed: 2, guarded: 1, realtime: 0 };
+        let worstGrade = config.value.dry_run ? 'dry_run' : (savedAction.value === 'notify_only' ? 'notify_only' : 'realtime');
+        let note = '';
+        let probeOnline = 0, running = 0, throttled = 0, maxBwMbps = 0, newestTs = 0;
+        let minBurstBurnMin = null;
+        let dominantSource = 'none';
+        const sourceRank = { probe: 3, cms: 2, cdt: 1, none: 0 };
+        for (const p of list) {
+          probeOnline += Number(p.probeOnlineCount || 0);
+          running += Number(p.runningCount || 0);
+          throttled += Number(p.throttledCount || 0);
+          if ((p.maxBandwidthMbps || 0) > maxBwMbps) maxBwMbps = p.maxBandwidthMbps;
+          if ((p.newestSampleAt || 0) > newestTs) newestTs = p.newestSampleAt;
+          if (p.burstBurnMin != null && Number.isFinite(p.burstBurnMin)) {
+            minBurstBurnMin = minBurstBurnMin == null ? p.burstBurnMin : Math.min(minBurstBurnMin, p.burstBurnMin);
+          }
+          if ((sourceRank[p.dominantSource] || 0) > (sourceRank[dominantSource] || 0)) {
+            dominantSource = p.dominantSource || 'none';
+          }
+          const g = p.protectionGrade || 'delayed';
+          if ((severity[g] ?? 2) > (severity[worstGrade] ?? -1) || ((severity[g] ?? 2) === (severity[worstGrade] ?? -1) && !note && p.protectionNote)) {
+            worstGrade = g;
+            note = p.protectionNote || note;
+          }
+        }
+        if (!list.length) {
+          worstGrade = config.value.dry_run ? 'dry_run' : 'guarded';
+        }
+        const ageSec = newestTs > 0 ? Math.max(0, Math.floor((nowTick.value || Date.now()) / 1000) - newestTs) : null;
+        const ageText = ageSec == null ? '' : (ageSec < 60 ? `${ageSec} 秒前` : ageSec < 3600 ? `${Math.floor(ageSec / 60)} 分钟前` : `${(ageSec / 3600).toFixed(1)} 小时前`);
+        return { dominantSource, probeOnline, running, throttled, worstGrade, note, maxBwMbps, minBurstBurnMin, ageText };
+      });
+      const fleetProtectionAudit = computed(() => {
+        const runningList = instances.value.filter((i) => i.status === 'Running' && i.cloudPresence !== 'missing');
+        const noProbeList = runningList.filter((i) => !i.probe?.online);
+        const highBwNoProbe = noProbeList.filter((i) => (Number(i.internetMaxBandwidthOut) || 0) >= 200);
+        const maxBw = runningList.reduce((m, i) => Math.max(m, Number(i.internetMaxBandwidthOut) || 0), 0);
+        const items = [];
+        if (config.value.dry_run) items.push({ level: 'cutoff', text: '当前处于「模拟演练模式 (Dry-Run)」，所有自动停机/断网保护均暂停！' });
+        if (config.value.threshold_action === 'notify_only') items.push({ level: 'warn', text: '超限动作设为「仅告警通知」，达线不会自动停机或断网。' });
+        if (highBwNoProbe.length) items.push({ level: 'cutoff', text: `${highBwNoProbe.length} 台 ≥200M 高带宽运行中实例尚未安装 15s 探针，纯云端 CDT 有 5–15 分钟延迟，满速跑极易超量。` });
+        else if (noProbeList.length) items.push({ level: 'warn', text: `${noProbeList.length} / ${runningList.length} 台运行中实例未安装 15s 探针，当前依赖云端延迟采样。` });
+        else if (runningList.length) items.push({ level: 'live', text: `全部 ${runningList.length} 台运行中实例均已接入 15s 本地探针（超线 6 秒快确）。` });
+        if (maxBw >= 500 && Number(config.value.traffic_threshold) > 90 && !config.value.auto_throttle_enabled) {
+          items.push({ level: 'warn', text: `检测到最高 ${maxBw} Mbps 实例且阈值设为 ${config.value.traffic_threshold}%：建议开启下方「临近阈值自动限速」或将熔断阈值降至 85%–88%。` });
+        }
+        if (config.value.threshold_action === 'stop_and_notify' && !config.value.force_stop) {
+          items.push({ level: 'signal', text: '建议开启「强制停机 (ForceStop)」，防止高负载下系统优雅关机耗时 30–60 秒导致多跑流量。' });
+        }
+        if (config.value.auto_throttle_enabled) {
+          items.push({ level: 'live', text: `临近阈值自动限速已启用：到达 ${config.value.auto_throttle_percent}% 时自动降至 ${config.value.auto_throttle_mbps} Mbps 拉长缓冲。` });
+        }
+        return { runningCount: runningList.length, noProbeCount: noProbeList.length, maxBw, items };
+      });
       const alertList=computed(()=>scopeInstances.value.filter(issue));
       const regionName=r=>REGIONS.find(a=>a.id===r)?.name.split(' (')[0]||
         (privacy.value&&!/^[a-z]{2}-[a-z]+(?:-[a-z]+)?(?:-\d)?$/.test(r)?'其他地域':r);
@@ -767,10 +881,10 @@
       const instanceOwnerFilter = ref('all');
       const instanceAccountFilter = ref('all');
       const instanceTagFilter = ref('');
-      const instanceGroupByAccount = ref(localStorage.getItem('ecs_inst_group_acct') === '1');
+      const instanceGroupByAccount = ref(localStore.getItem('ecs_inst_group_acct') === '1');
       const toggleGroupByAccount = () => {
         instanceGroupByAccount.value = !instanceGroupByAccount.value;
-        localStorage.setItem('ecs_inst_group_acct', instanceGroupByAccount.value ? '1' : '0');
+        localStore.setItem('ecs_inst_group_acct', instanceGroupByAccount.value ? '1' : '0');
       };
       const jumpToAccountInstances = (groupKey) => {
         if (!groupKey) return;
@@ -788,10 +902,10 @@
       const hasActiveInstanceFilters = computed(() =>
         !!(instanceSearch.value || instanceFilter.value !== 'all' || instanceOwnerFilter.value !== 'all' || instanceAccountFilter.value !== 'all' || instanceTagFilter.value || poolKey.value)
       );
-      const instanceViewMode = ref(localStorage.getItem('ecs_inst_view') || 'table');
+      const instanceViewMode = ref(localStore.getItem('ecs_inst_view') || 'table');
       const setInstanceViewMode = (mode) => {
         instanceViewMode.value = mode === 'cards' ? 'cards' : 'table';
-        localStorage.setItem('ecs_inst_view', instanceViewMode.value);
+        localStore.setItem('ecs_inst_view', instanceViewMode.value);
       };
       const draggingInstId = ref(null);
       const busyIds = reactive({});
@@ -1222,8 +1336,8 @@
         bootError.value = '';
         loggedIn.value = false;
         try {
-          sessionStorage.removeItem('ecs_active_tab');
-          sessionStorage.removeItem('ecs_settings_sub_tab');
+          sessionStore.removeItem('ecs_active_tab');
+          sessionStore.removeItem('ecs_settings_sub_tab');
         } catch (_) {}
         newKeyForm.createdRawKey='';tasks.open=false;tasks.items=[];
         backupState.exportPassword='';backupCurrentPassword.value='';backupState.restorePassword='';backupState.restoreFile=null;
@@ -2040,24 +2154,80 @@
         }
       };
 
-      // --- Bandwidth Modal ---
-      const bwModal = reactive({ open: false, inst: null, bandwidth: 100, busy: false });
+      // --- Bandwidth Modal (single instance or batch) ---
+      const bwModal = reactive({ open: false, inst: null, batchIds: [], bandwidth: 100, busy: false });
       const openBandwidthModal = (inst) => {
+        bwModal.batchIds = [];
         bwModal.inst = inst;
         bwModal.bandwidth = Number(inst.internetMaxBandwidthOut) || 100;
+        bwModal.open = true;
+      };
+      const openBatchBandwidthModal = () => {
+        const ids = selectedInstanceIds.value.slice();
+        if (!ids.length) { notifyToast('请先勾选至少一台实例', 'warning'); return; }
+        bwModal.inst = null;
+        bwModal.batchIds = ids;
+        bwModal.bandwidth = 50;
         bwModal.open = true;
       };
       const saveBandwidth = async () => {
         bwModal.busy = true;
         try {
-          await API.postJSON('modify_bandwidth', { accountId: bwModal.inst.id, bandwidth: Number(bwModal.bandwidth) });
-          notifyToast(`公网带宽峰值已调整为 ${bwModal.bandwidth} Mbps`, 'success');
+          const targetBw = Number(bwModal.bandwidth);
+          if (bwModal.batchIds.length > 0) {
+            const out = await API.postJSON('batch_instance_action', { ids: bwModal.batchIds, op: 'modify_bandwidth', bandwidth: targetBw });
+            notifyToast(out.message || `已批量调整带宽为 ${targetBw} Mbps`, out.failed > 0 ? 'warning' : 'success', 4000);
+            selectedInstanceIds.value = [];
+          } else {
+            await API.postJSON('modify_bandwidth', { accountId: bwModal.inst.id, bandwidth: targetBw });
+            notifyToast(`公网带宽峰值已调整为 ${targetBw} Mbps`, 'success');
+          }
           bwModal.open = false;
-          await fetchStatusData();
+          await Promise.all([fetchStatusData(), fetchOverviewCharts()]);
         } catch (err) {
           notifyToast(err.message, 'error');
         } finally {
           bwModal.busy = false;
+        }
+      };
+      const restoreThrottledBandwidth = async (inst) => {
+        if (!inst) return;
+        const orig = Number(inst.throttledOrigBandwidth || 0);
+        const res = await askConfirm({
+          title: '一键恢复限速前原带宽',
+          message: `将把实例 ${instDisplayName(inst)} 的公网带宽峰值恢复为 ${orig || '原'} Mbps，并解除本月自动限速标记。若本月流量仍高于自动限速触发线，请先确认是否需要调整策略。`,
+          confirmText: '确认恢复'
+        });
+        if (!res.ok) return;
+        busyIds[inst.id] = true;
+        try {
+          const out = await API.postJSON('restore_throttled_bandwidth', { accountId: inst.id });
+          notifyToast(out.message || '已恢复原公网带宽', 'success');
+          if (bwModal.open && bwModal.inst?.id === inst.id) bwModal.open = false;
+          await Promise.all([fetchStatusData(), fetchOverviewCharts()]);
+        } catch (err) {
+          notifyToast(err.message, 'error');
+        } finally {
+          busyIds[inst.id] = false;
+        }
+      };
+      const unlockTrafficBlock = async (inst) => {
+        if (!inst?.groupKey) return;
+        const res = await askConfirm({
+          title: '解除流量保护锁定',
+          message: `将解除实例 ${instDisplayName(inst)} 所属分组的流量封锁标记，恢复自动开机/编排调度。若当前流量仍高于阈值，下轮监控可能会再次触发保护。`,
+          confirmText: '确认解除'
+        });
+        if (!res.ok) return;
+        busyIds[inst.id] = true;
+        try {
+          await API.postJSON('restore_schedule_block', { groupKey: inst.groupKey });
+          notifyToast('已解除流量保护锁定', 'success');
+          await Promise.all([fetchStatusData(), fetchOverviewCharts()]);
+        } catch (err) {
+          notifyToast(err.message, 'error');
+        } finally {
+          busyIds[inst.id] = false;
         }
       };
 
@@ -3983,6 +4153,15 @@
         }
         return Object.values(groups).sort((a, b) => b.date.localeCompare(a.date));
       });
+      const closeBillingDetails = () => {
+        billSequence++;
+        billingModal.open = false;
+        billingModal.loading = false;
+        billingModal.error = '';
+        billingModal.data = null;
+        billingModal.groupKey = '';
+        billingModal.fallbackAcc = null;
+      };
       const describeBillingItem = (item) => {
         if (!BillingDisplay) return { product: item.product_name, item: item.billing_item, summary: '' };
         const labels = BillingDisplay.itemLabels(item);
@@ -4633,7 +4812,7 @@
         wizardModal.open = false;
         selectedInstanceIds.value = [];
         accountModal.open = false;
-        billSequence++;billingModal.open = false;billingModal.data=null;billingModal.groupKey='';billingModal.fallbackAcc=null;
+        closeBillingDetails();
         if (confirmDialog.open || confirmDialog.resolver) resolveConfirm(false);
         else confirmDialog.open = false;
         closeInstanceDrawer();
@@ -4643,7 +4822,7 @@
       // --- Watchers & Lifecycle ---
       watch(activeTab, async (tab) => {
         menuAccount.value=-1;
-        try { if (VALID_TABS.has(tab)) sessionStorage.setItem('ecs_active_tab', tab); } catch (_) {}
+        try { if (VALID_TABS.has(tab)) sessionStore.setItem('ecs_active_tab', tab); } catch (_) {}
         if (window.scrollY > 0) window.scrollTo(0,0);
         const stageEl = document.querySelector('.deck-stage');
         if (stageEl && stageEl.scrollTop > 0) stageEl.scrollTo(0,0);
@@ -4670,7 +4849,7 @@
       });
 
       watch(settingsSubTab, async (sub) => {
-        try { if (VALID_SETTINGS_TABS.has(sub)) sessionStorage.setItem('ecs_settings_sub_tab', sub); } catch (_) {}
+        try { if (VALID_SETTINGS_TABS.has(sub)) sessionStore.setItem('ecs_settings_sub_tab', sub); } catch (_) {}
         if (!loggedIn.value) return;
         if (sub === 'ddns') await Promise.all([fetchDNSRecords(), fetchRotationGroups()]);
         if (sub === 'apikeys') await fetchAPIKeys();
@@ -4731,7 +4910,8 @@
           if (paletteOpen.value) { closePalette(); return; }
           if (confirmDialog.open) { resolveConfirm(false); return; }
           if(tasks.open){tasks.open=false;return}
-          for(const modal of [labelModal,batchLabelModal,accountLabelModal,bwModal,probeModal,sgModal,opsModal,caModal,batchAudit,budgetSim,keepaliveModal,spotModal,rotationModal,wizardModal,accountModal,billingModal]){
+          if (billingModal.open) { closeBillingDetails(); return; }
+          for(const modal of [labelModal,batchLabelModal,accountLabelModal,bwModal,probeModal,sgModal,opsModal,caModal,batchAudit,budgetSim,keepaliveModal,spotModal,rotationModal,wizardModal,accountModal]){
             if(modal.open){modal.open=false;return}
           }
           if(eipModal.open){closeEipModal();return}
@@ -4815,7 +4995,7 @@
         reducedMedia.addEventListener?.("change",reducedChanged);
         applyTheme();
         ThemeEngine?.bindInteractiveFX?.();
-        window.matchMedia?.('(prefers-color-scheme: dark)')?.addEventListener?.('change', handleMediaTheme);
+        colorSchemeMedia?.addEventListener?.('change', handleMediaTheme);
         document.addEventListener('visibilitychange', handleVisibility);
         document.addEventListener('keydown', handleGlobalKeydown);
         document.addEventListener('click', handleDocumentClick);
@@ -4833,7 +5013,7 @@
         logController.dispose();
         Charts.dispose(trendChartEl.value);
         Charts.dispose(drawerChartEl.value);
-        window.matchMedia?.('(prefers-color-scheme: dark)')?.removeEventListener?.('change', handleMediaTheme);
+        colorSchemeMedia?.removeEventListener?.('change', handleMediaTheme);
         document.removeEventListener('visibilitychange', handleVisibility);
         document.removeEventListener('keydown', handleGlobalKeydown);
         document.removeEventListener('click', handleDocumentClick);
@@ -4850,6 +5030,7 @@
         REGIONS, OS_OPTIONS, INSTANCE_TYPES, WEEKDAYS, WEBHOOK_PRESETS, COLOR_TAGS, QUICK_TAG_PRESETS, currentOrigin,
         themeMode, isDark, setTheme, cycleTheme, themeText, uiStyle, setUiStyle, styleMenuOpen, themeList, currentThemeMeta, motion, allowMotion, nav, privacy, togglePrivacy, showBrand, displayedLogo, logoChoice, logos, logo, bandwidth, poolIndex, rowPool, shortcutKey, pageTitle,
         readError,backupStatus,activity,pools,poolKey,summary,displayUsedGb,multiPool,protectionLabel,poolProtection,gb,issue,regionName,meterState,poolWarning,poolWarnings,
+        trafficSourceLabel,trafficSourceShort,protectionGradeMeta,formatBurnMinutes,bandwidthBurstPreview,overviewTrafficCertainty,fleetProtectionAudit,
         alertList,visibleInstances,groupedVisibleInstances,sparkline,lastSample,costLabel,trendPoints,
         privateText,protectedLabel,safeLog,accountTotal,protectedName,protectClick,localGif,gifSelected,useGif,selectPortrait,importLogoGif,removeLogoGif,savedThreshold,savedAction,savedBillingEnabled,openInstanceLogs,
         colorTagHex,colorTagLabel,accountGroupColor,accountIndexOf,instDisplayName,instAccountLabel,instAccountSite,instAccountColor,instOptionLabel,
@@ -4884,7 +5065,7 @@
         batchLabelModal, openBatchLabelModal, addBatchTagsFromInput, toggleBatchPresetTag, removeBatchTag, saveBatchLabel,
         accountLabelModal, openAccountLabelModal, saveAccountGroupLabel,
         // modals & wizard & F1/F3/F4/F6
-        bwModal, openBandwidthModal, saveBandwidth,
+        bwModal, openBandwidthModal, openBatchBandwidthModal, saveBandwidth, restoreThrottledBandwidth, unlockTrafficBlock,
         probeModal, openProbeModal, generateProbeToken, saveProbeSettings, removeProbe,
         eipModal, closeEipModal, refreshEipPreview, submitEipReplace, retryFailedEip, rollbackRetainedEip, releaseRetainedEip, isTerminalEipState, eipStateLabel,
         keepaliveModal, openKeepaliveModal, onKeepaliveAccountChange, saveKeepaliveModal, toggleKeepaliveEnabled, removeKeepaliveRule,

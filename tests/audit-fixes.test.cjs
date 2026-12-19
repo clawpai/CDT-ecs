@@ -108,8 +108,8 @@ test('Track 3: labeling, account distinction, quick ops, composite OR/AND rotati
 
   // 1. Asset cache-busters bumped cleanly
   assert.ok(tpl.includes('static/css/app.css?v=__ASSET_VERSION__-cost8'), 'app.css cache-buster bumped');
-  assert.ok(tpl.includes('static/css/themes.css?v=__ASSET_VERSION__-themes12'), 'themes.css cache-buster bumped');
-  assert.ok(tpl.includes('static/js/app.js?v=__ASSET_VERSION__-themes8'), 'app.js cache-buster bumped');
+  assert.ok(tpl.includes('static/css/themes.css?v=__ASSET_VERSION__-themes13'), 'themes.css cache-buster bumped');
+  assert.ok(tpl.includes('static/js/app.js?v=__ASSET_VERSION__-themes9'), 'app.js cache-buster bumped');
 
   // 2. New labeling & account quick-ops endpoints wired
   assert.ok(appJs.includes("postJSON('save_instance_label'"), 'save_instance_label endpoint wired');

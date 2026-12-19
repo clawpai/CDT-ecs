@@ -524,7 +524,7 @@
   }
 
   /* 12-Theme GPU Ambient Canvas + Spring Micro-Tilt + Interactive Burst Engine */
-  const SPOTLIGHT_STYLES = new Set(['tech', 'apple', 'aurora', 'inkgold', 'botanical', 'oceanic', 'sakura']);
+  const SPOTLIGHT_STYLES = new Set(['classic', 'tech', 'apple', 'aurora', 'inkgold', 'botanical', 'oceanic', 'sakura']);
   let fxBound = false;
 
   function bindInteractiveFX() {
@@ -566,6 +566,7 @@
     const ctx = canvas.getContext && canvas.getContext('2d');
     let cw = 0, ch = 0, dpr = 1, loopId = 0, px = -999, py = -999;
     let lastDraw = 0, lastPtrAt = 0;
+    const lowPowerViewport = () => (root.innerWidth || 1280) < 720 || !!root.matchMedia?.('(pointer: coarse)')?.matches;
     const N = 28;
     const pts = Array.from({ length: N }, (_, i) => ({
       x: ((i * 97) % 100) / 100,
@@ -593,7 +594,7 @@
     root.addEventListener('pointermove', (ev) => {
       px = ev.clientX; py = ev.clientY;
       lastPtrAt = ev.timeStamp || Date.now();
-      if (!motionAllowed()) return;
+      if (!motionAllowed() || lowPowerViewport()) return;
       const st = html.getAttribute('data-style') || 'classic';
       if (st === 'minimal' || st === 'shadcn') ensureLoop();
       if (!SPOTLIGHT_STYLES.has(st)) { if (tiltEl) clearTilt(); return; }
@@ -623,13 +624,28 @@
       });
     }, { passive: true });
 
+    /* Pointer movement can stop without a final move event when the cursor
+       leaves the viewport. Clear the last card state so tilt and coordinate
+       highlights never remain stuck after a fast drag or tab switch. */
+    root.addEventListener('pointerout', (ev) => {
+      if (ev.relatedTarget) return;
+      px = -999; py = -999; lastEv = null;
+      clearTilt();
+      if (tiltEl) {
+        tiltEl.style.removeProperty('--rx');
+        tiltEl.style.removeProperty('--ry');
+        tiltEl = null;
+      }
+    }, { passive: true });
+
     root.addEventListener('pointerdown', (ev) => {
       if (!ctx || !motionAllowed()) return;
       const btn = ev.target?.closest?.('button, .inst-card, .style-option, .theme-studio-card');
       if (!btn || btn.disabled) return;
       const st = html.getAttribute('data-style') || 'classic';
-      if (st === 'minimal' || st === 'classic' || st === 'shadcn') return;
+      if (st === 'minimal' || st === 'shadcn') return;
       const palette = st === 'flat' ? ['#2563eb', '#f97316', '#10b981', '#eab308', '#7c3aed']
+        : st === 'classic' ? ['#ffb36b', '#f2c3a0', '#d96f41', '#72b7a5']
         : st === 'cyber' ? ['#fcee0a', '#ff0055', '#00f0ff']
         : st === 'aurora' ? ['#a855f7', '#ec4899', '#06b6d4']
         : st === 'inkgold' ? ['#d4af37', '#f3e5ab', '#b88924']
@@ -659,8 +675,12 @@
         if (ctx) ctx.clearRect(0, 0, cw, ch);
         return;
       }
+      if (lowPowerViewport()) {
+        ctx.clearRect(0, 0, cw, ch);
+        return;
+      }
       const st = html.getAttribute('data-style') || 'classic';
-      const ambient = st === 'tech' || st === 'aurora' || st === 'cyber' || st === 'inkgold' || st === 'apple' || st === 'botanical' || st === 'oceanic' || st === 'sakura' || st === 'shadcn';
+      const ambient = st === 'classic' || st === 'tech' || st === 'aurora' || st === 'cyber' || st === 'inkgold' || st === 'apple' || st === 'botanical' || st === 'oceanic' || st === 'sakura' || st === 'shadcn';
       const activeInteractive = bursts.length > 0 || (now - lastPtrAt < 320 && (st === 'tech' || st === 'minimal' || st === 'shadcn'));
       /* Adaptive frame pacing: 60fps during bursts/pointer tracking, ~26fps (38ms) during passive ambient drift */
       const minGap = activeInteractive ? 14 : 38;
@@ -675,7 +695,34 @@
       ctx.clearRect(0, 0, cw, ch);
       const t = now * 0.001;
 
-      if (st === 'tech') {
+      if (st === 'classic') {
+        ctx.save();
+        for (let i = 0; i < 18; i++) {
+          const p = pts[i];
+          p.y = (p.y - (0.00017 + (i % 3) * 0.00008) * dt + 1) % 1;
+          p.x = (p.x + Math.sin(t * 0.34 + p.p) * 0.00018 * dt + 1) % 1;
+          const x = (p.x + Math.sin(t * 0.42 + p.p) * 0.014) * cw;
+          const y = p.y * ch;
+          const al = (0.12 + 0.14 * (0.5 + 0.5 * Math.sin(t * 1.15 + p.p))) * (dark ? 1.05 : 0.7);
+          ctx.fillStyle = i % 4 === 0 ? `rgba(217,111,65,${al})` : i % 3 === 0 ? `rgba(114,183,165,${al})` : `rgba(255,179,107,${al})`;
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(Math.sin(t * 0.45 + p.p) * 0.45);
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(1.4, p.s * 0.72), 0, Math.PI * 2);
+          ctx.fill();
+          if (i % 5 === 0) {
+            ctx.strokeStyle = `rgba(255,245,224,${al * 0.9})`;
+            ctx.lineWidth = 0.8;
+            ctx.beginPath();
+            ctx.moveTo(-p.s * 2.2, 0); ctx.lineTo(p.s * 2.2, 0);
+            ctx.moveTo(0, -p.s * 2.2); ctx.lineTo(0, p.s * 2.2);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        ctx.restore();
+      } else if (st === 'tech') {
         const col = dark ? '0,229,255' : '0,102,214';
         const sec = dark ? '0,245,155' : '0,135,90';
         const rx = cw * 0.86, ry = 132, rr = Math.min(118, cw * 0.12);
@@ -912,7 +959,7 @@
     };
 
     const ensureLoop = () => {
-      if (!loopId && ctx && !doc.hidden && motionAllowed()) {
+      if (!loopId && ctx && !doc.hidden && motionAllowed() && !lowPowerViewport()) {
         lastDraw = 0;
         loopId = root.requestAnimationFrame(drawFrame);
       }

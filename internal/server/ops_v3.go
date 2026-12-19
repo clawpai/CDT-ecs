@@ -943,7 +943,7 @@ func (s *Server) cloudAssistantExec(w http.ResponseWriter, r *http.Request, data
 			return
 		}
 		script = headerCmd
-		label = "免 SSH 安装 60s 流量探针"
+		label = "免 SSH 安装 15s 准实时流量探针"
 	case "uninstall_probe":
 		baseURL := strings.TrimRight(safeShellString(s.publicBaseURL(r)), "/")
 		if baseURL == "" {

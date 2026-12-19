@@ -10,7 +10,7 @@
   <script src="static/js/boot-init.js?v=__ASSET_VERSION__"></script>
   <link rel="stylesheet" href="static/css/app.css?v=__ASSET_VERSION__-cost8">
   <link rel="stylesheet" href="static/css/layout.css?v=__ASSET_VERSION__">
-  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes12">
+  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes13">
 </head>
 <body>
 <div id="app" v-cloak :class="{'no-motion':!allowMotion}">
@@ -218,6 +218,13 @@
                 <span v-if="summary.valid">{{multiPool?'总剩余':'剩余'}} <b>{{gb(summary.remaining)}}</b></span><span v-else>用量数据不完整</span>
                 <button data-share-safe title="每个流量池独立判断。触发后复核用量，云端执行存在延迟。" @click="activeTab='settings';settingsSubTab='protection'">{{protectionLabel}}</button>
               </div>
+              <div v-if="pools.length" class="filter-wrap" style="gap:5px;margin-top:8px;align-items:center">
+                <button type="button" class="tag" :class="protectionGradeMeta(overviewTrafficCertainty.worstGrade).cls" style="border:0;cursor:pointer" :title="overviewTrafficCertainty.note" data-share-safe @click="activeTab='settings';settingsSubTab='protection'">{{ protectionGradeMeta(overviewTrafficCertainty.worstGrade).label }}</button>
+                <span class="tag tag-muted" title="流量保护按本地探针、云监控 CMS、账号级 CDT 账单三源取最大值触发">{{ trafficSourceLabel(overviewTrafficCertainty.dominantSource) }}</span>
+                <span v-if="overviewTrafficCertainty.running > 0" class="tag tag-muted">探针 {{ overviewTrafficCertainty.probeOnline }}/{{ overviewTrafficCertainty.running }}</span>
+                <span v-if="overviewTrafficCertainty.throttled > 0" class="tag tag-warn">已限速 {{ overviewTrafficCertainty.throttled }} 台</span>
+                <span v-else-if="config.auto_throttle_enabled" class="tag tag-signal">自动限速 {{ config.auto_throttle_percent }}%→{{ config.auto_throttle_mbps }}M</span>
+              </div>
             </section>
             <section class="bento-card trend">
               <div class="row-between">
@@ -228,10 +235,10 @@
               <div v-if="!trendPoints.length" class="empty-box chart-stage">还没有历史采样</div>
             </section>
           <div class="bento-card snapshot" :class="{compact:!billingSummary.enabled}">
-            <div><small><sticker name="today"></sticker>今日出站</small><strong>{{gb(summary.today)}}</strong></div>
-            <div><small><sticker name="yesterday"></sticker>昨日出站</small><strong>{{gb(summary.yesterday)}}</strong></div>
-            <div :title="multiPool?'显示离保护线最近的一池。全部流量池保护余量合计 '+gb(summary.headroom):'当前流量池距离保护线的剩余额度'"><small><sticker name="protect"></sticker>{{multiPool?'最少保护余量':'距保护线'}}</small><strong>{{gb(summary.closest)}}</strong></div>
-            <div><small title="按本月剩余天数（含今天）均分距保护阈值的流量"><sticker name="cup"></sticker>{{multiPool?'日均可用合计':'日均可用'}}</small><strong>{{gb(summary.daily)}}</strong></div>
+            <div title="按北京时间 00:00 切日，基于各实例出站采样累计差值估算（不含共享带宽纯入站）；缺失时显示 —"><small><sticker name="today"></sticker>今日出站</small><strong>{{gb(summary.today)}}</strong></div>
+            <div title="按北京时间昨日全天各实例出站采样增量估算；缺失时显示 —"><small><sticker name="yesterday"></sticker>昨日出站</small><strong>{{gb(summary.yesterday)}}</strong></div>
+            <div :title="multiPool?'显示离保护线最近的一池（全部流量池保护余量合计 '+gb(summary.headroom)+'）；满速跑时受采样与停机耗时影响，请留足缓冲':'当前流量池距离保护线（'+savedThreshold+'%）的剩余额度；满速跑时请留足缓冲'"><small><sticker name="protect"></sticker>{{multiPool?'最少保护余量':'距保护线'}}</small><strong>{{gb(summary.closest)}}</strong></div>
+            <div title="按本月剩余天数（含今天，北京时间）均分距保护阈值的可用流量"><small><sticker name="cup"></sticker>{{multiPool?'日均可用合计':'日均可用'}}</small><strong>{{gb(summary.daily)}}</strong></div>
             <button v-if="billingSummary.enabled" class="cost-pair" data-share-safe @click="activeTab='accounts'" :title="billingSummary.note" :aria-description="billingSummary.note">
               <span class="bill-total" :class="{'wide-price':costLabel(billingSummary.total).length>8}">
                 <small><sticker name="cost"></sticker>本月总消费<em v-if="billingSummary.converted">折合</em></small>
@@ -244,9 +251,10 @@
             </button>
           </div>
           </div>
-          <div v-if="alertList.length || poolWarnings.length" class="notice notice-warn overview-warning">
-            <span><strong v-if="alertList.length">{{alertList.length}} 台实例需关注　</strong>{{poolWarnings[0] || issue(alertList[0])}}</span>
+          <div v-if="alertList.length || poolWarnings.length || (overviewTrafficCertainty.note && ['risk','notify_only','dry_run'].includes(overviewTrafficCertainty.worstGrade))" class="notice notice-warn overview-warning">
+            <span><strong v-if="alertList.length">{{alertList.length}} 台实例需关注　</strong>{{poolWarnings[0] || (overviewTrafficCertainty.note && ['risk','notify_only','dry_run'].includes(overviewTrafficCertainty.worstGrade) ? overviewTrafficCertainty.note : '') || issue(alertList[0])}}</span>
             <button v-if="alertList.length" class="link" data-share-safe @click="instanceSearch='';instanceFilter='alert';activeTab='instances'">查看实例<sticker name="next"></sticker></button>
+            <button v-else class="link" data-share-safe @click="activeTab='settings';settingsSubTab='protection'">保护设置<sticker name="next"></sticker></button>
           </div>
         </template>
       </template>
@@ -306,6 +314,7 @@
               <button class="btn btn-xs" :disabled="batchBusy" @click="runBatchAction('stop', { shutdownMode: 'StopCharging' })"><sticker name="stop"></sticker>批量省钱停机</button>
               <button class="btn btn-xs" :disabled="batchBusy" @click="runBatchAction('reboot')"><sticker name="sync"></sticker>批量重启</button>
               <button class="btn btn-xs" :disabled="batchBusy" @click="runBatchAction('set_stop_mode', { preferredStopMode: 'StopCharging' })"><sticker name="cost"></sticker>设为省钱停机</button>
+              <button class="btn btn-xs" :disabled="batchBusy" @click="openBatchBandwidthModal"><sticker name="speed"></sticker>批量限速</button>
               <button class="btn btn-xs" :disabled="batchBusy" @click="runBatchAction('set_maintenance', { minutes: 120 })"><sticker name="protect"></sticker>维护 2h</button>
               <button class="btn btn-xs" :disabled="batchBusy" @click="runBatchAction('set_maintenance', { minutes: 0 })">解除维护</button>
               <button class="btn btn-xs" :disabled="batchBusy" @click="openBatchLabelModal"><sticker name="label"></sticker>批量打标签/色标</button>
@@ -354,6 +363,7 @@
                   <div class="filter-wrap" style="gap:5px">
                     <span :class="ownerBadgeClass(i)">{{ownerBadgeText(i)}}</span>
                     <span class="tag tag-muted">{{regionName(i.regionId)}} · {{bandwidth(i)}}</span>
+                    <span v-if="i.throttledOrigBandwidth" class="tag tag-warn" :title="'已从 '+i.throttledOrigBandwidth+'M 自动限速，次月自动恢复'">已限速→{{ i.internetMaxBandwidthOut }}M</span>
                     <span v-if="i.keepChargingWarning" class="tag tag-warn" title="当前停机未进入节省停机模式，仍产生实例与系统盘计费">停机仍计费</span>
                     <span v-if="i.eipTask?.state==='old_kept'" class="tag tag-signal">旧 IP 已保留</span>
                   </div>
@@ -439,8 +449,8 @@
                     </button>
                     <small v-else>无公网 IP</small>
                   </div>
-                  <span role="cell" class="band-cell">{{bandwidth(i)}}</span>
-                  <span role="cell" class="out-cell">{{i.trafficScope==='account'?'账号共享':i.trafficStatus==='error'&&!i.probe?.online?'—':gb(i.effectiveTrafficUsed??i.trafficUsed)}}</span>
+                  <span role="cell" class="band-cell">{{bandwidth(i)}}<small v-if="i.throttledOrigBandwidth" class="warn" style="display:block;font-size:11px">原 {{i.throttledOrigBandwidth}}M</small></span>
+                  <span role="cell" class="out-cell" :title="trafficSourceShort(i)">{{i.trafficScope==='account'?'账号共享':i.trafficStatus==='error'&&!i.probe?.online?'—':gb(i.effectiveTrafficUsed??i.trafficUsed)}}<small class="text-muted" style="display:block;font-size:11px">{{i.probe?.online ? (i.probe.lastRateBps > 0 ? formatRate(i.probe.lastRateBps) : '探针 15s') : (i.effectiveTrafficSource==='cdt'?'CDT 延迟':'CMS')}}</small></span>
                   <div role="cell" class="pool-cell" :title="poolProtection(rowPool(i))">
                     <template v-if="rowPool(i)?.available">
                       <span><small v-if="rowPool(i).shared">共享 </small>{{rowPool(i).used.toFixed(2)}} / {{rowPool(i).max}} GB</span>
@@ -483,6 +493,7 @@
                 </button>
                 <span :class="ownerBadgeClass(i)">{{ownerBadgeText(i)}}</span>
                 <span class="tag tag-muted">{{regionName(i.regionId)}} · {{bandwidth(i)}}</span>
+                <span v-if="i.throttledOrigBandwidth" class="tag tag-warn" :title="'已从 '+i.throttledOrigBandwidth+'M 自动限速，次月自动恢复'">已限速→{{ i.internetMaxBandwidthOut }}M</span>
                 <span v-if="i.keepChargingWarning" class="tag tag-warn" title="当前停机未进入节省停机模式，仍产生实例与系统盘计费">停机仍计费</span>
                 <span v-if="i.eipTask?.state==='old_kept'" class="tag tag-signal">旧 IP 已保留</span>
               </div>
@@ -582,8 +593,8 @@
                 </button>
                 <small v-else>无公网 IP</small>
               </div>
-              <span role="cell" class="band-cell">{{bandwidth(i)}}</span>
-              <span role="cell" class="out-cell">{{i.trafficScope==='account'?'账号共享':i.trafficStatus==='error'&&!i.probe?.online?'—':gb(i.effectiveTrafficUsed??i.trafficUsed)}}</span>
+              <span role="cell" class="band-cell">{{bandwidth(i)}}<small v-if="i.throttledOrigBandwidth" class="warn" style="display:block;font-size:11px">原 {{i.throttledOrigBandwidth}}M</small></span>
+              <span role="cell" class="out-cell" :title="trafficSourceShort(i)">{{i.trafficScope==='account'?'账号共享':i.trafficStatus==='error'&&!i.probe?.online?'—':gb(i.effectiveTrafficUsed??i.trafficUsed)}}<small class="text-muted" style="display:block;font-size:11px">{{i.probe?.online ? (i.probe.lastRateBps > 0 ? formatRate(i.probe.lastRateBps) : '探针 15s') : (i.effectiveTrafficSource==='cdt'?'CDT 延迟':'CMS')}}</small></span>
               <div role="cell" class="pool-cell" :title="poolProtection(rowPool(i))">
                 <template v-if="rowPool(i)?.available">
                   <span><small v-if="rowPool(i).shared">共享 </small>{{rowPool(i).used.toFixed(2)}} / {{rowPool(i).max}} GB</span>
@@ -602,18 +613,30 @@
           </div>
         </section>
         <details v-if="activeTab==='dashboard' && pools.length" class="bento-card pool-detail">
-          <summary><sticker name="pool"></sticker>流量池明细 <span class="text-muted">{{pools.length}} 个</span></summary>
+          <summary><sticker name="pool"></sticker>流量池明细与统计口径 <span class="text-muted">{{pools.length}} 个</span></summary>
           <div class="pool-lines">
             <div v-for="(p,idx) in pools" :key="p.groupKey">
-              <div><strong class="pool-name">{{privacy?'流量池 '+(idx+1):p.name}}</strong><small>{{privacy&&privateText(p.regionId)?'其他地域':p.regionId}} {{p.members.length>1?' · 共享额度':''}}</small></div>
+              <div>
+                <strong class="pool-name">{{privacy?'流量池 '+(idx+1):p.name}}</strong>
+                <small>{{privacy&&privateText(p.regionId)?'其他地域':p.regionId}} {{p.members.length>1?' · 共享额度':''}}</small>
+                <div style="margin-top:4px"><span class="tag" :class="protectionGradeMeta(p.protectionGrade).cls">{{ protectionGradeMeta(p.protectionGrade).label }}</span></div>
+              </div>
               <div class="glow-meter"><div class="glow-meter-fill" :class="meterState(p.percent)" :style="{width:Math.min(100,p.percent)+'%'}"></div></div>
               <span>{{p.available?gb(p.used)+' / '+p.max+' GB':'数据不足'}}</span>
-              <small class="reading">{{poolProtection(p)}} · CDT {{p.confirmed?gb(p.cdt):'—'}} · {{p.sharedBandwidth?'出站参考差额':'估算待入账'}} {{gb(p.unposted)}}<template v-if="p.eta!=null"> · 按出站约 {{Math.ceil(p.eta)}} 分钟达线</template></small>
+              <small class="reading">{{poolProtection(p)}} · 判定源 {{trafficSourceLabel(p.dominantSource)}} · 探针 {{p.probe>0?gb(p.probe):'未报'}} · CMS {{gb(p.cms)}} · CDT官方 {{p.confirmed?gb(p.cdt):'待同步'}} · {{p.sharedBandwidth?'出站参考差额':'估算待入账'}} {{gb(p.unposted)}}<template v-if="p.eta!=null"> · 按当前速率约 {{Math.ceil(p.eta)}} 分钟达线</template></small>
+              <small class="reading">探针覆盖 {{p.probeOnlineCount||0}}/{{p.runningCount||0}} 台运行中<template v-if="p.maxBandwidthMbps>0 && p.burstBurnMin!=null"> · 按峰值 {{p.maxBandwidthMbps}}M 满速仅够撑约 {{formatBurnMinutes(p.burstBurnMin)}}</template><template v-if="p.throttledCount>0"> · 已自动限速 {{p.throttledCount}} 台</template><template v-if="p.protectionNote"> · {{p.protectionNote}}</template></small>
               <small v-if="poolWarning(p)" class="warn">{{poolWarning(p)}}</small>
             </div>
           </div>
-          <p class="text-muted text-xs">待入账取监控或探针高于 CDT 的差额，可能含内网流量。按主流量计费的共享带宽逐小时取整个带宽包入站、出站较大值，单机出站不能代表最终账单。
-            <button type="button" class="link safe-export" @click="savePNG(true)"><sticker name="download"></sticker>导出脱敏长图</button>今日和昨日按实例出站采样估算，缺失时显示 —。</p>
+          <div class="sub-glass stack text-xs text-muted" style="gap:5px;margin-top:10px;line-height:1.55">
+            <div><strong style="color:var(--ink)">统计口径与防超量边界说明（请务必知晓）</strong></div>
+            <div>1. <b>三源取大触发，最终扣费以官方 CDT 为准</b>：同一主账号下非中国内地（200 GB）与中国内地（20 GB）分别共享 CDT 免费池。保护引擎实时取 <code>max(本地探针, 云监控 CMS, CDT 官方账单)</code> 中最高值判定。</div>
+            <div>2. <b>真实采样延迟</b>：安装本地探针后为 <b>15 秒准实时采集（达线自动 6 秒快确）</b>；未装探针时云监控 CMS 存在 <b>1–2 分钟</b>延迟，CDT 官方出账存在 <b>5–15 分钟</b>（高峰可达 30 分钟）延迟。</div>
+            <div>3. <b>防超量兜底边界</b>：云端 <code>StopInstance</code> 停机落地仍需数秒至数十秒，<b>任何外部监控均无法承诺高带宽满速跑下 100.00% 绝对零超量</b>。跑 500–1000 Mbps 大流量任务时，请同时使用：<b>① 15s 本地探针 + ② 临近阈值自动限速 + ③ 强制停机或 EIP 软熔断 + ④ 留足阈值缓冲（建议 85%–88%）</b>。</div>
+            <div>4. <b>日统计与待入账说明</b>：今日/昨日出站按北京时间 00:00 切日基于实例采样增量估算（缺失显示 —）；待入账为监控/探针高于 CDT 账单的差额（可能含内网或尚未出账流量）；共享带宽包按小时取整包入/出站较大值。
+              <button type="button" class="link safe-export" @click="savePNG(true)"><sticker name="download"></sticker>导出脱敏长图</button>
+            </div>
+          </div>
         </details>
       </template>
       <template v-if="activeTab === 'rotation'">
@@ -1212,8 +1235,23 @@
         <div v-if="settingsSubTab === 'protection'" class="bento-card bento-enter">
           <div class="card-head bordered">
             <div>
-              <h2 class="card-title">流量保护</h2>
-              <p class="card-sub">各流量池独立判断。同一主账号下的非中国内地用量共享额度。采样、复核和云端停机都有延迟，请预留余量。</p>
+              <h2 class="card-title">流量保护与防超量兜底</h2>
+              <p class="card-sub">各流量池独立判断，取「本地 15s 探针 / 云监控 CMS / CDT 官方账单」最大值触发。采样、复核与云端停机均存在延迟，请按带宽峰值预留缓冲。</p>
+            </div>
+          </div>
+          <div class="sub-glass stack text-xs" style="margin:14px 18px 4px;gap:6px;line-height:1.55">
+            <div class="row-between" style="flex-wrap:wrap;gap:6px">
+              <strong>实时采集延迟与防超量推荐配置</strong>
+              <span class="text-muted">任何外部监控均无法承诺满速下 100.00% 绝对零超量</span>
+            </div>
+            <div class="text-muted">• <b>采集延迟</b>：本地探针 <b>15 秒常规 / 超线 6 秒快确</b>；云监控 CMS <b>1–2 分钟</b>；CDT 官方出账 <b>5–15 分钟</b>（临近阈值云端自动提速至 30–60 秒）。</div>
+            <div class="text-muted">• <b>阈值缓冲建议（以海外 200 GB 池为例）</b>：≤ 200 Mbps 建议 <b>90%–95%</b>（10–20 GB 缓冲）；500–1000 Mbps 大流量持续上传建议 <b>85%–88%</b> + <b>15s 探针</b> + <b>临近阈值自动限速</b> + <b>强制停机或 EIP 软熔断</b>。</div>
+            <div v-if="fleetProtectionAudit.items.length" class="stack" style="gap:4px;margin-top:4px;padding-top:6px;border-top:1px solid var(--border)">
+              <div class="fw-600">当前全盘防超量实时体检：</div>
+              <div v-for="(it, idx) in fleetProtectionAudit.items" :key="'fpa-'+idx" class="row" style="gap:6px;align-items:flex-start">
+                <span class="tag" :class="'tag-' + it.level" style="flex-shrink:0">{{ it.level === 'live' ? '稳妥' : it.level === 'cutoff' ? '风险' : it.level === 'warn' ? '注意' : '建议' }}</span>
+                <span class="text-muted">{{ it.text }}</span>
+              </div>
             </div>
           </div>
           <div class="setting-row">
@@ -1237,8 +1275,29 @@
             </select>
           </div>
           <div class="setting-row">
-            <div><div class="setting-row-title">强制停机 (ForceStop)</div><div class="setting-row-desc">高负载下防止系统拒停导致流量继续跑超。</div></div>
+            <div><div class="setting-row-title">强制停机 (ForceStop)</div><div class="setting-row-desc">高负载下防止系统优雅关机耗时过长导致流量继续跑超（建议开启）。</div></div>
             <label class="switch"><input type="checkbox" v-model="config.force_stop"><span class="switch-track"></span><span>启用强制断电停机</span></label>
+          </div>
+          <div class="setting-row">
+            <div><div class="setting-row-title">临近阈值自动限速缓冲</div><div class="setting-row-desc">到达触发比例但尚未熔断前，自动将独立公网/独立 EIP 临时降速拉长剩余缓冲（例如 1000M→50M 让最后 20 GB 从 2.6 分钟拉长到 54 分钟）；次月 1 日或手动一键恢复原带宽。共享带宽包与固定带宽实例自动跳过。</div></div>
+            <label class="switch"><input type="checkbox" v-model="config.auto_throttle_enabled"><span class="switch-track"></span><span>启用自动限速缓冲</span></label>
+          </div>
+          <div v-if="config.auto_throttle_enabled" class="setting-row">
+            <div><div class="setting-row-title">自动限速触发比例 (%) 与目标带宽 (Mbps)</div><div class="setting-row-desc">触发比例必须低于熔断阈值（当前 {{ config.traffic_threshold }}%），目标带宽范围 1–200 Mbps（原生非 EIP 公网自动封顶 100M）。</div></div>
+            <div class="row" style="gap:8px;flex-wrap:wrap;justify-content:flex-end">
+              <div class="row" style="gap:4px">
+                <span class="text-xs text-muted">达</span>
+                <input class="input mono" style="width:76px" type="number" min="1" :max="Math.max(1, (config.traffic_threshold || 95) - 1)" v-model.number="config.auto_throttle_percent">
+                <span class="text-xs text-muted">% →</span>
+              </div>
+              <div class="row" style="gap:4px">
+                <input class="input mono" style="width:82px" type="number" min="1" max="200" v-model.number="config.auto_throttle_mbps">
+                <span class="text-xs text-muted">Mbps</span>
+              </div>
+              <div class="filter-wrap" style="gap:4px">
+                <button v-for="m in [10,20,50,100]" :key="'atm-'+m" type="button" class="btn btn-xs" :class="{'btn-primary':config.auto_throttle_mbps===m}" @click="config.auto_throttle_mbps=m">{{ m }}M</button>
+              </div>
+            </div>
           </div>
           <div class="setting-row">
             <div><div class="setting-row-title">实例自动保活</div><div class="setting-row-desc">流量安全且非手动或定时停机时，异常关机自动拉起。</div></div>
@@ -1274,7 +1333,7 @@
             <button class="btn btn-sm" :disabled="syncingAll" @click="runMonitorNow"><sticker name="protect"></sticker>立即全量巡检</button>
           </div>
           <div class="setting-row">
-            <div><div class="setting-row-title">云端采集间隔 (秒)</div><div class="setting-row-desc">范围 30 至 86400 秒，建议 300 至 600 秒配合本地 60 秒实时探针。</div></div>
+            <div><div class="setting-row-title">云端采集间隔 (秒)</div><div class="setting-row-desc">范围 30 至 86400 秒，建议 300 至 600 秒配合本地 15 秒实时探针（共享池临近阈值时云端自动提速至 30–60 秒）。</div></div>
             <input class="input mono" type="number" min="30" max="86400" v-model.number="config.api_interval">
           </div>
           <div class="setting-row">
@@ -1299,7 +1358,7 @@
             <input class="input mono" type="number" min="120" max="1000" v-model.number="config.bill_spike_pct">
           </div>
           <div class="setting-row">
-            <div><div class="setting-row-title">本地探针离线预警阈值 (秒)</div><div class="setting-row-desc">运行中实例的 60 秒本地探针连续超过此时长未上报时推送离线预警（0 关闭，最低 300 秒）。</div></div>
+            <div><div class="setting-row-title">本地探针离线预警阈值 (秒)</div><div class="setting-row-desc">运行中实例的本地实时探针连续超过此时长未上报时推送离线预警（0 关闭，最低 300 秒）。</div></div>
             <input class="input mono" type="number" min="0" max="86400" v-model.number="config.probe_offline_seconds">
           </div>
           <div class="setting-row">
@@ -1984,11 +2043,32 @@ docker compose pull && docker compose up -d</div>
           <div class="row-between text-xs text-muted">
             <span class="mono">{{ formatGB(drawerInst.effectiveTrafficUsed ?? drawerInst.trafficUsed) }} / {{ formatGB(drawerInst.maxTraffic) }}</span>
             <span v-if="drawerInst.probe" :style="{ color: drawerInst.probe.online ? 'var(--live)' : 'var(--warn)' }">
-              探针{{ drawerInst.probe.online ? ('在线 · ' + formatRate(drawerInst.probe.lastRateBps)) : '离线' }}
+              探针 {{ drawerInst.probe.online ? ('15s 在线 · ' + formatRate(drawerInst.probe.lastRateBps)) : '离线' }}
             </span>
-            <span v-else>未安装 60 秒探针</span>
+            <span v-else style="color:var(--warn)">未装探针（纯云端 5–15m 延迟）</span>
+          </div>
+          <div class="filter-wrap text-xs" style="gap:6px">
+            <span class="tag tag-muted">判定源：{{ trafficSourceLabel(drawerInst.effectiveTrafficSource) }}</span>
+            <span class="tag tag-muted">CMS {{ formatGB(drawerInst.cmsTrafficUsed ?? drawerInst.trafficUsed) }}</span>
+            <span v-if="drawerInst.probe" class="tag tag-muted">探针 {{ formatGB(drawerInst.probe.effectiveGb) }}</span>
+            <span v-if="rowPool(drawerInst)?.confirmed" class="tag tag-muted">池 CDT {{ gb(rowPool(drawerInst).cdt) }}</span>
           </div>
           <small v-if="rowPool(drawerInst)">{{rowPool(drawerInst).shared?'共享流量池':'独立流量池'}} · {{poolProtection(rowPool(drawerInst))}}<template v-if="rowPool(drawerInst).available"> · 距保护线 {{gb(rowPool(drawerInst).headroom)}}</template></small>
+          <small v-if="drawerInst.internetMaxBandwidthOut > 0 && rowPool(drawerInst)?.available" class="text-muted">
+            满速缓冲体检：按当前 {{ drawerInst.internetMaxBandwidthOut }}M 峰值出站（约 {{ bandwidthBurstPreview(drawerInst.internetMaxBandwidthOut, drawerInst).gbPerMin.toFixed(2) }} GB/分），池内余量约够满速跑 <b>{{ formatBurnMinutes(bandwidthBurstPreview(drawerInst.internetMaxBandwidthOut, drawerInst).burnMin) }}</b>
+          </small>
+          <div v-if="drawerInst.throttledOrigBandwidth > 0" class="notice notice-warn row-between" style="flex-wrap:wrap;gap:8px">
+            <span>已于 {{ formatTime(drawerInst.throttledAt) }} 触发临近阈值自动限速（{{ drawerInst.throttledOrigBandwidth }}M → {{ drawerInst.internetMaxBandwidthOut }}M），次月 1 日自动恢复</span>
+            <button class="btn btn-xs btn-primary" :disabled="busyIds[drawerInst.id]" @click="restoreThrottledBandwidth(drawerInst)">恢复 {{ drawerInst.throttledOrigBandwidth }}M</button>
+          </div>
+          <div v-if="drawerInst.softBreakerState" class="notice notice-cutoff row-between" style="flex-wrap:wrap;gap:8px">
+            <span>当前处于断网软熔断保护（{{ softBreakerLabel(drawerInst.softBreakerState) }}）</span>
+            <button class="btn btn-xs btn-primary" :disabled="busyIds[drawerInst.id]" @click="recoverSoftBreaker(drawerInst)">解除软熔断</button>
+          </div>
+          <div v-else-if="drawerInst.scheduleBlockedByTraffic" class="notice notice-warn row-between" style="flex-wrap:wrap;gap:8px">
+            <span>已触发流量保护锁定，自动开机与轮换已暂停</span>
+            <button class="btn btn-xs" :disabled="busyIds[drawerInst.id]" @click="unlockTrafficBlock(drawerInst)">解除锁定</button>
+          </div>
           <small v-if="drawerInst.sample?.mode?.includes('主流量')">流量池计费以 CDT 为准。单机出站不含共享带宽包的入站主流量。</small>
           <small v-if="drawerInst.sample?.mode?.includes('无查询权限')">需 vpc:DescribeCommonBandwidthPackages 只读权限。原有流量采集仍在运行。</small>
           <small>{{drawerInst.sample?.mode||'计费待确认'}} · 本月已观测运行 {{((drawerInst.sample?.runtime||0)/3600).toFixed(1)}} 小时</small>
@@ -2011,7 +2091,7 @@ docker compose pull && docker compose up -d</div>
             <div><span class="text-xs text-muted">系统盘</span><div class="mono fw-700">{{ drawerMetrics.data?.diskPct != null ? (drawerMetrics.data.diskPct + '%') : (drawerInst.probe?.diskPct >= 0 ? (drawerInst.probe.diskPct.toFixed(0) + '%') : '--') }}</div></div>
           </div>
           <div class="text-xs text-muted">
-            来源：{{ drawerMetrics.data?.source === 'probe' ? '本地 60s 探针 (/proc)' : drawerMetrics.data?.source === 'cms' ? '阿里云云监控 (CMS)' : '暂无数据（安装 60s 探针或开启云监控 Agent 自动上报）' }}
+            来源：{{ drawerMetrics.data?.source === 'probe' ? '本地 15s 探针 (/proc)' : drawerMetrics.data?.source === 'cms' ? '阿里云云监控 (CMS)' : '暂无数据（安装 15s 实时探针或开启云监控 Agent 自动上报）' }}
             <template v-if="drawerMetrics.data?.load1 != null"> · 1m 负载 {{ drawerMetrics.data.load1 }}</template>
           </div>
         </div>
@@ -2055,7 +2135,7 @@ docker compose pull && docker compose up -d</div>
           <button v-if="drawerInst.publicIpMode === 'eip'" class="btn" :disabled="busyIds[drawerInst.id] || drawerInst.operationLocked" @click="replaceInstanceIP(drawerInst)"><sticker name="swap"></sticker>更换弹性 EIP</button>
           <button class="btn" :disabled="busyIds[drawerInst.id] || drawerInst.operationLocked" @click="openBandwidthModal(drawerInst)"><sticker name="speed"></sticker>调整公网带宽</button>
           <button class="btn" :disabled="busyIds[drawerInst.id] || drawerInst.operationLocked" @click="openVnc(drawerInst)"><sticker name="system"></sticker>打开 Web VNC</button>
-          <button class="btn" @click="openProbeModal(drawerInst)"><sticker name="trend"></sticker>配置 60 秒探针</button>
+          <button class="btn" @click="openProbeModal(drawerInst)"><sticker name="trend"></sticker>配置 15s 实时探针</button>
           <button class="btn" :disabled="drawerInst.operationLocked" @click="openSGModal(drawerInst)"><sticker name="security"></sticker>安全组快捷放行</button>
           <button class="btn" :disabled="drawerInst.operationLocked" @click="openOpsModal(drawerInst, 'attr')"><sticker name="edit"></sticker>改名/密码/快照</button>
           <button class="btn" :disabled="drawerInst.operationLocked" @click="openCAModal(drawerInst)"><sticker name="automation"></sticker>云助手白名单</button>
@@ -2104,10 +2184,27 @@ docker compose pull && docker compose up -d</div>
 
   <div v-if="bwModal.open" class="modal-scrim" @click.self="bwModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box sm">
-      <div class="modal-head"><h3 class="modal-title">调整公网带宽峰值</h3><button class="btn btn-ghost btn-xs" @click="bwModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button></div>
-      <div class="modal-body">
-        <div class="text-sm text-muted">目标实例：{{ instDisplayName(bwModal.inst) }}</div>
-        <div class="field"><label class="field-label">公网带宽峰值 (Mbps, 1 至 1000)</label><input class="input mono" type="number" min="1" max="1000" v-model.number="bwModal.bandwidth"></div>
+      <div class="modal-head"><h3 class="modal-title">{{ bwModal.batchIds.length ? ('批量调整公网带宽峰值 (' + bwModal.batchIds.length + ' 台)') : '调整公网带宽峰值' }}</h3><button class="btn btn-ghost btn-xs" @click="bwModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button></div>
+      <div class="modal-body stack" style="gap:10px">
+        <div v-if="!bwModal.batchIds.length" class="text-sm text-muted">目标实例：{{ instDisplayName(bwModal.inst) }} · {{ bwModal.inst?.publicIpMode === 'eip' ? '弹性公网 IP (最高 1000M)' : '原生公网 IP (按量上限 100M)' }}</div>
+        <div v-else class="text-sm text-muted">将对已勾选的 {{ bwModal.batchIds.length }} 台实例统一下发公网带宽峰值调整（原生公网超 100M 或共享带宽包会自动提示跳过）。</div>
+        <div class="field">
+          <label class="field-label">公网带宽峰值 (Mbps, 1 至 {{ (!bwModal.batchIds.length && bwModal.inst?.publicIpMode !== 'eip') ? 100 : 1000 }})</label>
+          <input class="input mono" type="number" min="1" :max="(!bwModal.batchIds.length && bwModal.inst?.publicIpMode !== 'eip') ? 100 : 1000" v-model.number="bwModal.bandwidth">
+        </div>
+        <div class="filter-wrap" style="gap:6px">
+          <button v-for="m in ((!bwModal.batchIds.length && bwModal.inst?.publicIpMode !== 'eip') ? [5,10,20,50,100] : [5,20,50,100,200,500,1000])" :key="'bwp-'+m" type="button" class="btn btn-xs" :class="{'btn-primary':bwModal.bandwidth===m}" @click="bwModal.bandwidth=m">{{ m }}M</button>
+        </div>
+        <div class="sub-glass text-xs text-muted" style="line-height:1.55">
+          满速出站速率 ≈ <b style="color:var(--ink)">{{ bandwidthBurstPreview(bwModal.bandwidth, bwModal.inst).gbPerMin.toFixed(2) }} GB/分钟</b>（约 {{ bandwidthBurstPreview(bwModal.bandwidth, bwModal.inst).gbPerHour.toFixed(1) }} GB/小时）
+          <template v-if="!bwModal.batchIds.length && bandwidthBurstPreview(bwModal.bandwidth, bwModal.inst).burnMin != null">
+            <br>当前池剩余保护缓冲 {{ gb(bandwidthBurstPreview(bwModal.bandwidth, bwModal.inst).headroom) }}，以此带宽满速约可运行 <b style="color:var(--ink)">{{ formatBurnMinutes(bandwidthBurstPreview(bwModal.bandwidth, bwModal.inst).burnMin) }}</b>
+          </template>
+        </div>
+        <div v-if="!bwModal.batchIds.length && bwModal.inst?.throttledOrigBandwidth > 0" class="row-between sub-glass text-xs">
+          <span>当前为自动限速状态（原带宽 {{ bwModal.inst.throttledOrigBandwidth }}M）</span>
+          <button type="button" class="btn btn-xs" :disabled="busyIds[bwModal.inst.id]" @click="restoreThrottledBandwidth(bwModal.inst)">一键恢复 {{ bwModal.inst.throttledOrigBandwidth }}M</button>
+        </div>
       </div>
       <div class="modal-foot">
         <button class="btn" @click="bwModal.open = false"><sticker name="back"></sticker>取消</button>
@@ -2120,13 +2217,13 @@ docker compose pull && docker compose up -d</div>
     <div role="dialog" aria-modal="true" class="modal-box">
       <div class="modal-head">
         <div>
-          <h3 class="modal-title">60 秒实时流量探针</h3>
+          <h3 class="modal-title">15 秒准实时流量探针（超线 6 秒快确）</h3>
           <div class="meta-inline"><span>{{ instDisplayName(probeModal.inst) }}</span><span class="mono">{{ probeModal.inst?.publicIp }}</span></div>
         </div>
         <button class="btn btn-ghost btn-xs" @click="probeModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button>
       </div>
       <div class="modal-body stack">
-        <div class="notice notice-signal">兼容 Debian / Ubuntu / Alpine / Alma / Rocky（纯 POSIX sh + vnstat 1 分钟落盘 + 北京时间自然月对齐 + 本机峰值账本），5 分钟无上报或异常畸变读数自动安全回退云端 API。</div>
+        <div class="notice notice-signal">兼容 Debian / Ubuntu / Alpine / Alma / Rocky（纯 POSIX sh + 15 秒无休眠采样 + 超线自动 6 秒双证据快确 + vnstat 1m 北京时间自然月对齐）。已装旧版 60s 探针保持兼容，重跑下方一键安装命令即可无损升级到 15s 准实时版；5 分钟断报或异常畸变读数自动回退云端 API。</div>
         <div v-if="probeModal.probe?.outlierIgnored" class="notice notice-warn">检测到探针读数明显异常（超出配额 1.5 倍或远超云端 API），已自动忽略异常值并回退云端 API，防止误停机。请检查绑定网卡是否为公网接口。</div>
         <div v-if="probeModal.probe" class="form-grid">
           <div class="sub-glass">
@@ -3398,7 +3495,7 @@ docker compose pull && docker compose up -d</div>
         <template v-else-if="caModal.status">
           <div class="notice notice-live">Agent 状态：{{ caModal.status?.data?.installed ? ('在线 (' + (caModal.status.data.version || '已安装') + ')') : '未检测到在线 Agent' }} · 仅支持以下 3 项内置白名单模板（POST Base64）：</div>
           <div class="row" style="gap:8px;flex-wrap:wrap">
-            <button class="btn btn-primary btn-sm" :disabled="!!caModal.running" @click="runCATemplate('install_probe')">{{ caModal.running==='install_probe' ? '下发中...' : '免 SSH 安装 60s 探针' }}</button>
+            <button class="btn btn-primary btn-sm" :disabled="!!caModal.running" @click="runCATemplate('install_probe')">{{ caModal.running==='install_probe' ? '下发中...' : '免 SSH 安装 15s 实时探针' }}</button>
             <button class="btn btn-sm" :disabled="!!caModal.running" @click="runCATemplate('diag_readonly')">{{ caModal.running==='diag_readonly' ? '执行中...' : '只读主机体检 (uptime/free/df/ss)' }}</button>
             <button class="btn btn-danger btn-sm" :disabled="!!caModal.running" @click="runCATemplate('uninstall_probe')">{{ caModal.running==='uninstall_probe' ? '卸载中...' : '免 SSH 卸载探针' }}</button>
           </div>
@@ -3640,6 +3737,6 @@ docker compose pull && docker compose up -d</div>
 <script src="static/js/insights.js?v=__ASSET_VERSION__-insights1"></script>
 <script src="static/js/themes.js?v=__ASSET_VERSION__-themes7"></script>
 <script src="static/js/stickers.js?v=__ASSET_VERSION__-themes7"></script>
-<script src="static/js/app.js?v=__ASSET_VERSION__-themes8"></script>
+<script src="static/js/app.js?v=__ASSET_VERSION__-themes9"></script>
 </body>
 </html>

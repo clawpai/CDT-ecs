@@ -125,6 +125,7 @@ func (w *Worker) Monitor(ctx context.Context, interval time.Duration) {
 			}
 			if cfgVal("dry_run", "0") != "1" {
 				w.autoRecoverSoftBreakers(ctx, now)
+				w.autoRecoverThrottledBandwidths(ctx, now)
 			}
 			accounts, err := w.Store.LoadAccounts(false)
 			if err != nil {
@@ -256,7 +257,9 @@ func (w *Worker) processMonitorAccount(ctx context.Context, account app.Account,
 	if w.Store.GetSetting(w.evidenceKey(account, now), "") != "" {
 		apiInterval = min(apiInterval, 60)
 	}
-	if account.MaxTraffic > 0 && account.TrafficUsed/account.MaxTraffic*100 >= threshold-8 {
+	if poolPct := w.poolNearThresholdPercent(account, now); poolPct >= threshold-3 {
+		apiInterval = min(apiInterval, int64(30))
+	} else if poolPct >= threshold-10 {
 		apiInterval = min(apiInterval, int64(60))
 	}
 	last := w.Store.Observation(account.ID).Seen
@@ -766,6 +769,7 @@ func (w *Worker) applyTrafficProtection(ctx context.Context, client cloud.Client
 	if !requiresProtection {
 		account.ProtectionNotifiedAt = 0
 		w.checkWarnings(ctx, *account, now, usagePercent, threshold)
+		_, _ = w.ApplyAutoThrottle(ctx, client, account, now, usagePercent, threshold, protectionSource)
 	}
 	protectionAction := ""
 	if requiresProtection {

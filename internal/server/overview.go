@@ -10,29 +10,43 @@ import (
 )
 
 type quotaPool struct {
-	GroupKey        string   `json:"groupKey"`
-	Members         []string `json:"members"`
-	Name            string   `json:"name"`
-	Region          string   `json:"regionId"`
-	Used            float64  `json:"used"`
-	CMS             float64  `json:"cms"`
-	CDT             float64  `json:"cdt"`
-	Probe           float64  `json:"probe"`
-	Max             float64  `json:"max"`
-	Remaining       float64  `json:"remaining"`
-	Percent         float64  `json:"percent"`
-	Available       bool     `json:"available"`
-	Mixed           bool     `json:"mixed"`
-	Unposted        *float64 `json:"unposted"`
-	Rate            float64  `json:"rate"`
-	ETA             *float64 `json:"eta"`
-	SharedBandwidth bool     `json:"sharedBandwidth"`
-	Confirmed       bool     `json:"confirmed"`
-	DailyBudget     float64  `json:"dailyBudget"`
-	ThresholdGB     float64  `json:"thresholdGB"`
-	Headroom        float64  `json:"headroom"`
-	Today           *float64 `json:"today"`
-	Yesterday       *float64 `json:"yesterday"`
+	GroupKey            string   `json:"groupKey"`
+	Members             []string `json:"members"`
+	Name                string   `json:"name"`
+	Region              string   `json:"regionId"`
+	Used                float64  `json:"used"`
+	CMS                 float64  `json:"cms"`
+	CDT                 float64  `json:"cdt"`
+	Probe               float64  `json:"probe"`
+	Max                 float64  `json:"max"`
+	Remaining           float64  `json:"remaining"`
+	Percent             float64  `json:"percent"`
+	Available           bool     `json:"available"`
+	Mixed               bool     `json:"mixed"`
+	Unposted            *float64 `json:"unposted"`
+	Rate                float64  `json:"rate"`
+	ETA                 *float64 `json:"eta"`
+	SharedBandwidth     bool     `json:"sharedBandwidth"`
+	Confirmed           bool     `json:"confirmed"`
+	DailyBudget         float64  `json:"dailyBudget"`
+	ThresholdGB         float64  `json:"thresholdGB"`
+	Headroom            float64  `json:"headroom"`
+	Today               *float64 `json:"today"`
+	Yesterday           *float64 `json:"yesterday"`
+	DominantSource      string   `json:"dominantSource"`
+	ProbeOnlineCount    int      `json:"probeOnlineCount"`
+	RunningCount        int      `json:"runningCount"`
+	MemberCount         int      `json:"memberCount"`
+	MaxBandwidthMbps    int      `json:"maxBandwidthMbps"`
+	NewestSampleAt      int64    `json:"newestSampleAt"`
+	OldestSampleAt      int64    `json:"oldestSampleAt"`
+	BurstBurnMin        *float64 `json:"burstBurnMin"`
+	ProtectionGrade     string   `json:"protectionGrade"`
+	ProtectionNote      string   `json:"protectionNote"`
+	AutoThrottleEnabled bool     `json:"autoThrottleEnabled"`
+	AutoThrottlePercent float64  `json:"autoThrottlePercent"`
+	AutoThrottleMbps    int      `json:"autoThrottleMbps"`
+	ThrottledCount      int      `json:"throttledCount"`
 }
 
 func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes map[int64]app.TrafficProbe, now time.Time) []*quotaPool {
@@ -79,9 +93,23 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 			continue
 		}
 		seen[identity] = true
+		p.MemberCount++
+		if a.InstanceStatus == "Running" {
+			p.RunningCount++
+			if a.InternetBandwidth > p.MaxBandwidthMbps {
+				p.MaxBandwidthMbps = a.InternetBandwidth
+			}
+		}
+		if rec := worker.ReadThrottleRecord(s.Store, a.ID); rec != nil && rec.OrigBandwidth > 0 {
+			p.ThrottledCount++
+		}
 		o := s.Store.Observation(a.ID)
 		if strings.HasPrefix(o.Mode, "共享带宽") {
 			p.SharedBandwidth = true
+		}
+		sampleTs := a.UpdatedAt
+		if o.LastGood > sampleTs {
+			sampleTs = o.LastGood
 		}
 		if now.Unix()-o.LastGood < 180 && a.InstanceStatus == "Running" {
 			p.Rate += o.Rate
@@ -96,13 +124,33 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 			}
 		}
 		if pr, ok := probes[a.ID]; ok && pr.Enabled && pr.Online && pr.BillingMonth == month && pr.LastReportAt > 0 && now.Unix()-pr.LastReportAt <= 300 && app.BillingNow(time.Unix(pr.LastReportAt, 0)).Format("2006-01") == month {
+			if a.InstanceStatus == "Running" {
+				p.ProbeOnlineCount++
+			}
+			if pr.LastReportAt > sampleTs {
+				sampleTs = pr.LastReportAt
+			}
 			apiAvail := (a.TrafficBillingMonth == month || a.TrafficBillingMonth == "") && (a.TrafficAPIStatus == "ok" || a.TrafficAPIStatus == "fallback_cdt")
 			if worker.ProbeGuardValid(pr.EffectiveGB, max(p.CMS, p.CDT, a.TrafficUsed), p.Max, apiAvail) {
 				p.Probe += pr.EffectiveGB
 				p.Available = true
 			}
 		}
+		if sampleTs > 0 {
+			if p.NewestSampleAt == 0 || sampleTs > p.NewestSampleAt {
+				p.NewestSampleAt = sampleTs
+			}
+			if p.OldestSampleAt == 0 || sampleTs < p.OldestSampleAt {
+				p.OldestSampleAt = sampleTs
+			}
+		}
 	}
+	dryRun := s.Store.GetSetting("dry_run", "0") == "1"
+	action := s.Store.GetSetting("threshold_action", "stop_and_notify")
+	forceStop := s.Store.GetSetting("force_stop", "0") == "1"
+	throttleOn := s.Store.GetSetting("auto_throttle_enabled", "0") == "1"
+	throttlePct := numberFloat(s.Store.GetSetting("auto_throttle_percent", "85"))
+	throttleMbps := numberString(s.Store.GetSetting("auto_throttle_mbps", ""), 50)
 	for _, p := range out {
 		p.Used = max(p.CMS, p.CDT, p.Probe)
 		p.Remaining = max(0, p.Max-p.Used)
@@ -110,6 +158,24 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		p.ThresholdGB = p.Max * limit / 100
 		p.Headroom = max(0, p.ThresholdGB-p.Used)
 		p.DailyBudget = p.Headroom / float64(days)
+		p.AutoThrottleEnabled = throttleOn
+		p.AutoThrottlePercent = throttlePct
+		p.AutoThrottleMbps = throttleMbps
+		if !p.Available {
+			p.DominantSource = "none"
+		} else if p.Probe > 0 && p.Probe >= p.CMS && p.Probe >= p.CDT {
+			p.DominantSource = "probe"
+		} else if p.CDT > 0 && p.CDT >= p.CMS {
+			p.DominantSource = "cdt"
+		} else if p.CMS > 0 {
+			p.DominantSource = "cms"
+		} else if p.ProbeOnlineCount > 0 {
+			p.DominantSource = "probe"
+		} else if p.Confirmed {
+			p.DominantSource = "cdt"
+		} else {
+			p.DominantSource = "cms"
+		}
 		if p.Confirmed && (p.Probe > 0 || p.CMS > 0) {
 			delta := max(0, p.Used-p.CDT)
 			p.Unposted = &delta
@@ -117,6 +183,38 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		if p.Rate > 0 {
 			eta := p.Headroom * 8 * 1073741824 / (p.Rate * 1e6 * 60)
 			p.ETA = &eta
+		}
+		if p.MaxBandwidthMbps > 0 && p.Headroom > 0 {
+			bm := p.Headroom * 8 * 1073741824 / (float64(p.MaxBandwidthMbps) * 1e6 * 60)
+			p.BurstBurnMin = &bm
+		}
+		switch {
+		case dryRun:
+			p.ProtectionGrade = "dry_run"
+			p.ProtectionNote = "模拟模式运行中，达线仅记录演练结果，不会自动停机或断网"
+		case action == "notify_only":
+			p.ProtectionGrade = "notify_only"
+			p.ProtectionNote = "当前策略为「仅告警不停机」，流量达线后不会自动阻断出站"
+		case p.RunningCount == 0:
+			p.ProtectionGrade = "guarded"
+			p.ProtectionNote = "池内当前无运行中实例，已按设定阈值守护"
+		case p.ProbeOnlineCount < p.RunningCount:
+			if p.BurstBurnMin != nil && *p.BurstBurnMin < 15 {
+				p.ProtectionGrade = "risk"
+				p.ProtectionNote = fmt.Sprintf("探针未全覆盖（%d/%d 在线）· 峰值 %dM 满速约 %.1f 分钟可打穿剩余缓冲，纯云端 CDT 延迟 5–15 分钟，建议立即装探针并开启自动限速或调低阈值", p.ProbeOnlineCount, p.RunningCount, p.MaxBandwidthMbps, *p.BurstBurnMin)
+			} else {
+				p.ProtectionGrade = "delayed"
+				p.ProtectionNote = fmt.Sprintf("云端模式（探针 %d/%d 在线）· CMS 约 1–2 分钟、CDT 官方账单约 5–15 分钟延迟，高带宽场景建议安装 15s 实时探针", p.ProbeOnlineCount, p.RunningCount)
+			}
+		case p.BurstBurnMin != nil && *p.BurstBurnMin < 2:
+			p.ProtectionGrade = "risk"
+			p.ProtectionNote = fmt.Sprintf("全员 15s 探针在线（超线 6s 快确），但峰值 %dM 满速仅够撑 %.1f 分钟剩余缓冲，建议降低阈值或限速", p.MaxBandwidthMbps, *p.BurstBurnMin)
+		case forceStop || action == "unbind_eip_and_notify" || action == "block_sg_and_notify" || throttleOn:
+			p.ProtectionGrade = "realtime"
+			p.ProtectionNote = "全员 15s 探针在线（超线 6s 快确）+ 强保护已启用；云端停机落地仍需数秒，满速业务请留足阈值余量"
+		default:
+			p.ProtectionGrade = "guarded"
+			p.ProtectionNote = "全员 15s 探针在线（超线 6s 快确）；建议叠加启用强制停机或临近阈值自动限速以缩短断流耗时"
 		}
 	}
 	// Compare consecutive daily CMS snapshots only. A missing day is unknown.

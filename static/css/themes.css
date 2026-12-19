@@ -2206,7 +2206,7 @@ body:has(#app.no-motion) canvas.theme-fx-canvas { display: none !important; }
    Tools across every tab & theme switch while preserving per-theme aesthetics.
    ========================================================================== */
 @media (min-width: 791px) {
-  :is(:root, :root[data-style]) .app-root > .topbar {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar {
     position: sticky;
     top: 0;
     z-index: 30;
@@ -2214,8 +2214,8 @@ body:has(#app.no-motion) canvas.theme-fx-canvas { display: none !important; }
     margin: 0;
     border-radius: 0;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar:has(.style-popover) { z-index: 85; }
-  :is(:root, :root[data-style]) .app-root > .topbar .top-row {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar:has(.style-popover) { z-index: 85; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .top-row {
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
@@ -2224,29 +2224,29 @@ body:has(#app.no-motion) canvas.theme-fx-canvas { display: none !important; }
     height: 64px;
     gap: clamp(14px, 2vw, 28px);
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .identity {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .identity {
     flex: 0 0 auto;
     min-width: 156px;
     gap: 10px;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .identity img {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .identity img {
     width: 38px;
     height: 38px;
     flex: none;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .identity > span {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .identity > span {
     width: 108px;
     max-width: 108px;
     text-align: left;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .primary {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .primary {
     flex: 0 0 auto;
     align-self: stretch;
     display: flex;
     align-items: center;
     gap: clamp(3px, 0.45vw, 8px);
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .primary button {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .primary button {
     height: 38px;
     min-height: 38px;
     padding: 0 11px;
@@ -2255,19 +2255,19 @@ body:has(#app.no-motion) canvas.theme-fx-canvas { display: none !important; }
     line-height: 1;
     white-space: nowrap;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .primary button .nav-art {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .primary button .nav-art {
     width: 22px;
     height: 22px;
     flex: none;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools {
     margin-left: auto;
     flex: 0 0 auto;
     display: flex;
     align-items: center;
     gap: 6px;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools .mask-switch {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools .mask-switch {
     width: 110px;
     min-width: 110px;
     height: 36px;
@@ -2278,19 +2278,19 @@ body:has(#app.no-motion) canvas.theme-fx-canvas { display: none !important; }
     font-size: 13px;
     justify-content: center;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools .mask-switch .sticker,
-  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool .sticker {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools .mask-switch .sticker,
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools .tool .sticker {
     width: 20px;
     height: 20px;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool:not(.style-trigger) {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools .tool:not(.style-trigger) {
     width: 36px;
     min-width: 36px;
     height: 36px;
     padding: 0;
     justify-content: center;
   }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool.style-trigger {
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools .tool.style-trigger {
     min-width: 96px;
     height: 36px;
     padding: 0 10px;
@@ -2304,25 +2304,402 @@ body:has(#app.no-motion) canvas.theme-fx-canvas { display: none !important; }
   }
 }
 @media (min-width: 1051px) {
-  .wrap { width: min(1320px, 94%); }
+  html[data-style]:not([data-style="classic"]) .wrap { width: min(1320px, 94%); }
 }
 @media (min-width: 791px) and (max-width: 1180px) {
-  :is(:root, :root[data-style]) .app-root > .topbar .top-row { gap: 10px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .identity { min-width: 130px; gap: 7px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .identity img { width: 34px; height: 34px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .identity > span { width: 88px; max-width: 88px; font-size: 15px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .primary { gap: 2px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .primary button { padding: 0 8px; gap: 4px; font-size: 13px; height: 36px; min-height: 36px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .primary button .nav-art { width: 19px; height: 19px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools { gap: 4px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools .mask-switch { width: 98px; min-width: 98px; padding: 0 7px; font-size: 12px; height: 34px; min-height: 34px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool:not(.style-trigger) { width: 34px; min-width: 34px; height: 34px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool.style-trigger { min-width: 88px; height: 34px; padding: 0 8px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .top-row { gap: 10px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .identity { min-width: 130px; gap: 7px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .identity img { width: 34px; height: 34px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .identity > span { width: 88px; max-width: 88px; font-size: 15px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .primary { gap: 2px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .primary button { padding: 0 8px; gap: 4px; font-size: 13px; height: 36px; min-height: 36px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .primary button .nav-art { width: 19px; height: 19px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools { gap: 4px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools .mask-switch { width: 98px; min-width: 98px; padding: 0 7px; font-size: 12px; height: 34px; min-height: 34px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools .tool:not(.style-trigger) { width: 34px; min-width: 34px; height: 34px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools .tool.style-trigger { min-width: 88px; height: 34px; padding: 0 8px; }
 }
 @media (min-width: 791px) and (max-width: 1000px) {
-  :is(:root, :root[data-style]) .app-root > .topbar .identity { min-width: 110px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .identity > span { width: 70px; max-width: 70px; font-size: 14px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .primary button { flex-direction: column; justify-content: center; gap: 2px; height: 48px; min-height: 48px; padding: 0 7px; font-size: 11.5px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .primary button .nav-art { width: 18px; height: 18px; }
-  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool.style-trigger { min-width: 34px; width: 34px; padding: 0; justify-content: center; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .identity { min-width: 110px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .identity > span { width: 70px; max-width: 70px; font-size: 14px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .primary button { flex-direction: column; justify-content: center; gap: 2px; height: 48px; min-height: 48px; padding: 0 7px; font-size: 11.5px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .primary button .nav-art { width: 18px; height: 18px; }
+  html[data-style]:not([data-style="classic"]) .app-root > .topbar .tools .tool.style-trigger { min-width: 34px; width: 34px; padding: 0; justify-content: center; }
 }
+
+/* ==========================================================================
+   FINAL VISUAL POLISH PASS — custom themes only
+   Adds tonal depth, stronger hierarchy and restrained interaction feedback.
+   Classic stays on its original Umaru surface system.
+   ========================================================================== */
+:root[data-style="minimal"] {
+  --theme-primary: #d9381e; --theme-secondary: #2d4a6a; --theme-tertiary: #136f49; --theme-glow: #d9381e; --theme-glow-2: #8793a1; --theme-on-surface: #111110;
+}
+:root[data-style="minimal"][data-theme="dark"] {
+  --theme-primary: #ff5630; --theme-secondary: #93b4d8; --theme-tertiary: #4ade80; --theme-glow: #ff5630; --theme-glow-2: #64748b; --theme-on-surface: #f2f2ee; --focus: #ff5630;
+}
+:root[data-style="tech"] {
+  --theme-primary: #0066d6; --theme-secondary: #00a67a; --theme-tertiary: #f59e0b; --theme-glow: #00b8d4; --theme-glow-2: #7c3aed; --theme-on-surface: #063970;
+}
+:root[data-style="tech"][data-theme="dark"] {
+  --theme-primary: #45a5ff; --theme-secondary: #00f59b; --theme-tertiary: #ffd166; --theme-glow: #00e5ff; --theme-glow-2: #8b5cf6; --theme-on-surface: #d9f0ff;
+}
+:root[data-style="flat"] {
+  --theme-primary: #2563eb; --theme-secondary: #f97316; --theme-tertiary: #10b981; --theme-glow: #7c3aed; --theme-glow-2: #eab308; --theme-on-surface: #1e3a8a;
+}
+:root[data-style="flat"][data-theme="dark"] {
+  --theme-primary: #60a5fa; --theme-secondary: #fb923c; --theme-tertiary: #34d399; --theme-glow: #c084fc; --theme-glow-2: #facc15; --theme-on-surface: #dbeafe; --focus: #60a5fa;
+}
+:root[data-style="apple"] {
+  --theme-primary: #007aff; --theme-secondary: #5856d6; --theme-tertiary: #34c759; --theme-glow: #ff9500; --theme-glow-2: #af52de; --theme-on-surface: #0051a8;
+}
+:root[data-style="apple"][data-theme="dark"] {
+  --theme-primary: #0a84ff; --theme-secondary: #5e5ce6; --theme-tertiary: #30d158; --theme-glow: #ff9f0a; --theme-glow-2: #bf5af2; --theme-on-surface: #7dc4ff;
+}
+:root[data-style="aurora"] {
+  --theme-primary: #8b5cf6; --theme-secondary: #ec4899; --theme-tertiary: #06b6d4; --theme-glow: #f59e0b; --theme-glow-2: #22c55e; --theme-on-surface: #5b21b6;
+}
+:root[data-style="aurora"][data-theme="dark"] {
+  --theme-primary: #a78bfa; --theme-secondary: #f472b6; --theme-tertiary: #22d3ee; --theme-glow: #fbbf24; --theme-glow-2: #4ade80; --theme-on-surface: #ddd6fe;
+}
+:root[data-style="cyber"] {
+  --theme-primary: #fcee0a; --theme-secondary: #ff0055; --theme-tertiary: #00f0ff; --theme-glow: #7c3aed; --theme-glow-2: #22c55e; --theme-on-surface: #7a0838;
+}
+:root[data-style="cyber"][data-theme="dark"] {
+  --theme-primary: #fcee0a; --theme-secondary: #ff2b78; --theme-tertiary: #00f0ff; --theme-glow: #a855f7; --theme-glow-2: #4ade80; --theme-on-surface: #fcee0a;
+}
+:root[data-style="inkgold"] {
+  --theme-primary: #d4af37; --theme-secondary: #8f2d3b; --theme-tertiary: #2d6a4f; --theme-glow: #f3e5ab; --theme-glow-2: #78a5a3; --theme-on-surface: #5a4110;
+}
+:root[data-style="inkgold"][data-theme="dark"] {
+  --theme-primary: #f3d46b; --theme-secondary: #e89ca8; --theme-tertiary: #52b788; --theme-glow: #ffe8a3; --theme-glow-2: #84a9ac; --theme-on-surface: #f3e5ab;
+}
+:root[data-style="botanical"] {
+  --theme-primary: #2d6a4f; --theme-secondary: #c97b4b; --theme-tertiary: #95d5b2; --theme-glow: #52796f; --theme-glow-2: #4169a1; --theme-on-surface: #1b4332;
+}
+:root[data-style="botanical"][data-theme="dark"] {
+  --theme-primary: #52b788; --theme-secondary: #e8a47c; --theme-tertiary: #b7e4c7; --theme-glow: #74c69d; --theme-glow-2: #8fb8d8; --theme-on-surface: #b7e4c7;
+}
+:root[data-style="oceanic"] {
+  --theme-primary: #0ea5e9; --theme-secondary: #fb7185; --theme-tertiary: #22d3ee; --theme-glow: #8b5cf6; --theme-glow-2: #f59e0b; --theme-on-surface: #075985;
+}
+:root[data-style="oceanic"][data-theme="dark"] {
+  --theme-primary: #38bdf8; --theme-secondary: #fb7185; --theme-tertiary: #67e8f9; --theme-glow: #a78bfa; --theme-glow-2: #fbbf24; --theme-on-surface: #a5f3fc;
+}
+:root[data-style="sakura"] {
+  --theme-primary: #d64571; --theme-secondary: #e6b86a; --theme-tertiary: #4f46e5; --theme-glow: #15803d; --theme-glow-2: #f59e0b; --theme-on-surface: #9d174d;
+}
+:root[data-style="sakura"][data-theme="dark"] {
+  --theme-primary: #f472b6; --theme-secondary: #f4c978; --theme-tertiary: #818cf8; --theme-glow: #4ade80; --theme-glow-2: #fbbf24; --theme-on-surface: #fbcfe8;
+}
+:root[data-style="shadcn"] {
+  --theme-primary: #18181b; --theme-secondary: #71717a; --theme-tertiary: #0ea5e9; --theme-glow: #f59e0b; --theme-glow-2: #8b5cf6; --theme-on-surface: #18181b;
+}
+:root[data-style="shadcn"][data-theme="dark"] {
+  --theme-primary: #fafafa; --theme-secondary: #a1a1aa; --theme-tertiary: #38bdf8; --theme-glow: #fbbf24; --theme-glow-2: #a78bfa; --theme-on-surface: #fafafa;
+}
+
+:where([data-style]:not([data-style="classic"])) body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(ellipse at 4% 0%, color-mix(in srgb, var(--theme-primary) 12%, transparent), transparent 34%),
+    radial-gradient(ellipse at 96% 8%, color-mix(in srgb, var(--theme-secondary) 10%, transparent), transparent 31%);
+  background-attachment: fixed;
+}
+:where([data-style]:not([data-style="classic"])) .app-root {
+  background-image:
+    radial-gradient(ellipse at 7% 3%, color-mix(in srgb, var(--theme-glow) 12%, transparent), transparent 31%),
+    radial-gradient(ellipse at 94% 28%, color-mix(in srgb, var(--theme-glow-2) 9%, transparent), transparent 34%),
+    linear-gradient(180deg, color-mix(in srgb, var(--bg) 94%, var(--panel)), var(--bg));
+}
+@media (max-width: 790px) {
+  :where([data-style]:not([data-style="classic"])) body { background-attachment: scroll; }
+}
+@media (max-width: 719px) {
+  html[data-style]:not([data-style="classic"]) canvas.theme-fx-canvas { display: none; }
+}
+:where([data-style]:not([data-style="classic"])) .app-root > .topbar {
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--border) 72%, var(--theme-primary));
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--theme-primary) 18%, transparent), 0 12px 30px color-mix(in srgb, var(--theme-primary) 8%, transparent);
+  -webkit-backdrop-filter: saturate(135%) blur(16px);
+  backdrop-filter: saturate(135%) blur(16px);
+}
+:where([data-style]:not([data-style="classic"])) .identity img,
+:where([data-style]:not([data-style="classic"])) .login-logo img {
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--theme-primary) 22%, transparent);
+}
+:where([data-style]:not([data-style="classic"])) .primary button {
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 180ms ease, transform 180ms var(--ease-out-strong);
+}
+:where([data-style]:not([data-style="classic"])) .primary button:not([aria-current]):hover {
+  background: color-mix(in srgb, var(--theme-primary) 9%, transparent);
+  color: var(--ink);
+}
+:where([data-style]:not([data-style="classic"])) .primary [aria-current],
+:where([data-style]:not([data-style="classic"])) .mobile-dock [aria-current] {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--theme-primary) 15%, var(--panel)), color-mix(in srgb, var(--theme-secondary) 11%, var(--panel)));
+  color: var(--theme-on-surface);
+  box-shadow: inset 0 -2px 0 var(--theme-primary), 0 6px 16px color-mix(in srgb, var(--theme-primary) 11%, transparent);
+}
+html[data-style]:not([data-style="classic"]) :is(.primary [aria-current], .mobile-dock [aria-current], .login-style-btn.active) {
+  color: var(--theme-on-surface);
+}
+:where([data-style]:not([data-style="classic"])) :is(.bento-card, .inst-card, .acct-group-card, .composite-rule-box, .wizard-scenario-card, .auth-showcase, .style-popover) {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--panel) 94%, var(--theme-primary)), var(--panel) 58%, color-mix(in srgb, var(--panel) 94%, var(--theme-secondary)));
+  border-color: color-mix(in srgb, var(--border) 78%, var(--theme-primary));
+}
+:where([data-style]:not([data-style="classic"])) :is(.card-head, .modal-head, .drawer-head, .acct-group-head, .fleet-head, .book-header, .data-table th) {
+  background: linear-gradient(105deg, color-mix(in srgb, var(--sub) 92%, var(--theme-primary)), color-mix(in srgb, var(--sub) 94%, var(--theme-secondary)));
+}
+:where([data-style]:not([data-style="classic"])) :is(.sub-glass, .settings-pill-bar, .seg-group, .code-block, .eip-steps-log, .eip-config-cell) {
+  background: color-mix(in srgb, var(--sub) 86%, var(--theme-primary) 7%);
+  border-color: color-mix(in srgb, var(--border) 76%, var(--theme-secondary));
+}
+:where([data-style]:not([data-style="classic"])) .btn.btn-primary,
+:where([data-style]:not([data-style="classic"])) .btn.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, var(--button), color-mix(in srgb, var(--button) 64%, var(--theme-secondary)));
+  border-color: color-mix(in srgb, var(--button-edge) 75%, var(--theme-primary));
+  box-shadow: 0 5px 14px color-mix(in srgb, var(--theme-primary) 18%, transparent), inset 0 1px rgba(255,255,255,.24);
+}
+:where([data-style]:not([data-style="classic"])) .btn:not(.btn-primary):not(.btn-ghost):hover,
+:where([data-style]:not([data-style="classic"])) .weekday-btn:hover,
+:where([data-style]:not([data-style="classic"])) .settings-pill:hover,
+:where([data-style]:not([data-style="classic"])) .seg-btn:hover {
+  border-color: color-mix(in srgb, var(--theme-primary) 44%, var(--border));
+  background: color-mix(in srgb, var(--theme-primary) 8%, var(--panel));
+}
+:where([data-style]:not([data-style="classic"])) :is(.btn, .seg-btn, .settings-pill, .weekday-btn, .mask-switch, .tool):not(:disabled):active {
+  transform: scale(.96);
+}
+:where([data-style]:not([data-style="classic"])) .glow-meter-fill:not(.danger,.warn) {
+  background: linear-gradient(90deg, var(--theme-primary), var(--theme-secondary) 54%, var(--theme-tertiary));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--theme-primary) 24%, transparent);
+}
+:where([data-style]:not([data-style="classic"])) .tag-signal,
+:where([data-style]:not([data-style="classic"])) .tag-spot,
+:where([data-style]:not([data-style="classic"])) .settings-pill.active,
+:where([data-style]:not([data-style="classic"])) .seg-btn.active {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--theme-primary) 16%, var(--panel)), color-mix(in srgb, var(--theme-secondary) 10%, var(--panel)));
+  color: var(--theme-primary);
+  border-color: color-mix(in srgb, var(--theme-primary) 34%, var(--border));
+}
+:where([data-style]:not([data-style="classic"])) :is(.fleet-row:not(.fleet-head), .book-row:not(.book-header), .data-table tbody tr, .log-row) {
+  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 180ms ease;
+}
+:where([data-style]:not([data-style="classic"])) :is(.fleet-row:not(.fleet-head), .book-row:not(.book-header)):nth-child(odd) {
+  background: color-mix(in srgb, var(--theme-secondary) 3%, transparent);
+}
+:where([data-style]:not([data-style="classic"])) :is(.fleet-row:not(.fleet-head), .book-row:not(.book-header), .data-table tbody tr, .log-row):hover {
+  background: color-mix(in srgb, var(--theme-primary) 8%, var(--panel));
+}
+:where([data-style]:not([data-style="classic"])) .node-card {
+  border-top-color: var(--theme-primary) !important;
+  box-shadow: inset 0 2px 0 color-mix(in srgb, var(--theme-secondary) 52%, transparent);
+}
+:where([data-style]:not([data-style="classic"])) .inst-card,
+:where([data-style]:not([data-style="classic"])) .theme-studio-card,
+:where([data-style]:not([data-style="classic"])) .acct-group-card,
+:where([data-style]:not([data-style="classic"])) .wizard-scenario-card {
+  transition: transform 220ms var(--ease-out-strong), border-color 180ms ease, box-shadow 220ms ease, background-color 180ms ease;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :where([data-style]:not([data-style="classic"])) :is(.inst-card, .theme-studio-card, .acct-group-card, .wizard-scenario-card):hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--theme-primary) 58%, var(--border));
+    box-shadow: 0 12px 28px color-mix(in srgb, var(--theme-primary) 13%, transparent);
+  }
+  :where([data-style]:not([data-style="classic"])) .theme-studio-card:hover .theme-studio-banner img.studio-hero {
+    transform: scale(1.055);
+  }
+}
+:where([data-style]:not([data-style="classic"])) .theme-studio-card.active {
+  background: linear-gradient(145deg, color-mix(in srgb, var(--theme-primary) 13%, var(--panel)), color-mix(in srgb, var(--theme-secondary) 10%, var(--panel)));
+  border-color: var(--theme-primary);
+  box-shadow: 0 0 0 1px var(--theme-primary), 0 10px 24px color-mix(in srgb, var(--theme-primary) 14%, transparent);
+}
+:where([data-style]:not([data-style="classic"])) .style-trigger[aria-expanded="true"],
+:where([data-style]:not([data-style="classic"])) .style-option.active,
+:where([data-style]:not([data-style="classic"])) .mask-switch[aria-pressed="true"] {
+  border-color: var(--theme-primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--theme-primary) 55%, transparent), 0 6px 18px color-mix(in srgb, var(--theme-primary) 12%, transparent);
+}
+:where([data-style]:not([data-style="classic"])) .auth-showcase {
+  background-color: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 20px 60px color-mix(in srgb, var(--theme-primary) 15%, transparent);
+}
+:where([data-style]:not([data-style="classic"])) .monthly,
+:where([data-style]:not([data-style="classic"])) .welcome {
+  background: var(--room-base);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-primary) 16%, transparent), 0 14px 28px color-mix(in srgb, var(--theme-primary) 8%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where([data-style]:not([data-style="classic"])) :is(.inst-card, .theme-studio-card, .acct-group-card, .wizard-scenario-card) {
+    transform: none !important;
+    transition: none !important;
+  }
+}
+#app.no-motion :is(.inst-card, .theme-studio-card, .acct-group-card, .wizard-scenario-card) {
+  transform: none !important;
+  transition: none !important;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :where([data-style]:not([data-style="classic"])) .app-root > .topbar {
+    background: var(--panel);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* ==========================================================================
+   SIGNATURE DETAIL PASS — every theme gets its own visual fingerprint
+   Uses the existing lightweight hero and mosaic assets, then adds a small
+   theme-specific surface layer so the UI feels authored beyond its palette.
+   ========================================================================== */
+html[data-style] .app-root > .topbar {
+  background-repeat: no-repeat;
+  background-size: 100% 100%, 220px 100%, auto;
+}
+html[data-style="classic"] .app-root > .topbar {
+  background-image:
+    linear-gradient(90deg, rgba(255,255,255,.52), transparent 28%, transparent 72%, rgba(255,179,107,.14)),
+    radial-gradient(circle at 8% 50%, rgba(255,179,107,.26) 0 2px, transparent 2.5px),
+    linear-gradient(180deg, rgba(255,255,255,.28), transparent);
+  background-color: var(--panel);
+  box-shadow: 0 2px 0 rgba(180,73,19,.08), 0 12px 30px rgba(116,66,43,.08);
+}
+html[data-style="minimal"] .app-root > .topbar {
+  background-image: linear-gradient(90deg, transparent 0 18%, rgba(217,56,30,.16) 18% 18.2%, transparent 18.2% 82%, rgba(45,74,106,.12) 82% 82.2%, transparent 82.2%);
+}
+html[data-style="tech"] .app-root > .topbar {
+  background-image: linear-gradient(90deg, rgba(0,229,255,.08), transparent 25% 72%, rgba(0,245,155,.11)), repeating-linear-gradient(90deg, transparent 0 31px, rgba(0,119,255,.08) 31px 32px);
+}
+html[data-style="flat"] .app-root > .topbar {
+  background-image: linear-gradient(110deg, rgba(37,99,235,.12) 0 24%, transparent 24% 58%, rgba(249,115,22,.12) 58% 78%, transparent 78%), linear-gradient(180deg, rgba(255,255,255,.38), transparent);
+}
+html[data-style="apple"] .app-root > .topbar {
+  background-image: radial-gradient(180px 44px at 14% 0%, rgba(255,255,255,.72), transparent 72%), radial-gradient(210px 46px at 84% 100%, rgba(88,86,214,.10), transparent 72%);
+}
+html[data-style="aurora"] .app-root > .topbar {
+  background-image: linear-gradient(105deg, rgba(139,92,246,.13), transparent 35% 62%, rgba(236,72,153,.12)), radial-gradient(160px 46px at 90% 0%, rgba(6,182,212,.18), transparent 72%);
+}
+html[data-style="cyber"] .app-root > .topbar {
+  background-image: repeating-linear-gradient(135deg, transparent 0 11px, rgba(0,240,255,.07) 11px 12px, transparent 12px 23px), linear-gradient(90deg, rgba(252,238,10,.08), transparent 34% 64%, rgba(255,0,85,.12));
+}
+html[data-style="inkgold"] .app-root > .topbar {
+  background-image: linear-gradient(90deg, transparent, rgba(212,175,55,.12) 48%, transparent 72%), linear-gradient(180deg, rgba(243,229,171,.08), transparent);
+}
+html[data-style="botanical"] .app-root > .topbar {
+  background-image: radial-gradient(130px 40px at 16% 10%, rgba(149,213,178,.23), transparent 72%), radial-gradient(180px 44px at 86% 100%, rgba(201,123,75,.12), transparent 72%);
+}
+html[data-style="oceanic"] .app-root > .topbar {
+  background-image: radial-gradient(circle at 16% 50%, rgba(34,211,238,.18) 0 2px, transparent 2.5px), radial-gradient(170px 48px at 86% 0%, rgba(251,113,133,.12), transparent 72%), linear-gradient(90deg, rgba(3,105,161,.08), transparent 48%);
+}
+html[data-style="sakura"] .app-root > .topbar {
+  background-image: radial-gradient(circle at 14% 34%, rgba(244,114,182,.3) 0 2px, transparent 2.6px), radial-gradient(circle at 18% 68%, rgba(230,184,106,.34) 0 1.5px, transparent 2.1px), linear-gradient(90deg, rgba(214,69,113,.08), transparent 46% 76%, rgba(230,184,106,.10));
+}
+html[data-style="shadcn"] .app-root > .topbar {
+  background-image: radial-gradient(circle, rgba(24,24,27,.16) 0 1px, transparent 1.2px), linear-gradient(90deg, transparent, rgba(14,165,233,.06), transparent);
+  background-size: 20px 20px, 100% 100%;
+}
+
+html[data-style] :is(.monthly, .welcome) {
+  isolation: isolate;
+}
+html[data-style] :is(.monthly, .welcome)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: .7;
+  mix-blend-mode: soft-light;
+}
+html[data-style] :is(.monthly, .welcome) > * {
+  position: relative;
+  z-index: 1;
+}
+html[data-style="classic"] :is(.monthly, .welcome)::after {
+  background: radial-gradient(circle at 80% 18%, rgba(255,255,255,.34) 0 2px, transparent 2.5px), radial-gradient(circle at 88% 42%, rgba(255,179,107,.24) 0 3px, transparent 3.5px), radial-gradient(circle at 72% 76%, rgba(114,183,165,.23) 0 2px, transparent 2.5px);
+  opacity: .9;
+  mix-blend-mode: normal;
+}
+html[data-style="minimal"] :is(.monthly, .welcome)::after {
+  background: repeating-linear-gradient(90deg, transparent 0 28px, rgba(217,56,30,.12) 28px 29px), linear-gradient(135deg, transparent 0 70%, rgba(45,74,106,.10) 70%);
+}
+html[data-style="tech"] :is(.monthly, .welcome)::after {
+  background: linear-gradient(90deg, transparent 0 72%, rgba(0,229,255,.16) 72% 72.3%, transparent 72.3%), repeating-linear-gradient(0deg, transparent 0 18px, rgba(0,119,255,.10) 18px 19px);
+}
+html[data-style="flat"] :is(.monthly, .welcome)::after {
+  background: repeating-linear-gradient(135deg, transparent 0 22px, rgba(37,99,235,.10) 22px 26px), linear-gradient(35deg, transparent 0 66%, rgba(249,115,22,.15) 66% 81%, transparent 81%);
+  mix-blend-mode: multiply;
+}
+html[data-style="apple"] :is(.monthly, .welcome)::after {
+  background: radial-gradient(180px 110px at 80% 10%, rgba(255,255,255,.46), transparent 72%), radial-gradient(150px 100px at 18% 88%, rgba(88,86,214,.12), transparent 72%);
+  mix-blend-mode: normal;
+}
+html[data-style="aurora"] :is(.monthly, .welcome)::after {
+  background: linear-gradient(120deg, transparent 18%, rgba(236,72,153,.18) 42%, rgba(6,182,212,.13) 62%, transparent 82%);
+  animation: themeRibbonDrift 11s ease-in-out infinite alternate;
+}
+html[data-style="cyber"] :is(.monthly, .welcome)::after {
+  background: repeating-linear-gradient(0deg, transparent 0 9px, rgba(0,240,255,.11) 9px 10px), linear-gradient(90deg, transparent 0 54%, rgba(255,0,85,.14) 54% 55%, transparent 55%);
+  mix-blend-mode: screen;
+}
+html[data-style="inkgold"] :is(.monthly, .welcome)::after {
+  background: linear-gradient(115deg, transparent 0 38%, rgba(243,229,171,.18) 49%, transparent 58%), radial-gradient(circle at 82% 22%, rgba(212,175,55,.18) 0 2px, transparent 2.5px);
+}
+html[data-style="botanical"] :is(.monthly, .welcome)::after {
+  background: radial-gradient(ellipse at 82% 20%, rgba(149,213,178,.20) 0 14px, transparent 15px), radial-gradient(ellipse at 91% 56%, rgba(201,123,75,.16) 0 11px, transparent 12px), linear-gradient(122deg, transparent 0 75%, rgba(45,106,79,.16) 75% 76%, transparent 76%);
+  transform: rotate(-2deg) scale(1.05);
+  mix-blend-mode: normal;
+}
+html[data-style="oceanic"] :is(.monthly, .welcome)::after {
+  background: repeating-radial-gradient(circle at 86% 32%, transparent 0 24px, rgba(34,211,238,.16) 25px 26px, transparent 27px 48px), linear-gradient(90deg, transparent, rgba(251,113,133,.10));
+  mix-blend-mode: screen;
+}
+html[data-style="sakura"] :is(.monthly, .welcome)::after {
+  background: radial-gradient(circle at 76% 18%, rgba(244,114,182,.26) 0 4px, transparent 4.8px), radial-gradient(circle at 88% 46%, rgba(230,184,106,.28) 0 3px, transparent 3.8px), radial-gradient(circle at 70% 72%, rgba(244,114,182,.20) 0 5px, transparent 5.8px);
+  mix-blend-mode: normal;
+}
+html[data-style="shadcn"] :is(.monthly, .welcome)::after {
+  background: radial-gradient(circle, rgba(24,24,27,.16) 0 1px, transparent 1.2px), linear-gradient(90deg, transparent 0 68%, rgba(14,165,233,.12) 68% 68.3%, transparent 68.3%);
+  background-size: 24px 24px, 100% 100%;
+  mix-blend-mode: multiply;
+}
+
+html[data-style="classic"] :is(.bento-card, .inst-card, .theme-studio-card, .acct-group-card, .wizard-scenario-card) {
+  border-color: color-mix(in srgb, var(--border) 78%, #ffb36b);
+  background-image: radial-gradient(360px circle at var(--mx,-300px) var(--my,-300px), rgba(255,179,107,.16), transparent 70%);
+}
+html[data-style="classic"] .theme-studio-card.active {
+  border-color: #d96f41;
+  box-shadow: 0 0 0 1px #d96f41, 0 12px 28px rgba(217,111,65,.14);
+}
+html[data-style="classic"] .primary [aria-current],
+html[data-style="classic"] .mobile-dock [aria-current] {
+  background: linear-gradient(135deg, rgba(255,179,107,.28), rgba(114,183,165,.16));
+  color: #a94718;
+  box-shadow: inset 0 -2px 0 #ffb36b, 0 6px 16px rgba(180,73,19,.10);
+}
+html[data-style="classic"] .btn.btn-primary,
+html[data-style="classic"] .btn.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #ffb36b, #d96f41);
+  border-color: #f19952;
+  box-shadow: 0 5px 14px rgba(180,73,19,.18), inset 0 1px rgba(255,255,255,.42);
+}
+html[data-style="classic"] .glow-meter-fill:not(.danger,.warn) {
+  background: linear-gradient(90deg, #ffb36b, #d96f41, #72b7a5);
+  box-shadow: 0 0 12px rgba(217,111,65,.24);
+}
+
+@keyframes themeRibbonDrift {
+  from { transform: translate3d(-1.5%, 0, 0) scale(1.01); }
+  to { transform: translate3d(1.5%, -1%, 0) scale(1.04); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-style="aurora"] :is(.monthly, .welcome)::after { animation: none; }
+}
+html[data-style="aurora"] #app.no-motion :is(.monthly, .welcome)::after { animation: none; }

@@ -140,9 +140,11 @@ while [ $# -gt 0 ]; do
 done
 
 AGENT_BIN="/usr/local/bin/ecs-traffic-probe"
+TICK_BIN="/usr/local/bin/ecs-traffic-probe-tick"
 STATE_DIR="/var/lib/ecs-traffic-probe"
 ENV_FILE="/etc/ecs-traffic-probe.env"
 VNSTAT_BAK="/etc/vnstat.conf.ecsbkp"
+LOCK_DIR="/tmp/ecs-traffic-probe.lock"
 
 if [ "$UNINSTALL" -eq 1 ]; then
   if [ -f "$ENV_FILE" ]; then
@@ -180,7 +182,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
       rc-service vnstatd restart 2>/dev/null || true
     fi
   fi
-  rm -rf "$AGENT_BIN" "$STATE_DIR" "$ENV_FILE"
+  rm -rf "$AGENT_BIN" "$TICK_BIN" "$STATE_DIR" "$ENV_FILE" "$LOCK_DIR"
   echo "ECS traffic probe uninstalled cleanly."
   exit 0
 fi
@@ -303,9 +305,33 @@ set -eu
 # shellcheck disable=SC1091
 . /etc/ecs-traffic-probe.env
 
+FAST_MODE=0
+if [ "${1:-}" = "--fast" ]; then
+  FAST_MODE=1
+fi
+
 STATE_FILE="/var/lib/ecs-traffic-probe/state"
+LOCK_DIR="/tmp/ecs-traffic-probe.lock"
 MONTH=$(TZ=Asia/Shanghai date +%Y-%m)
 NOW=$(date +%s)
+
+# Atomic POSIX lock to prevent overlapping 15s ticks or fast-confirm races.
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  if [ -f "$LOCK_DIR/ts" ]; then
+    LOCK_TS=$(cat "$LOCK_DIR/ts" 2>/dev/null || echo 0)
+    if [ $(( NOW - LOCK_TS )) -gt 90 ]; then
+      rm -rf "$LOCK_DIR" 2>/dev/null || true
+      mkdir "$LOCK_DIR" 2>/dev/null || exit 0
+    else
+      exit 0
+    fi
+  else
+    exit 0
+  fi
+fi
+printf '%s\n' "$NOW" > "$LOCK_DIR/ts" 2>/dev/null || true
+trap 'rm -rf "$LOCK_DIR" 2>/dev/null || true' EXIT INT TERM
+
 IFACE="${PROBE_IFACE:-}"
 if [ -z "$IFACE" ]; then
   IFACE=$(ip route show default 2>/dev/null | awk '/default/ {for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}' || true)
@@ -330,6 +356,8 @@ ACC_TX=0
 PEAK_RX=0
 PEAK_TX=0
 OFFSET_SENT=0
+PREV_CPU_USED=0
+PREV_CPU_TOTAL=0
 if [ -f "$STATE_FILE" ]; then
   # shellcheck disable=SC1090
   . "$STATE_FILE" || true
@@ -386,6 +414,19 @@ if [ "$OFFSET_SENT" -eq 0 ] && [ -n "${PROBE_INIT_OFFSET_GB:-}" ]; then
   OFFSET_SENT=1
 fi
 
+# Zero-sleep /proc/stat delta CPU calculation across consecutive ticks.
+CPU_PCT=""
+CUR_CPU_USED=0
+CUR_CPU_TOTAL=0
+CPU_LINE=$(awk 'NR==1{print $2+$3+$4, $2+$3+$4+$5+$6+$7+$8}' /proc/stat 2>/dev/null || true)
+if [ -n "$CPU_LINE" ]; then
+  CUR_CPU_USED=$(printf '%s' "$CPU_LINE" | awk '{print $1}')
+  CUR_CPU_TOTAL=$(printf '%s' "$CPU_LINE" | awk '{print $2}')
+  if [ "${PREV_CPU_TOTAL:-0}" -gt 0 ] && [ "$CUR_CPU_TOTAL" -gt "${PREV_CPU_TOTAL:-0}" ]; then
+    CPU_PCT=$(awk -v u1="${PREV_CPU_USED:-0}" -v t1="${PREV_CPU_TOTAL:-0}" -v u2="$CUR_CPU_USED" -v t2="$CUR_CPU_TOTAL" 'BEGIN{dt=t2-t1; du=u2-u1; if(dt>0 && du>=0) printf "%.1f", (du*100)/dt}' 2>/dev/null || true)
+  fi
+fi
+
 cat > "$STATE_FILE" <<EOF
 PREV_MONTH="${MONTH}"
 PREV_TS=${NOW}
@@ -396,6 +437,8 @@ ACC_TX=${ACC_TX}
 PEAK_RX=${PEAK_RX}
 PEAK_TX=${PEAK_TX}
 OFFSET_SENT=${OFFSET_SENT}
+PREV_CPU_USED=${CUR_CPU_USED}
+PREV_CPU_TOTAL=${CUR_CPU_TOTAL}
 EOF
 
 HOST=$(hostname 2>/dev/null | tr -dc 'A-Za-z0-9._-' || echo unknown)
@@ -407,13 +450,6 @@ LOAD1=$(awk '{print $1}' /proc/loadavg 2>/dev/null | awk '/^[0-9]+(\.[0-9]+)?$/{
 UP_SEC=$(awk '{printf "%.0f", $1}' /proc/uptime 2>/dev/null | awk '/^[0-9]+$/{print $0}' || true)
 MEM_PCT=$(awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} /^MemFree:/{f=$2} END{if(t>0){avail=(a>0?a:f); printf "%.1f", (t-avail)*100/t}}' /proc/meminfo 2>/dev/null || true)
 DISK_PCT=$(LC_ALL=C df -Pk / 2>/dev/null | awk 'NR==2{gsub(/%/,"",$5); if($5 ~ /^[0-9]+$/) print $5}' || true)
-CPU_PCT=""
-CPU_LINE1=$(awk 'NR==1{print $2+$3+$4, $2+$3+$4+$5+$6+$7+$8}' /proc/stat 2>/dev/null || true)
-if [ -n "$CPU_LINE1" ]; then
-  sleep 1
-  CPU_LINE2=$(awk 'NR==1{print $2+$3+$4, $2+$3+$4+$5+$6+$7+$8}' /proc/stat 2>/dev/null || true)
-  CPU_PCT=$(awk -v l1="$CPU_LINE1" -v l2="$CPU_LINE2" 'BEGIN{split(l1,a," "); split(l2,b," "); dt=b[2]-a[2]; du=b[1]-a[1]; if(dt>0) printf "%.1f", (du*100)/dt}' 2>/dev/null || true)
-fi
 if [ -n "$CPU_PCT" ]; then TELE_FIELDS="${TELE_FIELDS},\"cpu_pct\":${CPU_PCT}"; fi
 if [ -n "$MEM_PCT" ]; then TELE_FIELDS="${TELE_FIELDS},\"mem_pct\":${MEM_PCT}"; fi
 if [ -n "$DISK_PCT" ]; then TELE_FIELDS="${TELE_FIELDS},\"disk_pct\":${DISK_PCT}"; fi
@@ -423,10 +459,19 @@ if [ -n "$UP_SEC" ]; then TELE_FIELDS="${TELE_FIELDS},\"uptime_sec\":${UP_SEC}";
 PAYLOAD=$(printf '{"month":"%s","iface":"%s","hostname":"%s","source":"%s","tx_bytes":%s,"rx_bytes":%s,"rate_bps":%s%s%s}' \
   "$MONTH" "$SAFE_IFACE" "$HOST" "$SOURCE" "$TX_MONTHLY" "$RX_MONTHLY" "$RATE_BPS" "$OFFSET_FIELD" "$TELE_FIELDS")
 
-curl -fsS -m 10 -X POST "$PROBE_ENDPOINT" \
+RESP=$(curl -fsS -m 10 -X POST "$PROBE_ENDPOINT" \
   -H "Authorization: Bearer ${PROBE_TOKEN}" \
   -H "Content-Type: application/json" \
-  -d "$PAYLOAD" >/dev/null
+  -d "$PAYLOAD" 2>/dev/null || true)
+
+# If threshold was just crossed and server requests fast dual-evidence confirmation,
+# immediately wait 6s and send one fresh confirmation sample instead of waiting for next tick.
+if [ "$FAST_MODE" -eq 0 ] && printf '%s' "$RESP" | grep -q '"fast_confirm":true'; then
+  rm -rf "$LOCK_DIR" 2>/dev/null || true
+  trap - EXIT INT TERM
+  sleep 6
+  exec "$0" --fast
+fi
 AGENT
 chmod 755 "$AGENT_BIN"
 
@@ -443,12 +488,12 @@ ExecStart=${AGENT_BIN}
 EOF
   cat > /etc/systemd/system/ecs-traffic-probe.timer <<EOF
 [Unit]
-Description=Run ECS Traffic Probe every 60 seconds
+Description=Run ECS Traffic Probe every 15 seconds (fast-confirm on threshold)
 
 [Timer]
-OnBootSec=15s
-OnUnitActiveSec=60s
-AccuracySec=5s
+OnBootSec=10s
+OnUnitActiveSec=15s
+AccuracySec=2s
 
 [Install]
 WantedBy=timers.target
@@ -456,15 +501,24 @@ EOF
   systemctl daemon-reload
   systemctl enable --now ecs-traffic-probe.timer
   "$AGENT_BIN" || true
-  echo "ECS traffic probe installed and active via systemd timer (every 60s, POSIX + vnstat 1m)."
+  echo "ECS traffic probe installed and active via systemd timer (every 15s + 6s fast-confirm, POSIX + vnstat 1m)."
 else
+  cat > "$TICK_BIN" <<EOF
+#!/bin/sh
+for _t in 1 2 3 4; do
+  ${AGENT_BIN} >/dev/null 2>&1 &
+  [ "\$_t" -lt 4 ] && sleep 15
+done
+wait
+EOF
+  chmod 755 "$TICK_BIN"
   if command -v rc-update >/dev/null 2>&1; then
     rc-update add crond default >/dev/null 2>&1 || rc-update add cron default >/dev/null 2>&1 || true
     rc-service crond start >/dev/null 2>&1 || rc-service cron start >/dev/null 2>&1 || true
   fi
-  (crontab -l 2>/dev/null | grep -v "ecs-traffic-probe" || true; echo "* * * * * ${AGENT_BIN} >/dev/null 2>&1") | crontab -
+  (crontab -l 2>/dev/null | grep -v "ecs-traffic-probe" || true; echo "* * * * * ${TICK_BIN} >/dev/null 2>&1") | crontab -
   "$AGENT_BIN" || true
-  echo "ECS traffic probe installed and active via crontab (every 60s, POSIX + vnstat 1m)."
+  echo "ECS traffic probe installed and active via crontab (every 15s + 6s fast-confirm, POSIX + vnstat 1m)."
 fi
 `
 
@@ -662,9 +716,9 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 		s.error(w, http.StatusInternalServerError, "探针上报保存失败: "+err.Error())
 		return
 	}
-	// Record optional piggybacked /proc host telemetry.
-	cpuPct, memPct, diskPct, load1 := -1.0, -1.0, -1.0, -1.0
-	var uptimeSec int64
+	// Record optional piggybacked /proc host telemetry (preserving previous CPU on 1st delta tick).
+	cpuPct, memPct, diskPct, load1 := probe.CPUPct, probe.MemPct, probe.DiskPct, probe.Load1
+	uptimeSec := probe.UptimeSec
 	hasTele := false
 	if v, ok := parseStrictNonNegFloat(data["cpu_pct"], 100); ok {
 		cpuPct, hasTele = v, true
@@ -694,18 +748,38 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	overThreshold := false
+	nearThreshold := false
+	fastConfirm := false
+	poolUsedGB := updated.EffectiveGB
+	headroomGB := 0.0
+	threshold := numberFloat(s.Store.GetSetting("traffic_threshold", "95"))
+	if threshold <= 0 || threshold > 100 {
+		threshold = 95
+	}
 	if accErr == nil && account != nil {
 		used, peers, poolErr := s.Store.ProbePool(*account)
 		if poolErr != nil {
 			s.error(w, 500, "流量池读取失败")
 			return
 		}
-		threshold := numberFloat(s.Store.GetSetting("traffic_threshold", "95"))
-		if threshold <= 0 || threshold > 100 {
-			threshold = 95
+		poolUsedGB = used
+		thresholdLine := quotaLimit * threshold / 100
+		if quotaLimit > 0 {
+			headroomGB = max(0, thresholdLine-used)
+			nearPct := max(threshold-8, 50)
+			nearThreshold = used >= quotaLimit*nearPct/100
 		}
-		if quotaLimit > 0 && used >= quotaLimit*threshold/100 {
+		if quotaLimit > 0 && used >= thresholdLine {
 			overThreshold = true
+			action := s.Store.GetSetting("threshold_action", "stop_and_notify")
+			if action != "notify_only" && s.Store.GetSetting("dry_run", "0") != "1" {
+				for _, member := range peers {
+					if member.InstanceStatus == "Running" && !s.Store.Fixed(member.ID) {
+						fastConfirm = true
+						break
+					}
+				}
+			}
 			go func() {
 				for _, member := range peers {
 					if member.InstanceStatus == "Running" {
@@ -713,17 +787,54 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}()
+		} else if quotaLimit > 0 && s.Store.GetSetting("auto_throttle_enabled", "0") == "1" {
+			pct := used / quotaLimit * 100
+			trigPct := numberFloat(s.Store.GetSetting("auto_throttle_percent", "85"))
+			if trigPct > 0 && trigPct < threshold && pct >= trigPct {
+				go func() {
+					for _, member := range peers {
+						if member.InstanceStatus == "Running" {
+							s.enforceProbeAutoThrottle(member.ID, pct, threshold)
+						}
+					}
+				}()
+			}
 		}
 	}
 
+	recInterval := 15
+	if nearThreshold || rateBps >= 80e6 {
+		recInterval = 10
+	}
 	s.json(w, http.StatusOK, map[string]any{
-		"ok":              true,
-		"effective_gb":    updated.EffectiveGB,
-		"net_mode":        updated.NetMode,
-		"max_traffic":     quotaLimit,
-		"over_threshold":  overThreshold,
-		"outlier_ignored": false,
+		"ok":                       true,
+		"effective_gb":             updated.EffectiveGB,
+		"pool_used_gb":             poolUsedGB,
+		"headroom_gb":              headroomGB,
+		"threshold_pct":            threshold,
+		"net_mode":                 updated.NetMode,
+		"max_traffic":              quotaLimit,
+		"over_threshold":           overThreshold,
+		"near_threshold":           nearThreshold,
+		"fast_confirm":             fastConfirm,
+		"recommended_interval_sec": recInterval,
+		"outlier_ignored":          false,
 	})
+}
+
+func (s *Server) enforceProbeAutoThrottle(accountID int64, usagePct, threshold float64) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	account, err := s.Store.Account(accountID, false)
+	if err != nil || account == nil || account.InstanceStatus != "Running" || account.CloudPresence == "missing" {
+		return
+	}
+	client := s.clientForAccount(*account)
+	if client == nil {
+		return
+	}
+	w := s.helperWorker()
+	_, _ = w.ApplyAutoThrottle(ctx, client, account, time.Now(), usagePct, threshold, "探针")
 }
 
 func (s *Server) enforceProbeProtection(accountID int64, probeGB float64) {

@@ -952,6 +952,8 @@ func (s *Server) authenticatedAction(w http.ResponseWriter, r *http.Request, act
 		s.rebootInstance(w, data)
 	case "modify_bandwidth":
 		s.modifyBandwidth(w, data)
+	case "restore_throttled_bandwidth":
+		s.restoreThrottledBandwidth(w, data)
 	case "get_vnc_url":
 		s.getVncURL(w, data)
 	case "recover_soft_breaker":
@@ -1160,7 +1162,10 @@ func (s *Server) config(w http.ResponseWriter) {
 		"passkey_count":          s.Store.PasskeyCount(),
 		"traffic_warnings":       settings["traffic_warnings"], "traffic_threshold": numberString(settings["traffic_threshold"], 95),
 		"shutdown_mode":      fallback(settings["shutdown_mode"], "KeepCharging"),
-		"force_stop":         settings["force_stop"] == "1",
+		"force_stop":            settings["force_stop"] == "1",
+		"auto_throttle_enabled": settings["auto_throttle_enabled"] == "1",
+		"auto_throttle_percent": numberString(settings["auto_throttle_percent"], 85),
+		"auto_throttle_mbps":    numberString(settings["auto_throttle_mbps"], 50),
 		"threshold_action":   fallback(settings["threshold_action"], "stop_and_notify"),
 		"keep_alive":         settings["keep_alive"] == "1",
 		"monthly_auto_start": settings["monthly_auto_start"] == "1",
@@ -1639,6 +1644,12 @@ func (s *Server) status(w http.ResponseWriter) {
 			continue
 		}
 		effectiveUsed := a.TrafficUsed
+		effectiveSource := "none"
+		if a.TrafficAPIStatus == "fallback_cdt" && (a.TrafficBillingMonth == curMonth || a.TrafficBillingMonth == "") {
+			effectiveSource = "cdt"
+		} else if (a.TrafficAPIStatus == "ok" || (a.TrafficAPIStatus == "" && a.TrafficUsed > 0)) && (a.TrafficBillingMonth == curMonth || a.TrafficBillingMonth == "") {
+			effectiveSource = "cms"
+		}
 		var probeInfo any
 		if p, ok := probeByAcc[a.ID]; ok && p.Enabled {
 			poolLimit := s.Store.PoolLimit(a)
@@ -1662,7 +1673,19 @@ func (s *Server) status(w http.ResponseWriter) {
 			}
 			if p.Online && sameMonthStamp && p.BillingMonth == curMonth && guardOK && p.EffectiveGB > effectiveUsed {
 				effectiveUsed = p.EffectiveGB
+				effectiveSource = "probe"
+			} else if p.Online && sameMonthStamp && p.BillingMonth == curMonth && guardOK && effectiveSource == "none" {
+				effectiveUsed = p.EffectiveGB
+				effectiveSource = "probe"
 			}
+		}
+		throttledOrig := 0
+		throttledTo := 0
+		var throttledAt int64
+		if tr := worker.ReadThrottleRecord(s.Store, a.ID); tr != nil && tr.OrigBandwidth > 0 {
+			throttledOrig = tr.OrigBandwidth
+			throttledTo = tr.ThrottledTo
+			throttledAt = tr.At
 		}
 		percent := 0.0
 		if a.MaxTraffic > 0 {
@@ -1720,7 +1743,8 @@ func (s *Server) status(w http.ResponseWriter) {
 			"owner":               owner, "keepalive": kaInfo, "eipTask": eipInfo, "boundDomains": domains,
 			"publicIp": a.PublicIP, "privateIp": a.PrivateIP,
 			"vpcId": a.VPCID, "vswitchId": a.VSwitchID, "securityGroupId": a.SecurityGroupID,
-			"trafficUsed": a.TrafficUsed, "effectiveTrafficUsed": effectiveUsed,
+			"trafficUsed": a.TrafficUsed, "cmsTrafficUsed": a.TrafficUsed, "effectiveTrafficUsed": effectiveUsed, "effectiveTrafficSource": effectiveSource,
+			"throttledOrigBandwidth": throttledOrig, "throttledTo": throttledTo, "throttledAt": throttledAt,
 			"flow_used": a.TrafficUsed, "flow_total": a.MaxTraffic,
 			"percentageOfUse": percent, "rate95": percent >= threshold, "maxTraffic": a.MaxTraffic,
 			"remark": a.Remark, "accountLabel": label + " / " + a.RegionID, "groupKey": a.GroupKey,
@@ -2048,6 +2072,20 @@ func (s *Server) saveConfigWithSession(data map[string]any, currentSessionID str
 	}
 	if _, ok := data["auto_orphan_audit"]; ok {
 		updates["auto_orphan_audit"] = bool01(data["auto_orphan_audit"])
+	}
+	if _, ok := data["auto_throttle_enabled"]; ok {
+		enabled := truthy(data["auto_throttle_enabled"])
+		trigPct := number(data["auto_throttle_percent"], numberString(s.Store.GetSetting("auto_throttle_percent", ""), 85))
+		mbps := number(data["auto_throttle_mbps"], numberString(s.Store.GetSetting("auto_throttle_mbps", ""), 50))
+		if enabled && (trigPct < 1 || trigPct >= threshold) {
+			return fmt.Errorf("自动限速触发比例必须在 1%% 至熔断阈值 (%d%%) 以下", threshold)
+		}
+		if mbps < 1 || mbps > 200 {
+			return fmt.Errorf("自动限速目标带宽必须在 1 到 200 Mbps 之间")
+		}
+		updates["auto_throttle_enabled"] = bool01(enabled)
+		updates["auto_throttle_percent"] = strconv.Itoa(trigPct)
+		updates["auto_throttle_mbps"] = strconv.Itoa(mbps)
 	}
 	if _, ok := data["probe_offline_seconds"]; ok {
 		sec := number(data["probe_offline_seconds"], 600)
@@ -3708,7 +3746,7 @@ func (s *Server) csrfOK(w http.ResponseWriter, r *http.Request) bool {
 }
 func (s *Server) mutating(a string) bool {
 	switch a {
-	case "save_insights", "set_maintenance", "upload_backup", "discover_regions", "simulate_traffic", "save_config", "upload_logo", "clear_logs", "logout", "create_ecs", "consume_ecs_create_task", "fetch_instances", "test_account", "preview_ecs_create", "get_bill_details", "get_vnc_url", "get_ecs_disk_options", "control_instance", "reboot_instance", "modify_bandwidth", "recover_soft_breaker", "delete_instance", "replace_instance_ip", "refresh_account", "sync_account_group", "sync_instances", "restore_schedule_block", "send_test_email", "send_test_telegram", "send_test_webhook", "send_test_bark", "passkey_register_start", "passkey_register_finish", "rename_passkey", "delete_passkey", "create_backup", "restore_backup", "preview_backup", "create_probe_token", "set_probe_mode", "delete_probe", "calibrate_probe", "save_spot_template", "delete_spot_template", "trigger_spot_rebuild", "save_rotation_group", "delete_rotation_group", "switch_rotation_group", "balance_rotation_group", "budget_rotation_group", "probe_rotation_health", "rotation_wizard_preflight", "apply_rotation_wizard", "refresh_billing", "scan_orphan_resources", "cleanup_orphan_resource", "test_dns_connection", "verify_dns_record", "batch_instance_action", "create_api_key", "revoke_api_key", "revoke_session", "revoke_other_sessions", "start_eip_replace", "rollback_eip_replace", "retry_eip_replace", "release_old_eip", "save_keepalive", "delete_keepalive", "set_preferred_stop_mode", "reorder_instances", "save_dns_record", "bind_dns_record", "delete_dns_record", "reorder_dns_records", "sync_dns_record", "sync_all_dns_records", "run_monitor_now", "get_account_assets", "estimate_ecs_price", "get_spot_price_radar", "get_security_group_rules", "add_security_group_rule", "revoke_security_group_rule", "modify_instance_attr", "set_auto_release_time", "list_instance_snapshots", "create_temp_snapshot", "reset_disk_snapshot", "replace_system_disk", "cloud_assistant_status", "cloud_assistant_exec", "get_instance_metrics", "simulate_budget_rotation", "batch_test_accounts", "save_logo_preset", "save_instance_label", "batch_label_instances", "save_account_group_label":
+	case "save_insights", "set_maintenance", "upload_backup", "discover_regions", "simulate_traffic", "save_config", "upload_logo", "clear_logs", "logout", "create_ecs", "consume_ecs_create_task", "fetch_instances", "test_account", "preview_ecs_create", "get_bill_details", "get_vnc_url", "get_ecs_disk_options", "control_instance", "reboot_instance", "modify_bandwidth", "restore_throttled_bandwidth", "recover_soft_breaker", "delete_instance", "replace_instance_ip", "refresh_account", "sync_account_group", "sync_instances", "restore_schedule_block", "send_test_email", "send_test_telegram", "send_test_webhook", "send_test_bark", "passkey_register_start", "passkey_register_finish", "rename_passkey", "delete_passkey", "create_backup", "restore_backup", "preview_backup", "create_probe_token", "set_probe_mode", "delete_probe", "calibrate_probe", "save_spot_template", "delete_spot_template", "trigger_spot_rebuild", "save_rotation_group", "delete_rotation_group", "switch_rotation_group", "balance_rotation_group", "budget_rotation_group", "probe_rotation_health", "rotation_wizard_preflight", "apply_rotation_wizard", "refresh_billing", "scan_orphan_resources", "cleanup_orphan_resource", "test_dns_connection", "verify_dns_record", "batch_instance_action", "create_api_key", "revoke_api_key", "revoke_session", "revoke_other_sessions", "start_eip_replace", "rollback_eip_replace", "retry_eip_replace", "release_old_eip", "save_keepalive", "delete_keepalive", "set_preferred_stop_mode", "reorder_instances", "save_dns_record", "bind_dns_record", "delete_dns_record", "reorder_dns_records", "sync_dns_record", "sync_all_dns_records", "run_monitor_now", "get_account_assets", "estimate_ecs_price", "get_spot_price_radar", "get_security_group_rules", "add_security_group_rule", "revoke_security_group_rule", "modify_instance_attr", "set_auto_release_time", "list_instance_snapshots", "create_temp_snapshot", "reset_disk_snapshot", "replace_system_disk", "cloud_assistant_status", "cloud_assistant_exec", "get_instance_metrics", "simulate_budget_rotation", "batch_test_accounts", "save_logo_preset", "save_instance_label", "batch_label_instances", "save_account_group_label":
 		return true
 	}
 	return false

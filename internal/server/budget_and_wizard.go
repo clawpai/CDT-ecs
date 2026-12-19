@@ -445,9 +445,14 @@ func (s *Server) batchInstanceAction(w http.ResponseWriter, r *http.Request, dat
 	}
 	op := strings.ToLower(strings.TrimSpace(stringValue(data["op"])))
 	switch op {
-	case "start", "stop", "reboot", "set_stop_mode", "set_maintenance":
+	case "start", "stop", "reboot", "set_stop_mode", "set_maintenance", "modify_bandwidth":
 	default:
 		s.error(w, http.StatusBadRequest, "不支持的批量操作类型")
+		return
+	}
+	reqBandwidth := number(data["bandwidth"], 0)
+	if op == "modify_bandwidth" && (reqBandwidth < 1 || reqBandwidth > 1000) {
+		s.error(w, http.StatusBadRequest, "批量带宽峰值必须在 1 到 1000 Mbps 之间")
 		return
 	}
 	if (op == "start" || op == "stop" || op == "reboot") && s.Store.GetSetting("dry_run", "0") == "1" {
@@ -568,6 +573,17 @@ func (s *Server) batchInstanceAction(w http.ResponseWriter, r *http.Request, dat
 						actErr = fmt.Errorf("当前状态为 %s，跳过重启", acc.InstanceStatus)
 					} else if actErr = adv.RebootInstance(reqCtx, acc.RegionID, acc.InstanceID, false); actErr == nil {
 						_ = s.Store.SetInstanceStatus(acc.ID, "Starting")
+					}
+				case "modify_bandwidth":
+					adv, ok := cli.(cloud.AdvancedInstanceClient)
+					if !ok {
+						actErr = fmt.Errorf("当前客户端不支持调整带宽")
+					} else if actErr = adv.ModifyBandwidth(reqCtx, acc.RegionID, acc.InstanceID, acc.PublicIPMode, acc.EIPAllocationID, reqBandwidth); actErr == nil {
+						_ = s.Store.UpdateNetwork(acc.ID, map[string]any{"internet_max_bandwidth_out": reqBandwidth})
+						_ = worker.ClearThrottleRecord(s.Store, acc.ID)
+						itemOK = true
+						resultItem = map[string]any{"id": id, "label": label, "ok": true, "message": fmt.Sprintf("带宽已调整为 %d Mbps", reqBandwidth)}
+						return
 					}
 				}
 				if actErr != nil {

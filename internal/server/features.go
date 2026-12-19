@@ -98,8 +98,29 @@ func (s *Server) modifyBandwidth(w http.ResponseWriter, data map[string]any) {
 		return
 	}
 	_ = s.Store.UpdateNetwork(id, map[string]any{"internet_max_bandwidth_out": bandwidth})
+	_ = worker.ClearThrottleRecord(s.Store, id)
 	s.Store.AddLog("info", fmt.Sprintf("已调整实例公网带宽峰值: %s -> %d Mbps", a.InstanceID, bandwidth))
 	s.json(w, http.StatusOK, map[string]any{"success": true, "bandwidth": bandwidth})
+}
+
+func (s *Server) restoreThrottledBandwidth(w http.ResponseWriter, data map[string]any) {
+	id := int64(number(data["accountId"], 0))
+	a, err := s.Store.Account(id, false)
+	if err != nil {
+		s.error(w, http.StatusNotFound, "实例不存在")
+		return
+	}
+	client := s.clientForAccount(*a)
+	if client == nil {
+		s.cloudUnavailable(w)
+		return
+	}
+	origBw, err := worker.RestoreThrottledBandwidth(rctx(), s.Store, client, a)
+	if err != nil {
+		s.error(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.json(w, http.StatusOK, map[string]any{"success": true, "bandwidth": origBw, "message": fmt.Sprintf("已恢复原公网带宽 %d Mbps", origBw)})
 }
 
 func (s *Server) getVncURL(w http.ResponseWriter, data map[string]any) {
