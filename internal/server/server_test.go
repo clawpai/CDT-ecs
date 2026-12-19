@@ -620,7 +620,7 @@ func TestRefreshAccountUsesMonthlyCMSValueBeforeDelta(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	now := app.BillingNow(time.Now())
 	month := now.Format("2006-01")
 	if _, err := st.SetInstanceTraffic(1, "i-1", month, 0.0008*1024*1024*1024, now.Add(-5*time.Minute).UnixMilli()); err != nil {
 		t.Fatal(err)
@@ -671,7 +671,7 @@ func TestRefreshAccountFallsBackToDeltaWhenMonthlyCMSHasNoPoints(t *testing.T) {
 	if err := st.UpsertAccount(app.Account{ID: 1, AccessKeyID: "ak", AccessKeySecret: "sk", RegionID: "cn-test", InstanceID: "i-1"}); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
+	now := app.BillingNow(time.Now())
 	month := now.Format("2006-01")
 	fake := &fakeRefreshClient{
 		instance:      cloud.Instance{ID: "i-1", Status: "Running"},
@@ -786,7 +786,7 @@ func TestBillDetailsFiltersRecentItemsAndCachesResult(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	now := time.Now()
+	now := app.BillingNow(time.Now())
 	fake := &fakeBillingDetailsClient{details: []cloud.BillingDetail{
 		{Date: now.Format("2006-01-02"), ProductName: "云服务器 ECS", Amount: 1.25, Currency: "CNY"},
 		{Date: now.AddDate(0, 0, -20).Format("2006-01-02"), ProductName: "云盘", Amount: 0.10, Currency: "CNY"},
