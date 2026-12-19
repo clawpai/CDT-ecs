@@ -107,9 +107,9 @@ test('Track 3: labeling, account distinction, quick ops, composite OR/AND rotati
   const themesCss = fs.readFileSync(path.join(root, 'static/css/themes.css'), 'utf8');
 
   // 1. Asset cache-busters bumped cleanly
-  assert.ok(tpl.includes('static/css/app.css?v=__ASSET_VERSION__-cost7'), 'app.css cache-buster bumped');
-  assert.ok(tpl.includes('static/css/themes.css?v=__ASSET_VERSION__-themes11'), 'themes.css cache-buster bumped');
-  assert.ok(tpl.includes('static/js/app.js?v=__ASSET_VERSION__-themes7'), 'app.js cache-buster bumped');
+  assert.ok(tpl.includes('static/css/app.css?v=__ASSET_VERSION__-cost8'), 'app.css cache-buster bumped');
+  assert.ok(tpl.includes('static/css/themes.css?v=__ASSET_VERSION__-themes12'), 'themes.css cache-buster bumped');
+  assert.ok(tpl.includes('static/js/app.js?v=__ASSET_VERSION__-themes8'), 'app.js cache-buster bumped');
 
   // 2. New labeling & account quick-ops endpoints wired
   assert.ok(appJs.includes("postJSON('save_instance_label'"), 'save_instance_label endpoint wired');
@@ -160,7 +160,14 @@ test('Track 3: labeling, account distinction, quick ops, composite OR/AND rotati
   assert.doesNotMatch(themesCss, /minmax\([^)]*auto\)/, 'themes.css must NOT use minmax(..., auto) on .fleet-row or .book-row');
   assert.ok(themesCss.includes('@media (min-width: 1001px) and (max-width: 1180px)'), 'themes.css must split 1001-1180px breakpoint');
   assert.ok(themesCss.includes('@media (min-width: 791px) and (max-width: 1000px)'), 'themes.css must split 791-1000px breakpoint');
-  assert.ok(themesCss.includes('@media (min-width: 1200px) and (max-width: 1400px)'), 'themes.css must scope compact tracks for tech 220px sidebar up to 1400px');
+  assert.ok(themesCss.includes('UNIFIED PIXEL-LOCKED TOPBAR SKELETON'), 'themes.css must enforce unified locked topbar across all 12 themes');
+  assert.ok(appCss.includes('html{scrollbar-gutter:stable}'), 'app.css must lock scrollbar gutter to prevent horizontal shift across tabs');
+  assert.ok(tpl.includes('static/js/boot-init.js?v=__ASSET_VERSION__'), 'template.html must synchronously restore theme/auth-hint in <head>');
+  assert.ok(tpl.indexOf('boot-init.js') < tpl.indexOf('static/css/app.css'), 'boot-init.js must execute before stylesheets');
+  assert.doesNotMatch(tpl, /v-if="booting"\s+class="auth-stage"/, 'booting state must never render login .auth-stage wallpaper');
+  assert.ok(tpl.includes('v-if="bootError"'), 'template.html must render bootError retry UI instead of flashing login screen on transient network errors');
+  assert.ok(tpl.includes('initialDataLoaded && !config.Accounts.length'), 'empty-account welcome card must wait for initialDataLoaded');
+  assert.ok(appJs.includes('ecs_auth_hint') && appJs.includes('runBootCheck') && appJs.includes('unauthVerifyPromise'), 'app.js must implement zero-flash auth hydration and verified unauthorized guard');
 
   // 7. All 8 audit fixes + .orig-name-sub visual polish verified
   // Fix #1: runWizardPreflight sends mode + composite params; selectWizardScenario resets preflight.

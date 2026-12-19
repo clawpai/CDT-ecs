@@ -90,9 +90,10 @@
  }
  function poolIndexByMember(pools,instances){
    const out=new Map(),counts=new Map();
-   for(const p of pools){
-     const meta={...p,shared:p.members.length>1};
-     for(const member of p.members)out.set(member,meta);
+   for(const p of (Array.isArray(pools)?pools:[])){
+     const members=Array.isArray(p?.members)?p.members:[];
+     const meta={...p,members,shared:members.length>1};
+     for(const member of members)out.set(member,meta);
    }
    for(const i of instances){
      const pool=out.get(i.groupKey);

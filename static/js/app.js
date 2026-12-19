@@ -227,20 +227,60 @@
       };
 
       // Auth & Init state
+      const VALID_TABS = new Set(['dashboard', 'instances', 'accounts', 'rotation', 'logs', 'settings', 'about']);
+      const VALID_SETTINGS_TABS = new Set(['protection', 'automation', 'ddns', 'notify', 'apikeys', 'security', 'brand']);
+      const readBrandCache = () => {
+        try {
+          const raw = localStorage.getItem('ecs_brand_cache');
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          return parsed && typeof parsed === 'object' ? parsed : null;
+        } catch (_) { return null; }
+      };
+      const persistBrandCache = (b) => {
+        try {
+          localStorage.setItem('ecs_brand_cache', JSON.stringify({
+            name: String(b?.name || 'ECS 控制台'),
+            logo_url: String(b?.logo_url || ''),
+            logo_preset: String(b?.logo_preset || 'umaru')
+          }));
+        } catch (_) {}
+      };
+      const cachedBrand = readBrandCache();
+      const hadAuthHint = ref(localStorage.getItem('ecs_auth_hint') === '1');
+      const setAuthHint = (on) => {
+        hadAuthHint.value = !!on;
+        try {
+          if (on) {
+            localStorage.setItem('ecs_auth_hint', '1');
+            document.documentElement.dataset.authHint = '1';
+          } else {
+            localStorage.removeItem('ecs_auth_hint');
+            delete document.documentElement.dataset.authHint;
+          }
+        } catch (_) {}
+      };
       const booting = ref(true);
+      const bootError = ref('');
+      const initialDataLoaded = ref(false);
       const initialized = ref(true);
       const loggedIn = ref(false);
       const passwordLoginEnabled = ref(true);
       const passkeyEnabled = ref(false);
       const passkeySupported = ref(typeof window.PublicKeyCredential !== 'undefined');
-      const brand = reactive({ name: 'ECS 控制台', logo_url: '', logo_preset: 'umaru' });
+      const brand = reactive({
+        name: cachedBrand?.name || 'ECS 控制台',
+        logo_url: cachedBrand?.logo_url || '',
+        logo_preset: cachedBrand?.logo_preset || 'umaru'
+      });
       const loginPassword = ref('');
       const loginBusy = ref(false);
       const loginError = ref('');
       const setupForm = reactive({ setup_token: '', admin_password: '', confirm_password: '', traffic_threshold: 95 });
 
       // Navigation & UI chrome
-      const activeTab = ref('dashboard');
+      const savedTab = sessionStorage.getItem('ecs_active_tab') || '';
+      const activeTab = ref(hadAuthHint.value && VALID_TABS.has(savedTab) ? savedTab : 'dashboard');
       const privacy = ref(sessionStorage.getItem('ecs_share_mask') === 'on');
       const showBrand = computed(()=>privacy.value?'ECS 控制台':brand.name);
       const togglePrivacy = () => {
@@ -284,7 +324,8 @@
         togglePrivacy();
       };
       const safeLog=window.ECSDashboard.safeLog;
-      const settingsSubTab = ref('protection');
+      const savedSettingsSubTab = sessionStorage.getItem('ecs_settings_sub_tab') || '';
+      const settingsSubTab = ref(hadAuthHint.value && VALID_SETTINGS_TABS.has(savedSettingsSubTab) ? savedSettingsSubTab : 'protection');
       const mobileMenuOpen = ref(false);
       const menuAccount=ref(-1);
       const toasts = ref([]);
@@ -411,6 +452,7 @@
         if (loggedIn.value) {
           try {
             await API.postJSON('save_logo_preset', { preset: valid, clearCustom: clearingCustom });
+            persistBrandCache(brand);
             if (!hadDirty) configBaseline.value = API.buildSettingsSnapshot(config.value);
             const meta = logos.find((l) => l.id === valid);
             notifyToast(`全局默认 Logo 与网站图标已设为「${meta ? meta.label : valid}」`, 'success', 2200);
@@ -785,7 +827,7 @@
         },
         notify: (msg, type) => notifyToast(msg, type || 'info'),
         copy: (text) => copyText(text, '日志已复制（已脱敏）'),
-        onUnauthorized: () => handleLogoutLocal()
+        onUnauthorized: () => verifyUnauthorizedAndLogout()
       });
 
       // --- Computed KPIs & Filtered Lists ---
@@ -1051,6 +1093,7 @@
           brand.logo_preset = merged.AppBrand.logo_preset;
           logoChoice.value = merged.AppBrand.logo_preset;
         }
+        persistBrandCache(brand);
 
       };
 
@@ -1155,8 +1198,17 @@
         }finally{refreshing=false}
       };
       const loadAllAuthenticatedData=async()=>{
-        await reloadView();
+        try {
+          await reloadView(true);
+        } finally {
+          if (loggedIn.value) initialDataLoaded.value = true;
+        }
         if(!loggedIn.value)return;
+        if (activeTab.value === 'logs') {
+          if (privacy.value) logController.state.search = '';
+          logController.start();
+        }
+        nextTick(() => renderDashboardCharts());
         await Promise.allSettled([fetchVersionInfo(),fetchSpotTemplates()]);
         stopPolling();
         pollTimer=setInterval(()=>{if(!document.hidden)reloadView(false)},30000);
@@ -1165,7 +1217,14 @@
 
       // --- Auth Actions ---
       const handleLogoutLocal = () => {
+        setAuthHint(false);
+        initialDataLoaded.value = false;
+        bootError.value = '';
         loggedIn.value = false;
+        try {
+          sessionStorage.removeItem('ecs_active_tab');
+          sessionStorage.removeItem('ecs_settings_sub_tab');
+        } catch (_) {}
         newKeyForm.createdRawKey='';tasks.open=false;tasks.items=[];
         backupState.exportPassword='';backupCurrentPassword.value='';backupState.restorePassword='';backupState.restoreFile=null;
         sim.result=null;poolKey.value='';activity.value=[];readError.value='';
@@ -1244,6 +1303,8 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok || !data.success) throw new Error(data.error || data.message || '初始化失败');
           initialized.value = true;
+          setAuthHint(true);
+          initialDataLoaded.value = false;
           loggedIn.value = true;
           setupForm.setup_token = '';
           setupForm.admin_password = '';
@@ -1265,6 +1326,8 @@
           const data = await API.postJSON('login', { password: loginPassword.value }, { skipAuthHook: true });
           if (!data.success) throw new Error(data.message || '密码错误');
           loginPassword.value = '';
+          setAuthHint(true);
+          initialDataLoaded.value = false;
           loggedIn.value = true;
           notifyToast('登录成功', 'success', 2000);
           await loadAllAuthenticatedData();
@@ -1299,6 +1362,8 @@
           };
           const res = await API.postJSON('passkey_login_finish', payload, { skipAuthHook: true });
           if (!res.success) throw new Error(res.message || 'Passkey 验证失败');
+          setAuthHint(true);
+          initialDataLoaded.value = false;
           loggedIn.value = true;
           notifyToast('Passkey 登录成功', 'success', 2000);
           await loadAllAuthenticatedData();
@@ -3030,15 +3095,28 @@
         const picked = instances.value.filter((i) => wizardModal.form.memberIds.includes(i.id));
         const accByKey = new Map((config.value.Accounts || []).map((a) => [a.groupKey, a]));
         const billingIds = new Set();
+        const perAccBurns = [];
         let totalTrafficRemain = 0;
         let currentMonthSpent = 0;
         const poolSeen = new Set();
+        const dayOfMonth = Math.max(1, new Date(Date.now() + 8 * 3600 * 1000).getUTCDate());
+        const curr = resolvedWizardCurrency.value;
+        const usdRate = Number(config.value?.usd_rate) || 7.0;
         for (const inst of picked) {
           const g = accByKey.get(inst.groupKey);
           const bid = g?.ownerKey ? `owner:${g.ownerKey}|${g.siteType}` : `${g?.AccessKeyId || inst.groupKey}|${g?.siteType || 'international'}`;
           if (!billingIds.has(bid)) {
             billingIds.add(bid);
-            if (g?.billing?.monthly_cost != null) currentMonthSpent += Number(g.billing.monthly_cost) || 0;
+            if (g?.billing?.monthly_cost != null) {
+              const raw = Number(g.billing.monthly_cost) || 0;
+              const billCurr = String(g.billing.cost_currency || g.billing.currency || '').toUpperCase();
+              const conv = (billCurr && billCurr !== curr)
+                ? (billCurr === 'USD' && curr === 'CNY' ? raw * usdRate : billCurr === 'CNY' && curr === 'USD' ? raw / usdRate : raw)
+                : raw;
+              currentMonthSpent += conv;
+              const d = conv / dayOfMonth;
+              if (d > 0.001) perAccBurns.push(d);
+            }
           }
           const p = rowPool(inst);
           if (p && !poolSeen.has(p.groupKey)) {
@@ -3049,8 +3127,12 @@
         const uniqueAccs = billingIds.size;
         const limit = Number(wizardModal.form.budgetLimit) || 0;
         const totalCap = uniqueAccs * limit;
-        const curr = resolvedWizardCurrency.value;
-        const refDaily = curr === 'CNY' ? 0.15 : 0.02;
+        let refDaily = curr === 'CNY' ? 0.50 : 0.045;
+        if (perAccBurns.length) {
+          perAccBurns.sort((a, b) => a - b);
+          const mid = Math.floor(perAccBurns.length / 2);
+          refDaily = perAccBurns.length % 2 ? perAccBurns[mid] : (perAccBurns[mid - 1] + perAccBurns[mid]) / 2;
+        }
         const estDays = refDaily > 0 ? Math.floor(totalCap / refDaily) : 0;
         return {
           count: picked.length,
@@ -3058,7 +3140,7 @@
           totalCap,
           curr,
           estDays,
-          coversFullMonth: estDays >= 31,
+          coversFullMonth: estDays >= 30,
           totalTrafficRemain,
           currentMonthSpent
         };
@@ -3923,6 +4005,7 @@
           brand.name = config.value.AppBrand?.name || 'ECS 控制台';
           brand.logo_url = config.value.AppBrand?.logo_url || '';
           brand.logo_preset = config.value.AppBrand?.logo_preset || logoChoice.value || 'umaru';
+          persistBrandCache(brand);
 
         } catch (err) {
           notifyToast(err.message, 'error');
@@ -4560,13 +4643,15 @@
       // --- Watchers & Lifecycle ---
       watch(activeTab, async (tab) => {
         menuAccount.value=-1;
-        window.scrollTo(0,0);
-        document.querySelector('.deck-stage')?.scrollTo(0,0);
+        try { if (VALID_TABS.has(tab)) sessionStorage.setItem('ecs_active_tab', tab); } catch (_) {}
+        if (window.scrollY > 0) window.scrollTo(0,0);
+        const stageEl = document.querySelector('.deck-stage');
+        if (stageEl && stageEl.scrollTop > 0) stageEl.scrollTo(0,0);
         toasts.value=toasts.value.filter(t=>t.type==='error');
         mobileMenuOpen.value = false;
         if (tab === 'logs') {
           if(privacy.value)logController.state.search='';
-          logController.start();
+          if(loggedIn.value)logController.start();
         } else {
           logController.stop();
         }
@@ -4585,6 +4670,8 @@
       });
 
       watch(settingsSubTab, async (sub) => {
+        try { if (VALID_SETTINGS_TABS.has(sub)) sessionStorage.setItem('ecs_settings_sub_tab', sub); } catch (_) {}
+        if (!loggedIn.value) return;
         if (sub === 'ddns') await Promise.all([fetchDNSRecords(), fetchRotationGroups()]);
         if (sub === 'apikeys') await fetchAPIKeys();
         if (sub === 'security') await Promise.all([fetchSessions(), fetchPasskeys()]);
@@ -4593,8 +4680,8 @@
       watch(poolKey,()=>{ if(loggedIn.value)fetchOverviewCharts().catch(e=>{readError.value=e.message}) });
       watch(dashboardChartRange, () => nextTick(() => renderDashboardCharts()));
       for(const el of [trendChartEl,drawerChartEl])watch(el,(next,prev)=>{if(prev&&prev!==next)Charts.dispose(prev)});
-      watch([booting, loggedIn, trendChartEl], () => {
-        if (!booting.value && loggedIn.value && activeTab.value === 'dashboard') {
+      watch([booting, loggedIn, initialDataLoaded, trendChartEl], () => {
+        if (!booting.value && loggedIn.value && initialDataLoaded.value && activeTab.value === 'dashboard') {
           nextTick(() => renderDashboardCharts());
         }
       });
@@ -4664,6 +4751,20 @@
       };
 
       let clockTickTimer = null;
+      let unauthVerifyPromise = null;
+      const verifyUnauthorizedAndLogout = () => {
+        if (!loggedIn.value || unauthVerifyPromise) return;
+        unauthVerifyPromise = API.getJSON('check_login', {}, { skipAuthHook: true })
+          .then((auth) => {
+            if (auth && auth.csrf_token) API.setCsrfToken(auth.csrf_token);
+            if (auth && auth.logged_in === false && loggedIn.value) {
+              handleLogoutLocal();
+              notifyToast('登录会话已过期，请重新登录', 'warning');
+            }
+          })
+          .catch(() => {})
+          .finally(() => { unauthVerifyPromise = null; });
+      };
       const refreshAuthCapabilities = async () => {
         const init = await API.getJSON('check_init', {}, { skipAuthHook: true });
         initialized.value = !!init.initialized;
@@ -4676,8 +4777,37 @@
             brand.logo_preset = init.brand.logo_preset;
             logoChoice.value = init.brand.logo_preset;
           }
+          persistBrandCache(brand);
         }
         return init;
+      };
+
+      const runBootCheck = async () => {
+        bootError.value = '';
+        booting.value = true;
+        try {
+          const [init, auth] = await Promise.all([
+            refreshAuthCapabilities(),
+            API.getJSON('check_login', {}, { skipAuthHook: true })
+          ]);
+          if (auth && auth.csrf_token) API.setCsrfToken(auth.csrf_token);
+          if (init.initialized && auth && auth.logged_in) {
+            setAuthHint(true);
+            loggedIn.value = true;
+            booting.value = false;
+            await loadAllAuthenticatedData();
+          } else {
+            setAuthHint(false);
+            loggedIn.value = false;
+            initialDataLoaded.value = false;
+            booting.value = false;
+          }
+        } catch (err) {
+          bootError.value = err?.message || '网络连接异常，请检查服务是否正常运行';
+          booting.value = false;
+        } finally {
+          nextTick(() => renderDashboardCharts());
+        }
       };
 
       onMounted(async () => {
@@ -4689,29 +4819,9 @@
         document.addEventListener('visibilitychange', handleVisibility);
         document.addEventListener('keydown', handleGlobalKeydown);
         document.addEventListener('click', handleDocumentClick);
-        API.setUnauthorizedHandler(() => {
-          if (loggedIn.value) {
-            handleLogoutLocal();
-            notifyToast('登录会话已过期，请重新登录', 'warning');
-          }
-        });
+        API.setUnauthorizedHandler(verifyUnauthorizedAndLogout);
 
-        try {
-          await refreshAuthCapabilities();
-          if (initialized.value) {
-            const auth = await API.getJSON('check_login', {}, { skipAuthHook: true });
-            if (auth.csrf_token) API.setCsrfToken(auth.csrf_token);
-            if (auth.logged_in) {
-              loggedIn.value = true;
-              await loadAllAuthenticatedData();
-            }
-          }
-        } catch (err) {
-          notifyToast('初始化检查失败: ' + err.message, 'error');
-        } finally {
-          booting.value = false;
-          nextTick(() => renderDashboardCharts());
-        }
+        await runBootCheck();
       });
 
       onBeforeUnmount(() => {
@@ -4745,7 +4855,7 @@
         colorTagHex,colorTagLabel,accountGroupColor,accountIndexOf,instDisplayName,instAccountLabel,instAccountSite,instAccountColor,instOptionLabel,
         reloadView,tasks,showTasks,resumeTask,revealTask,sim,simulate,uploadBackup,toggleDay,recommended,recommendQuota,discover,
         // auth
-        booting, initialized, loggedIn, passwordLoginEnabled, passkeyEnabled, passkeySupported,
+        booting, bootError, hadAuthHint, initialDataLoaded, runBootCheck, initialized, loggedIn, passwordLoginEnabled, passkeyEnabled, passkeySupported,
         brand, loginPassword, loginBusy, loginError, setupForm,
         submitSetup, submitPasswordLogin, loginWithPasskey, registerPasskey, doLogout,
         // chrome
@@ -4816,9 +4926,15 @@
         style:window.ECSDashboard.sandStyle(this.seed)});
     }
   });
+  let lastErrMsg = '', lastErrAt = 0;
   app.config.errorHandler=(error,vm)=>{
     console.error(error);
-    vm?.notifyToast?.(error.message||'操作失败，请重试','error');
+    const msg = error?.message || '操作失败，请重试';
+    const now = Date.now();
+    if (msg === lastErrMsg && now - lastErrAt < 3000) return;
+    lastErrMsg = msg;
+    lastErrAt = now;
+    setTimeout(() => vm?.notifyToast?.(msg, 'error'), 0);
   };
   if (LogMotion?.directive) {
     app.directive('log-motion', LogMotion.directive);

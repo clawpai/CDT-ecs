@@ -73,7 +73,6 @@ h1, h2, .modal-title { text-wrap: balance; }
 }
 
 /* 1. Topbar Popover, Login 4x2 Selector & Settings 4x2 Studio Gallery */
-.topbar:has(.style-popover) { position: relative; }
 :root .topbar:has(.style-popover), :root[data-style] .topbar:has(.style-popover) { z-index: 85; }
 .style-switcher-wrap { position: relative; display: inline-flex; align-items: center; }
 .tool.style-trigger {
@@ -242,37 +241,7 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
   .account-book .book-actions .btn > .sticker { display: none; }
   .account-book .book-options { width: 26px; height: 26px; line-height: 24px; }
 }
-/* Tech theme keeps a 220px left command rail >=1200px; apply compact deterministic tracks up to 1400px */
-@media (min-width: 1200px) and (max-width: 1400px) {
-  :root[data-style="tech"] .overview .fleet-grid {
-    --cols: minmax(0, 1fr) 68px 76px 110px 72px 78px 128px 148px;
-  }
-  :root[data-style="tech"] .screen-instances .fleet-grid {
-    --cols: minmax(0, 1fr) 64px 74px 108px 68px 74px 122px 186px;
-  }
-  :root[data-style="tech"] .overview .fleet-row,
-  :root[data-style="tech"] .screen-instances .fleet-row {
-    padding-inline: 13px;
-    column-gap: 8px;
-    font-size: 13px;
-  }
-  :root[data-style="tech"] .overview .fleet-row .actions-cell,
-  :root[data-style="tech"] .screen-instances .fleet-row .actions-cell { gap: 5px; }
-  :root[data-style="tech"] .overview .fleet-row .actions-cell .link,
-  :root[data-style="tech"] .screen-instances .fleet-row .actions-cell .link { font-size: 12px; gap: 2px; }
-  :root[data-style="tech"] .overview .fleet-row .actions-cell .sticker,
-  :root[data-style="tech"] .screen-instances .fleet-row .actions-cell .sticker { width: 13px; height: 13px; }
-  :root[data-style="tech"] .account-book .book-row {
-    grid-template-columns: minmax(0, 1.15fr) 106px minmax(144px, 1fr) 82px 86px 248px;
-    gap: 8px;
-    padding-inline: 12px;
-  }
-  :root[data-style="tech"] .account-book .book-identity .ordinal { display: none; }
-  :root[data-style="tech"] .account-book .book-actions { gap: 4px; }
-  :root[data-style="tech"] .account-book .book-actions .btn { min-width: 0; padding: 3px 6px; font-size: 12px; gap: 3px; white-space: nowrap; }
-  :root[data-style="tech"] .account-book .book-actions .btn .sticker { width: 14px; height: 14px; }
-  :root[data-style="tech"] .account-book .book-options { width: 28px; height: 28px; line-height: 26px; }
-}
+
 @media (max-width: 790px) {
   .overview .fleet-row .actions-cell,
   .screen-instances .fleet-row .actions-cell {
@@ -483,7 +452,10 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
 :root[data-style="minimal"] .app-root { background: transparent; }
 :root[data-style="minimal"] .topbar, :root[data-style="minimal"] .btn, :root[data-style="minimal"] .bento-card, :root[data-style="minimal"] .summary-pair { box-shadow: none; }
 :root[data-style="minimal"] :is(.input, .select, .textarea):focus { border-color: var(--min-signal); box-shadow: 2px 2px 0 var(--min-signal); }
-:root[data-style="minimal"] .primary button { border-radius: 0; background: transparent !important; box-shadow: none !important; height: 64px; position: relative; }
+:root[data-style="minimal"] .primary button { border-radius: 0; background: transparent !important; box-shadow: none !important; position: relative; }
+@media (min-width: 1001px) {
+  :root[data-style="minimal"] .app-root > .topbar .primary button { height: 64px; }
+}
 :root[data-style="minimal"] .primary button::after {
   content: ""; display: block !important; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
   background: var(--min-signal); transform: scaleX(0); transform-origin: left center; transition: transform .22s cubic-bezier(.22,1,.36,1);
@@ -565,7 +537,7 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
   background-image: linear-gradient(to right, color-mix(in srgb,var(--border) 30%,transparent) 1px, transparent 1px), linear-gradient(to bottom, color-mix(in srgb,var(--border) 30%,transparent) 1px, transparent 1px);
   background-size: 30px 30px;
 }
-:root[data-style="tech"] .topbar { position: relative; background: color-mix(in srgb,var(--panel) 92%,transparent); backdrop-filter: blur(12px); }
+:root[data-style="tech"] .topbar { background: color-mix(in srgb,var(--panel) 92%,transparent); backdrop-filter: blur(12px); }
 :root[data-style="tech"] .topbar::after {
   content: ""; position: absolute; left: 0; width: 34%; bottom: -1px; height: 2px; pointer-events: none;
   background: linear-gradient(90deg, transparent, var(--accent), var(--live), transparent);
@@ -611,7 +583,7 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
 @media (hover: hover) {
   :root[data-style="tech"] .inst-card:hover { border-color: var(--tech-bracket); box-shadow: 0 0 18px var(--tech-glow); }
 }
-/* TECH DISTINCT LAYOUT: Top Telemetry HUD Strip + Left 220px Orbital Command Rail (>=1200px) */
+/* TECH DISTINCT LAYOUT: Top Telemetry HUD Strip Above Hero & Trend Graph (unified locked topbar) */
 @media (min-width: 1051px) {
   :root[data-style="tech"] .summary-pair {
     grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
@@ -619,50 +591,6 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
     gap: 12px;
   }
   :root[data-style="tech"] .summary-pair .snapshot { padding: 10px 12px; }
-}
-@media (min-width: 1200px) {
-  :root[data-style="tech"] .app-root {
-    display: grid; grid-template-columns: 220px minmax(0, 1fr); align-items: start;
-  }
-  :root[data-style="tech"] .topbar {
-    grid-column: 1; position: sticky; top: 0; height: 100dvh; border-bottom: 0;
-    border-right: 1px solid var(--border); overflow: visible; z-index: 60;
-  }
-  :root[data-style="tech"] .topbar::after { display: none; }
-  :root[data-style="tech"] .topbar .top-row {
-    width: 100%; height: 100%; flex-direction: column; align-items: stretch; justify-content: flex-start;
-    padding: 18px 12px 14px; gap: 14px;
-  }
-  :root[data-style="tech"] .topbar .identity { width: 100%; padding: 4px 6px 12px; border-bottom: 1px solid var(--rule); }
-  :root[data-style="tech"] .topbar .identity > span { width: auto; flex: 1; }
-  :root[data-style="tech"] .topbar .primary {
-    flex-direction: column; align-items: stretch; gap: 6px; width: 100%;
-  }
-  :root[data-style="tech"] .topbar .primary button {
-    justify-content: flex-start; width: 100%; height: 42px; padding: 0 12px; gap: 10px;
-  }
-  :root[data-style="tech"] .topbar .tools {
-    margin-top: auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
-    padding-top: 12px; border-top: 1px solid var(--rule); width: 100%;
-  }
-  :root[data-style="tech"] .topbar .tools .mask-switch {
-    order: -2; grid-column: 1 / -1; width: 100%; justify-content: center; margin: 0;
-  }
-  :root[data-style="tech"] .topbar .tools .style-switcher-wrap {
-    order: -1; grid-column: 1 / -1; width: 100%;
-  }
-  :root[data-style="tech"] .topbar .tools .style-trigger {
-    width: 100%; justify-content: center;
-  }
-  :root[data-style="tech"] .topbar .tools > .tool {
-    width: 100%; height: 34px; min-width: 0; padding: 0; justify-content: center;
-  }
-  :root[data-style="tech"] .style-popover {
-    top: auto; bottom: 0; left: calc(100% + 16px); right: auto; transform-origin: bottom left;
-  }
-  :root[data-style="tech"] .deck-stage {
-    grid-column: 2; width: min(1320px, calc(100% - 36px)); max-width: 100%; min-width: 0; margin-inline: auto;
-  }
 }
 
 /* ==========================================================================
@@ -820,17 +748,8 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
 :root[data-style="apple"][data-theme="dark"] .switch input:checked + .switch-track { background: #30d158; }
 :root[data-style="apple"] .switch input:checked + .switch-track::before { margin-left: 16px; }
 :root[data-style="apple"][data-theme="dark"] .monthly::before, :root[data-style="apple"][data-theme="dark"] .welcome::before, :root[data-style="apple"][data-theme="dark"] .auth-stage::before { filter: invert(.88) hue-rotate(175deg) saturate(1.3) brightness(.75); opacity: .52; }
-/* APPLE DISTINCT LAYOUT: Floating Pill Topbar + Detached Squircle Bento + Floating Mobile Pill Dock */
+/* APPLE DISTINCT LAYOUT: Frosted Liquid-Glass Topbar (unified locked skeleton) + Detached Squircle Bento + Floating Mobile Pill Dock */
 @media (min-width: 1051px) {
-  :root[data-style="apple"] .topbar {
-    position: sticky; top: 10px; margin: 10px auto 0; width: min(1320px, 94%);
-    border-radius: 999px; border: 1px solid var(--border);
-    box-shadow: 0 10px 30px rgba(0,0,0,.07), inset 0 1px 0 rgba(255,255,255,.65);
-  }
-  :root[data-style="apple"][data-theme="dark"] .topbar {
-    box-shadow: 0 12px 34px rgba(0,0,0,.48), inset 0 1px 0 rgba(255,255,255,.12);
-  }
-  :root[data-style="apple"] .topbar .top-row { width: 100%; padding-inline: 16px; min-height: 58px; }
   :root[data-style="apple"] .summary-pair {
     grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
     grid-template-areas: "hero graph" "numbers numbers"; gap: 15px;
@@ -1076,16 +995,7 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
 @media (hover: hover) {
   :root[data-style="inkgold"] .inst-card:hover { border-color: var(--gold-line); box-shadow: 0 8px 26px rgba(212,175,55,.14), inset 0 0 0 1px rgba(212,175,55,.22); }
 }
-/* INKGOLD DISTINCT LAYOUT: Centered 3-Track Luxury Salon Masthead (>=1200px) + Golden-Ratio (1.618fr / 1fr) with RIGHT Vertical Plaque */
-@media (min-width: 1200px) {
-  :root[data-style="inkgold"] .topbar .top-row {
-    display: grid; grid-template-columns: minmax(150px, 1fr) auto minmax(240px, 1fr); align-items: center; gap: 18px;
-  }
-  :root[data-style="inkgold"] .topbar .identity { justify-self: start; }
-  :root[data-style="inkgold"] .topbar .primary { justify-self: center; gap: 3px; }
-  :root[data-style="inkgold"] .topbar .primary button { padding-inline: 10px; }
-  :root[data-style="inkgold"] .topbar .tools { justify-self: end; }
-}
+/* INKGOLD DISTINCT LAYOUT: Champagne-Gold Hairline Masthead (unified locked skeleton) + Golden-Ratio (1.618fr / 1fr) with RIGHT Vertical Plaque */
 @media (min-width: 1051px) {
   :root[data-style="inkgold"] .summary-pair {
     grid-template-columns: minmax(0, 1.618fr) minmax(290px, 1fr);
@@ -1157,17 +1067,8 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
 @media (hover: hover) {
   :root[data-style="botanical"] .inst-card:hover { border-color: var(--bot-line); box-shadow: 0 8px 24px rgba(45,106,79,.12); }
 }
-/* BOTANICAL DISTINCT LAYOUT: Two-Tier Kyoto Editorial Magazine Header + Organic Leaf-Corner Asymmetric Detached Cards */
+/* BOTANICAL DISTINCT LAYOUT: Kyoto Jade Frosted Topbar (unified locked skeleton) + Organic Leaf-Corner Asymmetric Detached Cards */
 @media (min-width: 1051px) {
-  :root[data-style="botanical"] .topbar .top-row {
-    flex-wrap: wrap; padding-block: 10px 8px; row-gap: 8px;
-  }
-  :root[data-style="botanical"] .topbar .identity { order: 1; }
-  :root[data-style="botanical"] .topbar .tools { order: 2; margin-left: auto; }
-  :root[data-style="botanical"] .topbar .primary {
-    order: 3; flex: 1 0 100%; justify-content: center;
-    padding-top: 8px; border-top: 1px dashed var(--rule); gap: 10px;
-  }
   :root[data-style="botanical"] .summary-pair {
     grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr);
     grid-template-areas: "hero graph" "numbers numbers"; gap: 16px;
@@ -1241,7 +1142,7 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
 @media (hover: hover) {
   :root[data-style="oceanic"] .inst-card:hover { border-color: var(--oc-ring); box-shadow: 0 8px 26px rgba(14,165,233,.16); }
 }
-/* OCEANIC DISTINCT LAYOUT: Hero + 2x2 Buoy KPI Cluster Top, FULL-WIDTH Panoramic Sonar Trend Chart Below + Compact 96px Left Icon-Rail (>=1200px) */
+/* OCEANIC DISTINCT LAYOUT: Hero + 2x2 Buoy KPI Cluster Top, FULL-WIDTH Panoramic Sonar Trend Chart Below (unified locked topbar) */
 @media (min-width: 1051px) {
   :root[data-style="oceanic"] .summary-pair {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.15fr);
@@ -1258,46 +1159,6 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
   :root[data-style="oceanic"] .summary-pair .snapshot .cost-pair { grid-column: 1 / -1; }
   :root[data-style="oceanic"] .summary-pair .trend { min-height: 220px; }
   :root[data-style="oceanic"] .summary-pair .trend .chart-stage { min-height: 165px; }
-}
-@media (min-width: 1200px) {
-  :root[data-style="oceanic"] .app-root {
-    display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: start;
-  }
-  :root[data-style="oceanic"] .topbar {
-    grid-column: 1; position: sticky; top: 0; height: 100dvh; border-bottom: 0;
-    border-right: 1px solid var(--border); overflow: visible; z-index: 60;
-  }
-  :root[data-style="oceanic"] .topbar .top-row {
-    width: 100%; height: 100%; flex-direction: column; align-items: center; justify-content: flex-start;
-    padding: 14px 6px 12px; gap: 10px;
-  }
-  :root[data-style="oceanic"] .topbar .identity { flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid var(--rule); width: 100%; }
-  :root[data-style="oceanic"] .topbar .identity > span { width: 100%; text-align: center; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  :root[data-style="oceanic"] .topbar .primary { flex-direction: column; align-items: stretch; width: 100%; gap: 4px; }
-  :root[data-style="oceanic"] .topbar .primary button {
-    flex-direction: column; justify-content: center; gap: 2px; height: 50px; padding: 4px 2px;
-    font-size: 11px; border-radius: 14px;
-  }
-  :root[data-style="oceanic"] .topbar .tools {
-    margin-top: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
-    padding-top: 10px; border-top: 1px solid var(--rule); width: 100%; position: relative;
-  }
-  :root[data-style="oceanic"] .topbar .tools .mask-switch {
-    order: -2; grid-column: 1 / -1; width: 100%; min-width: 0; font-size: 11px; padding: 0 4px; gap: 0; height: 30px; justify-content: center;
-  }
-  :root[data-style="oceanic"] .topbar .tools .mask-switch .sticker { display: none; }
-  :root[data-style="oceanic"] .topbar .tools .style-switcher-wrap { order: -1; grid-column: 1 / -1; position: static; width: 100%; }
-  :root[data-style="oceanic"] .topbar .tools .style-trigger-label,
-  :root[data-style="oceanic"] .topbar .tools .style-trigger-caret { display: none; }
-  :root[data-style="oceanic"] .topbar .tools .tool {
-    width: 100%; height: 34px; min-width: 0; padding: 0; justify-content: center;
-  }
-  :root[data-style="oceanic"] .style-popover {
-    top: auto; bottom: 0; left: calc(100% + 14px); right: auto; transform-origin: bottom left;
-  }
-  :root[data-style="oceanic"] .deck-stage {
-    grid-column: 2; width: min(1320px, calc(100% - 36px)); max-width: 100%; min-width: 0; margin-inline: auto;
-  }
 }
 
 /* ==========================================================================
@@ -2337,4 +2198,131 @@ body:has(#app.no-motion) canvas.theme-fx-canvas { display: none !important; }
   color: #09090b;
   border-color: #fafafa;
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+/* ==========================================================================
+   UNIFIED PIXEL-LOCKED TOPBAR SKELETON (ALL 12 THEMES × ALL 6 TABS)
+   Authoritative final cascade block: guarantees 0px shift on Logo, Nav, and
+   Tools across every tab & theme switch while preserving per-theme aesthetics.
+   ========================================================================== */
+@media (min-width: 791px) {
+  :is(:root, :root[data-style]) .app-root > .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    width: 100%;
+    margin: 0;
+    border-radius: 0;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar:has(.style-popover) { z-index: 85; }
+  :is(:root, :root[data-style]) .app-root > .topbar .top-row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 64px;
+    height: 64px;
+    gap: clamp(14px, 2vw, 28px);
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .identity {
+    flex: 0 0 auto;
+    min-width: 156px;
+    gap: 10px;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .identity img {
+    width: 38px;
+    height: 38px;
+    flex: none;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .identity > span {
+    width: 108px;
+    max-width: 108px;
+    text-align: left;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .primary {
+    flex: 0 0 auto;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    gap: clamp(3px, 0.45vw, 8px);
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .primary button {
+    height: 38px;
+    min-height: 38px;
+    padding: 0 11px;
+    gap: 6px;
+    font-size: 13.5px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .primary button .nav-art {
+    width: 22px;
+    height: 22px;
+    flex: none;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools {
+    margin-left: auto;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools .mask-switch {
+    width: 110px;
+    min-width: 110px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 10px;
+    margin: 0;
+    gap: 5px;
+    font-size: 13px;
+    justify-content: center;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools .mask-switch .sticker,
+  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool .sticker {
+    width: 20px;
+    height: 20px;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool:not(.style-trigger) {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool.style-trigger {
+    min-width: 96px;
+    height: 36px;
+    padding: 0 10px;
+    justify-content: space-between;
+  }
+}
+@media (min-width: 1001px) {
+  :root[data-style="minimal"] .app-root > .topbar .primary button {
+    height: 64px;
+    min-height: 64px;
+  }
+}
+@media (min-width: 1051px) {
+  .wrap { width: min(1320px, 94%); }
+}
+@media (min-width: 791px) and (max-width: 1180px) {
+  :is(:root, :root[data-style]) .app-root > .topbar .top-row { gap: 10px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .identity { min-width: 130px; gap: 7px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .identity img { width: 34px; height: 34px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .identity > span { width: 88px; max-width: 88px; font-size: 15px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .primary { gap: 2px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .primary button { padding: 0 8px; gap: 4px; font-size: 13px; height: 36px; min-height: 36px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .primary button .nav-art { width: 19px; height: 19px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools { gap: 4px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools .mask-switch { width: 98px; min-width: 98px; padding: 0 7px; font-size: 12px; height: 34px; min-height: 34px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool:not(.style-trigger) { width: 34px; min-width: 34px; height: 34px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool.style-trigger { min-width: 88px; height: 34px; padding: 0 8px; }
+}
+@media (min-width: 791px) and (max-width: 1000px) {
+  :is(:root, :root[data-style]) .app-root > .topbar .identity { min-width: 110px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .identity > span { width: 70px; max-width: 70px; font-size: 14px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .primary button { flex-direction: column; justify-content: center; gap: 2px; height: 48px; min-height: 48px; padding: 0 7px; font-size: 11.5px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .primary button .nav-art { width: 18px; height: 18px; }
+  :is(:root, :root[data-style]) .app-root > .topbar .tools .tool.style-trigger { min-width: 34px; width: 34px; padding: 0; justify-content: center; }
 }

@@ -48,8 +48,10 @@ test('all 12 themes have local metadata-clean compressed assets and distinct pal
   }
   assert.ok(themesCss.includes('[data-style="shadcn"][data-theme="dark"]'), 'missing dark-mode CSS rules for [data-style="shadcn"]');
   assert.doesNotMatch(themesCss, /minmax\([^)]*auto\)/, 'themes.css must use deterministic fixed tracks instead of minmax(..., auto)');
-  assert.ok(themesCss.includes(':root[data-style="tech"] .account-book .book-row'), 'tech theme must scope compact book-row tracks for its 220px sidebar');
-  assert.ok(themesCss.includes(':root[data-style="tech"] .screen-instances .fleet-grid'), 'tech theme must scope compact fleet-grid tracks for its 220px sidebar');
+  assert.ok(themesCss.includes('UNIFIED PIXEL-LOCKED TOPBAR SKELETON'), 'themes.css must enforce unified pixel-locked topbar skeleton across all 12 themes');
+  assert.doesNotMatch(themesCss, /grid-template-columns:\s*(?:220|96)px\s+minmax/, 'tech/oceanic must not teleport topbar into left vertical sidebar');
+  assert.doesNotMatch(themesCss, /:root\[data-style="botanical"\]\s+\.topbar\s+\.primary\s*\{[^}]*order:\s*3/, 'botanical must not break topbar into 2 tiers');
+  assert.doesNotMatch(themesCss, /:root\[data-style="inkgold"\]\s+\.topbar\s+\.top-row/, 'inkgold must not shift primary nav right with 3-track grid');
 });
 
 test('all 11 custom themes render completely distinct non-Umaru vector icon sets', () => {

@@ -136,6 +136,44 @@ func TestSimulateBudgetRotationDryRun(t *testing.T) {
 	}
 }
 
+func TestSimulateBudgetRotationUsesSingleNodeMedianBurnNotSum(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w := Worker{Store: st}
+	// Mid-month (Dec 19): 3 international accounts each ran concurrently at ~$0.02/day ($0.36 each).
+	// Prior buggy code summed $1.08 / 19 = $0.0568/day (3x overcount) and predicted only ~3 days / 1 day per leg.
+	// Single-node median burn should be ~$0.0195/day; full-month 3×$0.42=$1.26 covers >60 days!
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, app.BeijingLocation)
+	cycle := now.Format("2006-01")
+
+	m1 := app.Account{ID: 1, AccessKeyID: "AK1", SiteType: "international", InstanceID: "i-1", Remark: "Acc1"}
+	m2 := app.Account{ID: 2, AccessKeyID: "AK2", SiteType: "international", InstanceID: "i-2", Remark: "Acc2"}
+	m3 := app.Account{ID: 3, AccessKeyID: "AK3", SiteType: "international", InstanceID: "i-3", Remark: "Acc3"}
+	_ = st.SetSharedBillingCache(app.BillingScopeKey("AK1", "international"), "bill_overview", cycle, map[string]any{"monthly_cost": 0.36, "currency": "USD"})
+	_ = st.SetSharedBillingCache(app.BillingScopeKey("AK2", "international"), "bill_overview", cycle, map[string]any{"monthly_cost": 0.36, "currency": "USD"})
+	_ = st.SetSharedBillingCache(app.BillingScopeKey("AK3", "international"), "bill_overview", cycle, map[string]any{"monthly_cost": 1.80, "currency": "USD"}) // outlier prior spend
+
+	rg := app.RotationGroup{
+		ID:   2,
+		Name: "3-Node USD Relay",
+		Mode: "budget",
+		Plan: app.RotationPlan{BudgetLimit: 0.42, BudgetCurrency: "USD"},
+	}
+	res := w.SimulateBudgetRotation(t.Context(), rg, []app.Account{m1, m2, m3}, now)
+	if res == nil || len(res.Steps) != 3 {
+		t.Fatalf("expected 3 relay steps, got %+v", res)
+	}
+	if res.EstimatedDailyBurn > 0.03 {
+		t.Fatalf("expected median single-node daily burn (~0.0195), got inflated %.4f (must not sum 3 accounts or let outlier blow up estimate)", res.EstimatedDailyBurn)
+	}
+	if res.FullMonthDays < 30 {
+		t.Fatalf("expected FullMonthDays >= 30 for next-month full budget, got %.1f (%s)", res.FullMonthDays, res.Summary)
+	}
+}
+
 func TestReconcileSGTempRulesAutoRevokesExpired(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {

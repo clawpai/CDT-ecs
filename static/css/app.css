@@ -14,6 +14,7 @@
 }
 *{box-sizing:border-box}
 [v-cloak],.mobile-dock{display:none}
+html{scrollbar-gutter:stable}
 body,h1,h2,h3,p{margin:0}
 body{background:var(--bg);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
 button,input,select,textarea{font:inherit;color:inherit;max-width:100%;min-width:0}
@@ -864,6 +865,33 @@ button.acct-pill:hover{border-color:color-mix(in srgb,var(--accent) 52%,var(--bo
  .overview .fleet-row .inst-sub-meta{margin-top:2px;gap:3px}
  .overview .fleet-row .acct-pill{max-width:128px;font-size:10px;padding:1px 5px}
  .overview .fleet-row .user-tag,.overview .fleet-row .note-badge{font-size:9.5px;padding:0 4px}
+}
+
+/* Zero-flash boot, calm auth reveal & layout-locked slots */
+.tool-slot-hidden,.slot-hidden{opacity:0;visibility:hidden;pointer-events:none}
+.settings-save-btn{min-width:108px;flex:0 0 auto}
+.boot-quiet{min-height:100dvh;display:flex;align-items:center;justify-content:center;background:var(--bg)}
+.boot-quiet-dot{width:28px;height:28px;border-radius:50%;border:2.5px solid var(--border);border-top-color:var(--accent);opacity:0;animation:bootDotReveal 220ms ease 260ms forwards,spin .85s linear 260ms infinite}
+@keyframes bootDotReveal{to{opacity:.9}}
+.boot-error-stage{min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:var(--bg)}
+.boot-error-card{width:min(380px,100%);padding:30px 28px;text-align:center}
+.boot-skeleton-stack{display:flex;flex-direction:column;gap:14px}
+.boot-skeleton-pair{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:14px}
+.boot-skeleton-card{position:relative;overflow:hidden;background:var(--panel);border:1px solid var(--border)}
+.boot-skeleton-card.lg{min-height:212px}
+.boot-skeleton-card.md{min-height:168px}
+.boot-skeleton-card::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,color-mix(in srgb,var(--sub) 75%,transparent),transparent);transform:translate3d(-100%,0,0);animation:bootShimmer 1.35s ease-in-out infinite}
+@keyframes bootShimmer{to{transform:translate3d(100%,0,0)}}
+.auth-stage{animation:authCalmIn 180ms cubic-bezier(0.23,1,0.32,1) both}
+@keyframes authCalmIn{from{opacity:0}to{opacity:1}}
+@media(max-width:790px){
+ .tool-slot-hidden{display:none}
+ .boot-skeleton-pair{grid-template-columns:1fr}
+ .boot-skeleton-card.lg{min-height:160px}
+}
+@media(prefers-reduced-motion:reduce){
+ .boot-quiet-dot,.boot-skeleton-card::after,.auth-stage{animation:none!important}
+ .boot-quiet-dot{opacity:.8}
 }
 
 

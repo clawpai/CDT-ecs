@@ -7,9 +7,10 @@
   <link id="app-favicon-ico" rel="icon" href="/favicon.ico" sizes="any">
   <link id="app-favicon" rel="icon" type="image/webp" href="static/img/umaru-avatar.webp">
   <link id="app-touch-icon" rel="apple-touch-icon" href="static/img/umaru-avatar.webp">
-  <link rel="stylesheet" href="static/css/app.css?v=__ASSET_VERSION__-cost7">
+  <script src="static/js/boot-init.js?v=__ASSET_VERSION__"></script>
+  <link rel="stylesheet" href="static/css/app.css?v=__ASSET_VERSION__-cost8">
   <link rel="stylesheet" href="static/css/layout.css?v=__ASSET_VERSION__">
-  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes11">
+  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes12">
 </head>
 <body>
 <div id="app" v-cloak :class="{'no-motion':!allowMotion}">
@@ -23,16 +24,24 @@
     </div>
   </div>
 
-  <div v-if="booting" class="auth-stage">
-    <div class="bento-card" style="padding:36px 44px;text-align:center">
-      <div class="brand-orb" style="width:58px;height:58px;margin:0 auto 14px">
+  <div v-if="bootError" class="boot-error-stage">
+    <div class="bento-card boot-error-card">
+      <div class="brand-orb" style="width:52px;height:52px;margin:0 auto 12px">
         <img :src="displayedLogo" alt="">
       </div>
-      <div class="fw-700" style="font-size:15px">正在加载控制台…</div>
+      <div class="fw-700" style="font-size:16px">暂时无法连接到控制台服务</div>
+      <p class="text-sm text-muted" style="margin:6px 0 18px">{{ bootError }}</p>
+      <button type="button" class="btn btn-primary" :disabled="booting" @click="runBootCheck">
+        <sticker name="sync"></sticker>{{ booting ? '正在重连...' : '立即重试' }}
+      </button>
     </div>
   </div>
 
-  <div v-else-if="!initialized || !loggedIn" class="auth-stage">
+  <div v-else-if="booting && !hadAuthHint" class="boot-quiet" aria-live="polite">
+    <div class="boot-quiet-dot" aria-label="正在加载"></div>
+  </div>
+
+  <div v-else-if="!booting && (!initialized || !loggedIn)" class="auth-stage">
     <div class="auth-showcase">
       <div class="login-logo"><img :src="displayedLogo" alt=""><strong>{{showBrand}}</strong></div>
 
@@ -110,10 +119,10 @@
           </button>
         </nav>
         <div class="tools">
+          <button v-if="instances.length || booting" class="tool safe-export" :class="{'tool-slot-hidden': booting || activeTab!=='dashboard'}" :tabindex="!booting && activeTab==='dashboard' ? 0 : -1" :aria-hidden="booting || activeTab!=='dashboard' ? 'true' : null" aria-label="导出脱敏图片" title="导出脱敏图片" @click="savePNG(false)"><sticker name="download"></sticker></button>
           <button class="mask-switch" :aria-pressed="privacy" @click="togglePrivacy">
             <sticker :name="privacy?'reveal':'privacy'"></sticker>{{privacy?'取消打码':'一键打码'}}
           </button>
-          <button v-if="activeTab==='dashboard' && instances.length" class="tool safe-export" aria-label="导出脱敏图片" title="导出脱敏图片" @click="savePNG(false)"><sticker name="download"></sticker></button>
           <button class="tool" @click="openPalette" aria-label="快捷搜索" :title="'快捷搜索 '+shortcutKey"><sticker name="search"></sticker></button>
           <div class="style-switcher-wrap" data-share-safe>
             <button type="button" class="tool style-trigger" data-share-safe aria-label="切换界面风格" aria-haspopup="dialog" :aria-expanded="styleMenuOpen" :title="'界面风格 · ' + currentThemeMeta.name" @click.stop="styleMenuOpen = !styleMenuOpen">
@@ -157,6 +166,16 @@
       </div>
     </header>
     <main class="wrap deck-stage" :class="['screen-'+activeTab,{overview:activeTab==='dashboard'}]">
+      <template v-if="booting || (!initialDataLoaded && !config.Accounts.length && !instances.length && !readError)">
+        <div class="boot-skeleton-stack" aria-busy="true" aria-label="正在加载控制台数据">
+          <div class="boot-skeleton-pair">
+            <div class="bento-card boot-skeleton-card lg"></div>
+            <div class="bento-card boot-skeleton-card lg"></div>
+          </div>
+          <div class="bento-card boot-skeleton-card md"></div>
+        </div>
+      </template>
+      <template v-else>
       <div v-if="activeTab!=='dashboard'" class="page-heading">
         <div>
           <h1><sticker :name="activeTab"></sticker>{{pageTitle}}</h1>
@@ -175,7 +194,7 @@
       <div v-if="readError" role="alert" class="notice notice-cutoff"><span class="read-failure">{{privacy?'更新失败，当前数据可能过期':readError}}</span><button class="btn" data-share-safe @click="reloadView"><sticker name="sync"></sticker>重新加载</button></div>
       <div class="notice notice-warn" v-if="config.dry_run">自动控制模拟中 · 自动保护暂停，手动操作仍生效</div>
       <template v-if="activeTab==='dashboard'">
-        <section v-if="!config.Accounts.length && !instances.length && !readError" class="bento-card empty-box welcome">
+        <section v-if="initialDataLoaded && !config.Accounts.length && !instances.length && !readError" class="bento-card empty-box welcome">
           <h2>连接第一个阿里云账号</h2><p>添加账号后就可以查看每台实例的出站流量。</p>
           <button class="btn btn-primary" @click="activeTab='accounts';openAccountModal()" ><sticker name="add"></sticker>添加账号</button>
         </section>
@@ -1185,7 +1204,7 @@
             <button class="settings-pill" :class="{ active: settingsSubTab === 'security' }" @click="settingsSubTab = 'security'"><sticker name="security"></sticker>安全与会话</button>
             <button class="settings-pill" :class="{ active: settingsSubTab === 'brand' }" @click="settingsSubTab = 'brand'"><sticker name="brand"></sticker>外观与备份</button>
           </div>
-          <button v-if="settingsSubTab !== 'apikeys'" class="btn btn-primary btn-sm" :disabled="savingSettings || !settingsDirty" @click="saveSystemSettings"><sticker name="save"></sticker>
+          <button class="btn btn-primary btn-sm settings-save-btn" :class="{ 'slot-hidden': settingsSubTab === 'apikeys' }" :tabindex="settingsSubTab === 'apikeys' ? -1 : 0" :aria-hidden="settingsSubTab === 'apikeys' ? 'true' : null" :disabled="savingSettings || !settingsDirty || settingsSubTab === 'apikeys'" @click="saveSystemSettings"><sticker name="save"></sticker>
             {{ savingSettings ? '保存中...' : (settingsDirty ? '保存更改' : '已保存') }}
           </button>
         </div>
@@ -1819,6 +1838,7 @@ docker compose pull && docker compose up -d</div>
             </div>
           </div>
         </div>
+      </template>
       </template>
 
     </main>
@@ -3620,6 +3640,6 @@ docker compose pull && docker compose up -d</div>
 <script src="static/js/insights.js?v=__ASSET_VERSION__-insights1"></script>
 <script src="static/js/themes.js?v=__ASSET_VERSION__-themes7"></script>
 <script src="static/js/stickers.js?v=__ASSET_VERSION__-themes7"></script>
-<script src="static/js/app.js?v=__ASSET_VERSION__-themes7"></script>
+<script src="static/js/app.js?v=__ASSET_VERSION__-themes8"></script>
 </body>
 </html>

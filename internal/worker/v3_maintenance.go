@@ -510,6 +510,8 @@ type BudgetSimulationResult struct {
 	EstimatedDailyBurn float64                `json:"estimatedDailyBurn"`
 	TotalRemaining     float64                `json:"totalRemainingBudget"`
 	TotalProjectedDays float64                `json:"totalProjectedDays"`
+	FullMonthBudget    float64                `json:"fullMonthBudget"`
+	FullMonthDays      float64                `json:"fullMonthProjectedDays"`
 	CoversFullMonth    bool                   `json:"coversFullMonth"`
 	Summary            string                 `json:"summary"`
 	Steps              []BudgetSimulationStep `json:"steps"`
@@ -537,14 +539,20 @@ func (w *Worker) SimulateBudgetRotation(ctx context.Context, rg app.RotationGrou
 	snaps := w.collectBudgetSnapshots(ctx, rg, members, members, now, false)
 
 	// Deduplicate by parent account identity so shared accounts aren't double counted.
-	var totalSpent, totalRem float64
+	var totalRem float64
 	seenOwner := map[string]bool{}
+	usdRate := numberValue(w.Store.GetSetting("usd_rate", "6.7088"))
+	if usdRate < 1 || usdRate > 20 {
+		usdRate = 7.0
+	}
 	type leg struct {
-		acc app.Account
-		cur float64
-		rem float64
+		acc       app.Account
+		cur       float64
+		rem       float64
+		dailyBurn float64
 	}
 	legs := make([]leg, 0, len(members))
+	burnSamples := make([]float64, 0, len(members))
 	for _, m := range members {
 		sn := snaps[m.ID]
 		idKey := app.AccountBillingIdentity(w.Store.Owner(m.AccessKeyID), m.AccessKeyID, m.SiteType)
@@ -555,12 +563,31 @@ func (w *Worker) SimulateBudgetRotation(ctx context.Context, rg app.RotationGrou
 		rem := max(0, limit-curCost)
 		if !seenOwner[idKey] {
 			seenOwner[idKey] = true
-			totalSpent += curCost
 			totalRem += rem
-			legs = append(legs, leg{acc: m, cur: curCost, rem: rem})
+			acctBurn := 0.0
+			if sn.dailyBurn > 0 {
+				acctBurn = ConvertCurrency(sn.dailyBurn, sn.currency, currency, usdRate)
+			} else if curCost > 0 {
+				acctBurn = curCost / float64(daysElapsed)
+			}
+			if acctBurn > 0.001 {
+				burnSamples = append(burnSamples, acctBurn)
+			}
+			legs = append(legs, leg{acc: m, cur: curCost, rem: rem, dailyBurn: acctBurn})
 		}
 	}
-	dailyBurn := totalSpent / float64(daysElapsed)
+	// Rotation keeps only ONE node active at a time: estimate single-node burn using the median
+	// across participating accounts instead of summing all accounts' pre-rotation concurrent spend.
+	dailyBurn := 0.0
+	if len(burnSamples) > 0 {
+		sort.Float64s(burnSamples)
+		mid := len(burnSamples) / 2
+		if len(burnSamples)%2 == 1 {
+			dailyBurn = burnSamples[mid]
+		} else {
+			dailyBurn = (burnSamples[mid-1] + burnSamples[mid]) / 2
+		}
+	}
 	if dailyBurn <= 0.001 {
 		// Sensible baseline daily burn when account is brand new on day 1.
 		if currency == "CNY" {
@@ -570,6 +597,8 @@ func (w *Worker) SimulateBudgetRotation(ctx context.Context, rg app.RotationGrou
 		}
 	}
 	totalDays := totalRem / dailyBurn
+	fullMonthCap := float64(len(legs)) * limit
+	fullMonthDays := fullMonthCap / dailyBurn
 	covers := totalDays >= float64(daysLeft)
 
 	steps := make([]BudgetSimulationStep, 0, len(legs))
@@ -598,11 +627,13 @@ func (w *Worker) SimulateBudgetRotation(ctx context.Context, rg app.RotationGrou
 			cursorDay = daysInMonth
 		}
 	}
-	summary := fmt.Sprintf("按当前日均消耗约 %.4f %s 推演，总剩余预算 %.4f %s 预计可覆盖 %.1f 天（距月底还剩 %d 天）", dailyBurn, currency, totalRem, currency, totalDays, daysLeft)
+	summary := fmt.Sprintf("按单机估算日耗约 %.4f %s/天推演，本月总剩余预算 %.4f %s 预计可覆盖 %.1f 天（距月底还剩 %d 天）", dailyBurn, currency, totalRem, currency, totalDays, daysLeft)
 	if covers {
 		summary += "，预算充足可平稳撑至月底。"
+	} else if fullMonthDays >= float64(daysInMonth) {
+		summary += fmt.Sprintf("，本月前期已有消费导致当前余量不足；次月 1 日账单清零后，%d 个独立账号满额 %.2f %s 理论可覆盖 %.1f 天（可撑满整月）。", len(legs), fullMonthCap, currency, fullMonthDays)
 	} else {
-		summary += "，预计月底前将触及全员红线，建议增加接力账号或提高单号预算。"
+		summary += fmt.Sprintf("，且即使次月 1 日满额（%.2f %s）理论也仅约 %.1f 天：请核查是否开启 StopCharging 节省停机、云盘规格/闲置 EIP 扣费，或增加接力账号与定时停机窗口。", fullMonthCap, currency, fullMonthDays)
 	}
 	return &BudgetSimulationResult{
 		Currency:           currency,
@@ -610,6 +641,8 @@ func (w *Worker) SimulateBudgetRotation(ctx context.Context, rg app.RotationGrou
 		EstimatedDailyBurn: math.Round(dailyBurn*10000) / 10000,
 		TotalRemaining:     math.Round(totalRem*10000) / 10000,
 		TotalProjectedDays: math.Round(totalDays*10) / 10,
+		FullMonthBudget:    math.Round(fullMonthCap*10000) / 10000,
+		FullMonthDays:      math.Round(fullMonthDays*10) / 10,
 		CoversFullMonth:    covers,
 		Summary:            summary,
 		Steps:              steps,
