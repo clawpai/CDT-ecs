@@ -30,6 +30,8 @@
         return { text: dark ? '#97bad6' : '#3a5c74', ink: dark ? '#e8f7ff' : '#08263a', grid: dark ? 'rgba(34,211,238,0.14)' : 'rgba(3,105,161,0.13)', tooltipBg: dark ? '#081829' : '#f8fcff', line: grad(dark ? [{ offset: 0, color: '#0284c7' }, { offset: 0.58, color: '#22d3ee' }, { offset: 1, color: '#fb7185' }] : [{ offset: 0, color: '#0369a1' }, { offset: 0.65, color: '#0891b2' }, { offset: 1, color: '#e11d48' }]), point: '#fb7185', fillTop: dark ? 'rgba(34,211,238,0.28)' : 'rgba(14,165,233,0.17)', fillBottom: 'transparent', smooth: 0.36, width: 2.6, symbol: 'diamond', symbolSize: 6, splitType: 'dashed', shadowBlur: dark ? 10 : 0, shadowColor: 'rgba(34,211,238,0.4)' };
       case 'sakura':
         return { text: dark ? '#c9adc2' : '#624655', ink: dark ? '#fdf0f5' : '#2b1b24', grid: dark ? 'rgba(244,114,182,0.15)' : 'rgba(214,69,113,0.13)', tooltipBg: dark ? '#1d1321' : '#fffafc', line: grad(dark ? [{ offset: 0, color: '#f472b6' }, { offset: 0.65, color: '#e6b86a' }, { offset: 1, color: '#c084fc' }] : [{ offset: 0, color: '#a8244f' }, { offset: 0.6, color: '#d64571' }, { offset: 1, color: '#c99434' }]), point: dark ? '#e6b86a' : '#c99434', fillTop: dark ? 'rgba(244,114,182,0.27)' : 'rgba(214,69,113,0.15)', fillBottom: 'transparent', smooth: 0.34, width: 2.5, symbol: 'circle', symbolSize: 6, splitType: 'dashed', shadowBlur: 0 };
+      case 'shadcn':
+        return { text: dark ? '#a1a1aa' : '#71717a', ink: dark ? '#fafafa' : '#09090b', grid: dark ? '#27272a' : '#e4e4e7', tooltipBg: dark ? '#09090b' : '#ffffff', line: dark ? '#fafafa' : '#18181b', point: dark ? '#fafafa' : '#18181b', pointer: dark ? '#71717a' : '#a1a1aa', fillTop: dark ? 'rgba(250,250,250,0.14)' : 'rgba(24,24,27,0.09)', fillBottom: 'transparent', colors: dark ? ['#fafafa', '#a1a1aa', '#10b981', '#f59e0b', '#3b82f6'] : ['#18181b', '#71717a', '#059669', '#d97706', '#2563eb'], smooth: 0.22, width: 2, symbol: 'circle', symbolSize: 5, splitType: 'dashed', shadowBlur: 0 };
       default:
         return { text: dark ? '#c4c7e4' : '#766261', ink: dark ? '#fff5ee' : '#362a30', grid: dark ? '#3b3e5b' : '#eee5dd', tooltipBg: dark ? '#282a46' : '#fffdf9', line: dark ? '#ffb278' : '#e26f32', point: dark ? '#ffb278' : '#e26f32', fillTop: dark ? '#ffac6f54' : '#ffb07764', fillBottom: 'transparent', smooth: 0.16, width: 2.8, symbol: 'circle', symbolSize: 6, splitType: 'dashed', shadowBlur: 0 };
     }
@@ -67,18 +69,19 @@
       : { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: c.fillTop }, { offset: 1, color: c.fillBottom }] };
 
     chart.setOption({
+      ...(c.colors ? { color: c.colors } : {}),
       animation: !root.matchMedia?.('(prefers-reduced-motion: reduce)').matches && !root.document?.querySelector('.no-motion'),
       animationDuration: 420,
       animationDurationUpdate: 280,
       animationEasing: 'cubicOut',
       grid: { left: 8, right: 14, top: 16, bottom: 5, containLabel: true },
-      xAxis: { type: 'category', data: labels, boundaryGap: false, axisLine: { show: resolved === 'minimal', lineStyle: { color: c.grid } }, axisTick: { show: false }, axisLabel: { color: c.text, fontSize: 11, hideOverlap: true, margin: 12 } },
+      xAxis: { type: 'category', data: labels, boundaryGap: false, axisLine: { show: resolved === 'minimal' || resolved === 'shadcn', lineStyle: { color: c.grid } }, axisTick: { show: false }, axisLabel: { color: c.text, fontSize: 11, hideOverlap: true, margin: 12 } },
       yAxis: { type: 'value', scale: true, splitNumber: 4, axisLabel: { color: c.text, fontSize: 11, formatter: '{value} GB' }, splitLine: { lineStyle: { color: c.grid, type: c.splitType } } },
       tooltip: {
         trigger: 'axis', confine: true, renderMode: 'richText',
-        backgroundColor: c.tooltipBg, borderColor: c.grid,
-        axisPointer: { type: 'line', lineStyle: { color: c.point, width: 1, opacity: 0.55, type: resolved === 'minimal' ? 'solid' : 'dashed' } },
-        textStyle: { color: c.ink, fontSize: 12 },
+        backgroundColor: c.tooltipBg, borderColor: c.grid, borderWidth: 1,
+        axisPointer: { type: 'line', lineStyle: { color: c.pointer || c.point, width: 1, opacity: 0.55, type: resolved === 'minimal' ? 'solid' : 'dashed' } },
+        textStyle: { color: c.ink, fontSize: 12, fontFamily: resolved === 'shadcn' ? 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' : undefined },
         valueFormatter: (v) => (v == null ? '—' : v + ' GB')
       },
       series: [{
