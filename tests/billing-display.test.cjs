@@ -12,14 +12,19 @@ for (const [value, expected] of [
     [0.01, '$0.01'], [0.010001, '$0.010001'], [0.0117, '$0.0117'],
     [0.013861, '$0.013861'], [0.016785, '$0.016785'], [0.025561, '$0.025561'],
     [0.01234567, '$0.012346'], [1.2, '$1.2'], [10, '$10'], [100, '$100'],
-    [-0.0117, '$-0.0117'], [-0.0000001, '$0'], [1e30, '$1e+30']
+    [-0.0117, '-$0.0117'], [-0.0000001, '$0'], [1e30, '$1e+30']
 ]) {
     test(`billing amount uses uniform precision for ${value}`, () => assert.equal(display.amount(value, 'USD'), expected));
 }
 
 test('billing amounts preserve currency and explicit precision compatibility', () => {
     assert.equal(display.amount(0.0117), '¥0.0117');
+    assert.equal(display.amount(-1.5, 'CNY'), '-¥1.5');
+    assert.equal(display.amount(-1.5, 'cny'), '-¥1.5');
+    assert.equal(display.amount(-1.25, ' usd '), '-$1.25');
+    assert.equal(display.amount(-0.0000001, 'USD', 2), '$0.00');
     assert.equal(display.amount(0.0117, 'EUR'), 'EUR 0.0117');
+    assert.equal(display.amount(-10, 'eur'), '-EUR 10');
     assert.equal(display.amount(0.01, 'USD', 6), '$0.010000');
     assert.equal(display.amount(10, 'USD', 0), '$10');
     for (const value of [NaN, Infinity, -Infinity, 'invalid']) assert.equal(display.amount(value, 'USD'), '--');

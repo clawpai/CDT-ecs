@@ -1,10 +1,8 @@
 <div align="center">
 
-<img src="image/hero-banner.jpg" alt="CDT-ECS Hero Banner" width="100%" />
+# CDT-ECS — Alibaba Cloud ECS · SWAS & CDT Smart Traffic Guard & Multi-Node Orchestrator
 
-# CDT-ECS — Alibaba Cloud ECS & CDT Smart Traffic Guard & Multi-Node Orchestrator
-
-**Tri-Source Guard (15s Probe + 6s Fast-Confirm) · Pre-Cutoff Auto-Throttle · Composite OR/AND & Budget Relay · Batch Bandwidth & Local Labeling · SG JIT & Home DDNS · Plan A GHCR Release Check · Unified Topbar & 12 Themes**
+**4-Tier Official Live FX · Dual-Stack IPv6 & AAAA DDNS · SWAS Unified Control · CDT Self-Check & Trap Audit · Scheduled Bandwidth & Daily Cost Guard · Interactive RAM Policy Generator · 12 Themes**
 
 <p>
   <a href="README.MD">🇨🇳 简体中文</a> &nbsp;|&nbsp;
@@ -15,12 +13,13 @@
 [![Docker Image](https://img.shields.io/badge/GHCR-ghcr.io%2Fclawpai%2Fcdt--ecs-0ea5e9?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs)
 [![Platform](https://img.shields.io/badge/Arch-linux%2Famd64%20%7C%20linux%2Farm64-10b981?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/clawpai/CDT-ecs/actions)
 [![Stack](https://img.shields.io/badge/Go%201.26%20%2B%20SQLite%20%2B%20Vue%203-f59e0b?style=for-the-badge&logo=go&logoColor=white)](#full-feature-matrix)
-[![Themes](https://img.shields.io/badge/Themes-12%20Studio%20Styles-ec4899?style=for-the-badge)](#5-unified-pixel-locked-topbar-12-distinct-themes-bespoke-privacy-mosaics--global-umaru-logo)
+[![Themes](https://img.shields.io/badge/Themes-12%20Studio%20Styles-ec4899?style=for-the-badge)](#7-unified-pixel-locked-topbar-12-distinct-themes-bespoke-privacy-mosaics--global-umaru-logo)
+[![Prometheus](https://img.shields.io/badge/Prometheus-%2Fmetrics-e6522c?style=for-the-badge&logo=prometheus&logoColor=white)](#4-costtraffic-guard-upgrades-telegram-inline-controls-batch-import-sanitized-diagnostics--prometheus-metrics)
 [![License](https://img.shields.io/badge/License-MIT-8b5cf6?style=for-the-badge)](LICENSE)
 
 <p>
   <a href="#live-screenshots--12-theme-studio">Screenshots</a> ·
-  <a href="#whats-new-in-v3">New Features</a> ·
+  <a href="#whats-new-in-v4">What's New (v4)</a> ·
   <a href="#full-feature-matrix">Features</a> ·
   <a href="#quick-deploy--upgrade">Quick Deploy</a> ·
   <a href="#alibaba-cloud-ram-least-privilege-policies">RAM Policies</a> ·
@@ -34,38 +33,49 @@
 ---
 
 > ### Overview
-> **CDT-ECS** is a **single-container, zero-external-dependency, self-hosted operations console** purpose-built for Alibaba Cloud Pay-As-You-Go / Spot ECS instances and Cloud Data Transfer (CDT) free/tiered traffic pools.
+> **CDT-ECS** is a **single-container, zero-external-dependency, self-hosted operations console** purpose-built for Alibaba Cloud Pay-As-You-Go / Spot **ECS**, **Simple Application Server (SWAS)**, and **Cloud Data Transfer (CDT)** free/tiered traffic pools.
 >
-> Powered by **pure static Go 1.26 (`CGO_ENABLED=0`) + embedded SQLite + Vue 3 + ECharts**, it runs with just tens of megabytes of RAM and stays **100% backward-compatible with existing SQLite volumes and legacy rotation configurations**. From protecting **China Mainland 20 GB (CNY, no round-down)** and **Non-Mainland / International 200 GB (USD)** free CDT pools to orchestrating multi-account International monthly budget relays, explicit multi-domain DNS bindings, 4-step lossless EIP swaps, and hidden cloud cost audits — everything runs inside one cohesive, multi-theme console.
+> Powered by **pure static Go 1.26 (`CGO_ENABLED=0`) + embedded SQLite + Vue 3 + ECharts**, it runs with just tens of megabytes of RAM and stays **100% backward-compatible with existing SQLite volumes and legacy rotation configurations**. From protecting **China Mainland 20 GB (CNY, no round-down)** and **Non-Mainland / International 200 GB (USD)** free CDT pools to 4-tier official live FX conversions, dual-stack IPv6 & `AAAA`/`BOTH` DDNS sync, SWAS monthly traffic-package auto-stop guards, ECS lifecycle OpenAPI extensions, multi-account International monthly budget relays, 4-step lossless EIP swaps, and hidden cost & traffic-trap audits — everything runs inside one cohesive, multi-theme console.
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h4>🛡️ Tri-Source Guard · Auto-Throttle &amp; Composite/Budget Relay</h4>
-      Combines <b>CDT Ledger + CMS Hybrid Windows + 15s Pure POSIX Probes + 6s Dual-Evidence Fast-Confirm</b>. Supports opt-in <b>pre-cutoff auto-bandwidth throttling</b> (default off, 85% → 50 Mbps), multi-account monthly budget relay (<code>RoundDownDiscount</code>), and <b>Composite OR/AND Rotation</b>.
+      <h4>💱 4-Tier Official Live FX · Dual-Stack IPv6 &amp; AAAA DDNS</h4>
+      Priority live FX chain (<b>CFETS → ECB → Frankfurter → ExchangeRate-API</b>) with site-wide <code>USD</code>/<code>CNY</code> codes &amp; live conversions; auto-discovers primary ENI <b>IPv6</b> with privacy masking and supports <b><code>A</code> / <code>AAAA</code> / <code>BOTH</code></b> across all 4 DNS providers plus dual-resolver DoH <code>AAAA</code> verification.
     </td>
     <td width="50%" valign="top">
-      <h4>✨ 5-Scenario Wizard · Local Labeling &amp; Batch Bandwidth</h4>
-      Zero-disruption 4-step wizard never overwrites legacy groups. Adds <b>local instance aliases, color dots, multi-tags, ops notes, global account pills, group-by-account view</b> (no cloud write permission needed, sync-safe), <b>batch bandwidth control (<code>modify_bandwidth</code>)</b>, batch tagging &amp; 1-click <code>ssh root@IP</code> copy.
+      <h4>🌐 CDT Activation Check · SWAS Unified Control &amp; Trap Audit</h4>
+      One-click <b>CDT status self-check/activation</b>, per-region GB traffic breakdown &amp; high-cost trap audit for <b>Non-CDT <code>PayByTraffic</code></b> and <b><code>PayByBandwidth</code></b> instances; adds unified <b>Alibaba Cloud SWAS</b> sub-view with monthly traffic-package auto-stop guard, power controls &amp; firewall rules.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h4>🔍 Cost Audit · Health Probes &amp; Plan A GHCR Release Check</h4>
-      One-click scan for idle EIPs, unattached disks, orphan snapshots &amp; <code>KeepCharging</code> stops; <b>TCP / HTTP / HTTPS</b> health probes with failover; plus <b>Plan A read-only GHCR release detection</b> (zero-privilege, no <code>docker.sock</code>) auto-detecting 7 deployment modes with lossless upgrade commands.
+      <h4>🛡️ Tri-Source Guard · Custom Reset Day · Cost &amp; Bandwidth Tiers</h4>
+      Combines <b>CDT Ledger + CMS Hybrid Windows + 15s POSIX Probes + 6s Fast-Confirm</b>; adds <b>custom traffic cycle reset day (1–28)</b>, <b>daily cost spike auto-throttle (5 Mbps) / <code>StopCharging</code> guard</b>, <b>time-of-day scheduled bandwidth tiers</b>, and Composite OR/AND &amp; Budget Relay rotation.
     </td>
     <td width="50%" valign="top">
-      <h4>🎨 Unified Pixel-Locked Topbar · 12 Themes &amp; Global Umaru Logo</h4>
-      Led by the default <b>Cozy Warm (Umaru)</b> theme, including the 12th <b>Shadcn UI</b> theme contributed by <a href="https://github.com/AiLi1337">@AiLi1337</a> (PR #2); unified pixel-locked topbar skeleton (0px shift across all 12 themes × 6 tabs), 24 light/dark modes, 11 bespoke SVG privacy mosaics &amp; 16 global Umaru avatars.
+      <h4>⚙️ ECS Lifecycle OpenAPIs · RAM Policy Generator &amp; Stock Radar</h4>
+      Supports Pay-As-You-Go <b>Spec Resize</b>, <b>Online/Offline Disk Resize</b>, <b>SSH KeyPairs</b> (one-time PEM never logged) &amp; <b>Custom Images / Cross-Region Copy</b>; built-in <b>modular RAM Policy JSON Generator</b>, 180-day AK age audit &amp; <b>Spot / Hot Stock &amp; Price Active Radar subscriptions</b>.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h4>🤖 TG Inline Controls · Batch Import · Diagnostics &amp; Prometheus</h4>
+      Telegram Bot adds interactive <b><code>/status</code> &amp; <code>/fx</code> inline keyboards</b> with two-step token-confirmed Stop / EIP Swap; adds <b>CSV/JSON batch account import</b>, <b>strictly allowlisted sanitized diagnostics export</b> &amp; Bearer-authenticated, anonymized <b>Prometheus <code>/metrics</code></b>.
+    </td>
+    <td width="50%" valign="top">
+      <h4>🎨 Unified Pixel-Locked Topbar · 12 Themes &amp; Plan A Release Check</h4>
+      Led by the default <b>Cozy Warm (Umaru)</b> theme, including the 12th <b>Shadcn UI</b> theme contributed by <a href="https://github.com/AiLi1337">@AiLi1337</a> (PR #2); 0px-shift pixel-locked topbar across 12 themes × 6 tabs, 11 bespoke SVG privacy mosaics, 16 Umaru avatars &amp; zero-privilege <b>Plan A GHCR release check</b>.
     </td>
   </tr>
 </table>
 
 > **Open-Source Lineage & Attribution (Fork Notice)**
-> - **Original Foundation**: Traces back to **[`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor)** (the pioneering Alibaba Cloud CDT traffic monitor & ECS automation console on NodeSeek) — created by **Qingning / 青柠** (NodeSeek `@qning` / GitHub [`@wang4386`](https://github.com/wang4386)), with contributors [`@xiamiyu123`](https://github.com/xiamiyu123), [`@260yinpan`](https://github.com/260yinpan), [`@GGBondHere`](https://github.com/GGBondHere), [`@imengying`](https://github.com/imengying), and [`@kfqkfy`](https://github.com/kfqkfy).
+> - **Original Foundation**: Traces back to **[`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor)** (the pioneering Alibaba Cloud CDT traffic monitor & ECS automation console on NodeSeek) — created by **Qingning / 青柠** (NodeSeek `@qning` / GitHub [`@wang4386`](https://github.com/wang4386)), with contributors [`@xiamiyu123`](https://github.com/xiamiyu123), [`@260yinpan`](https://github.com/260yinpan), [`@GGBondHere`](https://github.com/GGBondHere), [`@imengying`](https://github.com/imengying), and [`@kfqkfy`](https://github.com/kfqkfy). v4 also referenced its CDT traffic-guard concepts and IPv6 network interface discovery inspirations.
 > - **Direct Fork Branch**: Forked directly from **`main` of [`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller)** (evolved from `wang4386/CDT-Monitor`) — authored by [`@Kori1c`](https://github.com/Kori1c) and contributor [`@xixi-zhao`](https://github.com/xixi-zhao), preserving its single-binary Go + SQLite core, dual-source verification model, high-precision billing alignment, and one-click crystal-sand privacy masking.
 > - **Multi-Node Orchestration Integration**: Deeply integrates core innovations from **`main` of [`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management)** — authored by [`@BeacherZ`](https://github.com/BeacherZ) and contributor [`@PyGuy2`](https://github.com/PyGuy2) (4-step lossless EIP replacement with Shared Bandwidth Package re-enrollment, daily/monthly shift schedules with idle gap shutdown, single-node keep-alive windows, explicit multi-domain DNS bindings, pure POSIX probes, and standalone Bark notifications).
 > - **Community Theme Contribution**: Special thanks to [`@AiLi1337`](https://github.com/AiLi1337) for contributing the 12th **Shadcn UI (Neutral Zinc)** theme design via PR #2.
+> - **Official OpenAPI Contracts**: All v4 cloud capabilities were verified against **[Alibaba Cloud Official OpenAPI Explorer](https://next.api.aliyun.com/) & [`alibabacloud-go`](https://github.com/alibabacloud-go) SDKs** (`CDT 2021-08-13`, `SWAS-OPEN 2020-06-01`, `Ecs 2014-05-26`, `BssOpenApi 2017-12-14`, `Vpc 2016-04-28`, `Cms 2019-01-01`, `Ram 2015-05-01`, `Alidns 2015-01-09`) across both China and International sites.
 > - **Consolidation & Security Hardening**: [`@clawpai`](https://github.com/clawpai) (see the full [Upstream Credits & Open-Source Attributions](#upstream-credits--open-source-attributions) table below). Sincere gratitude to all three upstream creators (**青柠 `@wang4386`**, **`@Kori1c`**, **`@BeacherZ`**) and every community contributor. This project remains open-source under the [MIT License](LICENSE).
 
 ---
@@ -124,7 +134,7 @@
     </td>
     <td width="50%" align="center">
       <img src="image/14-orphan-resource-audit.webp" alt="Hidden Cloud Cost Audit & Guarded Cleanup" />
-      <br /><sub><b>Hidden Cloud Cost Audit</b> · Detects idle EIPs, unattached disks, orphan snapshots &amp; KeepCharging stops with monthly waste estimate</sub>
+      <br /><sub><b>Hidden Cloud Cost Audit</b> · Detects idle EIPs, unattached disks, orphan snapshots, KeepCharging stops &amp; Non-CDT / PayByBandwidth traps</sub>
     </td>
   </tr>
 </table>
@@ -150,7 +160,7 @@
     </td>
     <td width="50%" align="center">
       <img src="image/06-dns-bindings.png" alt="Explicit Multi-Domain DNS Bindings" />
-      <br /><sub><b>Explicit Multi-Domain DNS</b> · Bind multiple records to any node or group; never writes empty records during transitions</sub>
+      <br /><sub><b>Explicit Multi-Domain DNS</b> · Dual-stack A / AAAA / BOTH bindings &amp; DoH verification; never writes empty records during transitions</sub>
     </td>
   </tr>
 </table>
@@ -162,9 +172,42 @@
 
 ---
 
-## What's New in v3
+## What's New in v4
 
-### 1. Composite OR/AND Rotation (`composite`), Budget Relay (`budget`) & 4-Step Wizard
+### 1. 4-Tier Official Live FX Engine & Dual-Stack IPv6 / `AAAA` & `BOTH` DDNS Sync
+- **4-Tier Official Live FX Fallback Engine**: Fetches validated live `USD/CNY` rates in strict priority order: **① CFETS (China Foreign Exchange Trade System `ccpr.json`) → ② ECB (European Central Bank `eurofxref-daily.xml`) → ③ Frankfurter (ECB) → ④ ExchangeRate-API**, guarded by finite range validation (`1 < rate < 20`) and safe 5s HTTP timeouts. Seamlessly auto-upgrades untouched legacy default databases, supports manual rate lock (`fx_manual`), and provides **one-click FX refresh** in both the Web UI and Telegram `/fx`.
+- **Full-Site Currency Codes & Live RMB/USD Conversions**: Every monetary readout across dashboards, account balances, monthly bills, budget relay, live price quotes, and spot radar explicitly renders ISO currency codes (`USD` / `CNY`) alongside live dual-currency conversions, rate provenance, and quote date.
+- **Dual-Stack IPv6 Discovery & Privacy Masking**: Automatically passes `AdditionalAttributes.1=NETWORK_PRIMARY_ENI_IP` when reconciling ECS instances to extract primary ENI `Ipv6Sets`, displaying IPv6 addresses cleanly across instance views with full **Privacy Mask** protection (including copy-blocking when masked).
+- **`A` / `AAAA` / `BOTH` DDNS & Dual-Resolver DoH `AAAA` Verification**: All four DNS providers (**Cloudflare, Alibaba Cloud DNS, Tencent Cloud DNSPod, Huawei Cloud DNS**) support `A` (IPv4), `AAAA` (IPv6), and `BOTH` (automatically partitioning mixed public IPs to update both `A` and `AAAA` sets while preserving `TXT`/`CNAME` records). Built-in **AliDNS + Cloudflare DoH propagation verification** now verifies both `A` and `AAAA` records.
+
+### 2. CDT Activation Self-Check, Per-Region Breakdown, Trap Audit & SWAS Unified Control
+- **CDT Service Activation Self-Check & One-Click Enablement**: Queries `CDT 2021-08-13` `GetCdtServiceStatus` (plus best-effort `GetCdtCbServiceStatus` for cross-border CDT), caches results in SQLite (`cdt_status_cache`), and supports one-click account activation via `OpenCdtService` (strictly respecting Dry-Run mode).
+- **Per-Region & Per-Product CDT Traffic Breakdown**: Parses `ListCdtInternetTraffic` `TrafficDetails` and `ProductTrafficDetails` into a descending GiB breakdown by region (distinguishing China Mainland vs Overseas regions) so traffic spikes are isolated instantly.
+- **Non-CDT & `PayByBandwidth` High-Cost Traffic Trap Audit**: Integrated directly into the Hidden Cloud Cost Audit and Telegram `/orphans` as read-only diagnostic findings — flagging running `PayByTraffic` public instances on accounts where **CDT is not enabled** (incurring standard high traffic rates with no 200 GB / 20 GB free tier) and running **`PayByBandwidth` (≥ 5 Mbps)** fixed-bandwidth instances (excluded from CDT free pools with steep hourly bandwidth fees).
+- **Alibaba Cloud Simple Application Server (SWAS) Unified Sub-View**: Manage SWAS instances right alongside ECS with multi-region discovery (`ListRegions` / `ListInstances`), official monthly traffic-package telemetry (`ListInstancesTrafficPackages` in GiB: used / total / remaining / overflow / %), per-instance **Auto-Stop Guard** (zero extra API calls unless SWAS instances exist; 10-minute background sync when active; respects Dry-Run), power actions (`Start` / `Stop` / `Reboot`), and **SWAS Firewall Rule management** (`ListFirewallRules`, `CreateFirewallRule`, `DeleteFirewallRule`).
+
+### 3. ECS Lifecycle OpenAPI Extensions, Interactive RAM Policy Generator & Stock/Spot Radar
+- **ECS Lifecycle OpenAPI Extensions**:
+  - **Pay-As-You-Go Spec Resize (`ModifyInstanceSpec`)**: Upgrade/downgrade instance type and/or outbound bandwidth ceiling (`0–200 Mbps`) with idempotent `ClientToken`.
+  - **Online / Offline Disk Resize (`ResizeDisk`)**: Expand ECS system/data disks (`20–32768 GiB`) online or offline.
+  - **SSH KeyPair Management**: `DescribeKeyPairs`, `CreateKeyPair` (one-time downloadable PEM `PrivateKeyBody`, **never written to logs**), `ImportKeyPair`, `AttachKeyPair`, and `DetachKeyPair`.
+  - **Custom Images & Cross-Region Copy**: `DescribeImages`, `CreateImage`, `CopyImage` (cross-region image copy), and `DeleteImage`.
+- **Interactive RAM Minimum-Privilege JSON Generator & 180-Day AK Audit**:
+  - Generates formatted Alibaba Cloud RAM Policy JSON (`"Version": "1"`) from **9 modular feature toggles** (`readonly`, `control`, `billing`, `eip`, `create_ops`, `sg`, `swas`, `alidns`, `ram_audit`) with optional **Account UID & Region Resource Scoping** (`acs:<service>:<region>:<account-uid>:*` for regional namespaces `ecs`/`vpc`/`swas`, keeping global namespaces on `*`).
+  - Built-in `ram:ListAccessKeys` (`Ram 2015-05-01`) **AccessKey Age Security Audit** flags keys `≥ 180 days` old for proactive key rotation.
+- **Spot & Hot Stock/Price Active Radar Subscriptions**: Persistent `stock_watches` evaluated every 5 minutes (only when enabled watches exist) combining `DescribeAvailableResource` (`WithStock`/`Available`) and `DescribeSpotPriceHistory` (latest lowest hourly Spot price). Pushes proactive hit alerts with configurable cooldowns to Telegram, Bark, SMTP, and Webhook.
+
+### 4. Cost/Traffic Guard Upgrades, Telegram Inline Controls, Batch Import, Sanitized Diagnostics & Prometheus `/metrics`
+- **Cost & Traffic Guard Enhancements**:
+  - **Custom Traffic Cycle Reset Day (`1–28`, UTC+8)**: Supports standard calendar months (`1` → `YYYY-MM`) or custom billing reset days (`2–28` → `YYYY-MM-DD`, February-safe).
+  - **Daily Cost Spike Auto-Throttle / `StopCharging` Guard**: Independent `USD` / `CNY` daily spend caps plus 7-day average anomaly triggers with opt-in actions: `notify_only`, `throttle_5m` (caps running standalone instances to `5 Mbps` while preserving original bandwidth for 1-click/monthly restore), or `stop_charging` (auto-stops via `StopCharging` and pauses keep-alive), firing at most once per owner per day and respecting Dry-Run.
+  - **Time-of-Day Scheduled Bandwidth Tiers**: Per-instance off-peak/normal bandwidth schedules (e.g. night `10 Mbps` anti-flood / day `200 Mbps` normal; supports cross-midnight UTC+8 windows like `23:00–07:00`), skips Shared Bandwidth Packages, and **never raises bandwidth over an active emergency traffic/cost throttle**.
+- **Telegram Inline Keyboard Interactive Controls**: `/status` and `/fx` provide clickable inline keyboards with live refresh, plus **two-step time-limited single-use action-token confirmation** (bound to requesting `userID` + `chatID`, respecting Dry-Run) for Stop (`StopCharging`) and Lossless EIP Swap (retaining old IP for rollback/release).
+- **Multi-Account CSV / JSON Batch Import**: Bulk onboard Alibaba Cloud account groups via CSV text or JSON `items` array (`batch_import_accounts`) with strict row-level validation, optional overwrite mode, and placeholder-secret rejection.
+- **Strictly Sanitized Diagnostic Bundle Export**: Exports `ecs-controller-diagnostics.json` (`ecs-controller-diagnostics/v1`) from a strict metadata allowlist ONLY (app version/deployMode, Go runtime, counts, aggregate pool stats, FX metadata, engine settings, log histograms & sanitized error codes) — **zero AccessKeys, Secrets, IPs, Domains, Instance IDs, Emails, or Tokens**.
+- **Prometheus `/metrics` Endpoint**: `GET /metrics` exposes Prometheus text format (`0.0.4`), strictly gated by admin session or **Bearer API Key (`widget` / `read` / `control` scopes)** with auth-failure rate limiting (`429`) and **anonymized labels** (`pool_index`, `overseas`, `index`) covering `ecs_controller_info`, `ecs_controller_fx_usd_cny_rate`, `ecs_controller_instances_total`, `ecs_controller_pool_traffic_used_gb`, `ecs_controller_pool_traffic_quota_gb`, `ecs_controller_swas_instances_total`, `ecs_controller_swas_traffic_used_gb`, `ecs_controller_swas_traffic_total_gb`, and `ecs_controller_stock_watches_enabled`.
+
+### 5. Composite OR/AND Rotation (`composite`), Budget Relay (`budget`) & 4-Step Wizard
 Built for Alibaba Cloud International small-bill cost control (commonly referenced around the `< $0.50 USD` monthly round-down reference line) and flexible multi-account rotation across traffic, duty duration, and spend — featuring 5 turnkey wizard scenarios:
 - **100% Non-Destructive to Existing Setups**: The wizard exclusively creates a new, independent rotation group and never modifies or overwrites existing groups, keep-alive windows, or DNS records. Instances already in active groups are automatically locked against accidental conflicts.
 - **Composite Condition Rotation (`composite` · OR / AND)**: Freely combine **Monthly Traffic Cap (N GB)**, **Consecutive Duty Duration** (seamless day/hour conversion, up to 31 days / 744h), and **Monthly Spend Cap** with either **OR (rotate & `StopCharging` when any enabled condition triggers)** or **AND (rotate only when all enabled conditions are met)**; supports `stop_all` or `keep_lowest` fallback when every member reaches its monthly ceiling.
@@ -173,30 +216,15 @@ Built for Alibaba Cloud International small-bill cost control (commonly referenc
   - **Equalize (`equalize`)**: Evaluates deduplicated monthly bills across accounts at hourly intervals and shifts duty to the lowest-spend account once the spread exceeds your hysteresis gap.
 - **High-Precision Billing & End-of-Month Protection**: Automatically deduplicates bills under the same Alibaba Cloud parent account, supports conservative unposted-usage estimation, displays 4-decimal `RoundDownDiscount` & product breakdowns, lets you choose between `stop_all` (hard budget lock) or `keep_lowest` (availability fallback) when all members reach the cap, and resets automatically on the 1st of each month (UTC+8).
 
-### 2. Hidden Cloud Cost Audit & Guarded One-Click Cleanup
-Unexpected bills after stopping an instance usually come from forgotten hourly-billed resources. Under **Accounts & Billing → Hidden Cloud Cost Audit**, scan every configured account in one click:
-- Detects **unassociated idle EIPs**, **unattached standalone disks (`Available`)**, **stale non-image orphan snapshots**, and **stopped ECS instances still in `KeepCharging` mode**, summarizing estimated monthly waste by currency (`USD` / `CNY`).
-- Enforces strict pre-cleanup safety checks (region ownership, deletion protection flags, active EIP-swap retention locks) plus explicit user confirmation.
-
-### 3. Periodic Service Health Probes (`TCP / HTTP / HTTPS`) & Auto-Failover
-- Each rotation group can enable periodic **TCP**, **HTTP**, or **HTTPS** health checks with custom port/path, latency tracking, and built-in public IPv4 SSRF protection (blocking private, loopback, and cloud metadata ranges).
-- Once consecutive failures hit your threshold, the controller alerts immediately and fails over cleanly to the next healthy standby node while refreshing all bound DNS records.
-
-### 4. Deep Alibaba Cloud Ops Matrix, Real-Time Anti-Overshoot & Plan A Release Check (v3)
+### 6. Hidden Cost Audit, Health Probes & Deep Dual-Site Alibaba Cloud Ops Matrix
 Built against official verified Alibaba Cloud OpenAPIs across both **China Mainland (`CNY`, 20 GB domestic free CDT pool, no `$0.50` round-down)** and **Non-Mainland / International (`USD`, 200 GB free CDT pool)** accounts:
-- **15s Pure POSIX Probes + 6s Dual-Evidence Fast-Confirm & Opt-In Pre-Cutoff Auto-Throttle**:
-  - Local traffic probes report every **15 seconds**, and immediately trigger a **6-second dual-evidence fast-confirm (`fast_confirm`)** upon threshold breach to sharply narrow burst overshoot windows.
-  - **Opt-In Pre-Cutoff Auto-Bandwidth Throttling (default OFF)**: Defaults to **85% trigger → 50 Mbps cap** (must stay strictly below the cutoff threshold; e.g., throttling 1000 Mbps → 50 Mbps stretches remaining buffer runway ~20×). Automatically skips **Shared Bandwidth Packages** and **fixed-bandwidth** instances; auto-restores original peak bandwidth on the **1st of next month (UTC+8)** or via **1-click manual restore** in the instance drawer.
-- **Plan A Read-Only GHCR Container Release Detection & Deployment-Aware Upgrade Guide**:
-  - Strictly **zero-privilege single-container design** (**no `docker.sock` mount, no in-container online self-updater**). Queries GHCR OCI Registry v2 manifest digests + GitHub Actions builds read-only, displays a red-dot alert in **Settings / About** with a direct link to the [GHCR container package page](https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs), auto-detects **7 deployment modes** (`docker_compose`, `deploy_script`, `docker_run`, `podman`, `kubernetes`, `systemd`, `source`) plus persistent volume status (flagging ephemeral storage warnings), and generates tailored lossless upgrade commands (disable for air-gapped hosts with `ECS_DISABLE_RELEASE_CHECK=1`).
-- **Local Instance Labeling, Group-by-Account & Batch Bandwidth Control**: Set local display aliases (Unicode/Emoji supported, zero cloud write permission required, never overwritten by cloud sync, optional cloud rename sync), 8 color swatches, up to 8 custom tags, and 300-char ops notes; global color-coded **account pills** across table/card/rotation views with one-click **Group by Account**, tag filter chips, **batch tagging/coloring**, **batch bandwidth modification (`modify_bandwidth`)**, quick account remark/color edits without touching AccessKeys, **one-click `ssh root@IP` copy**, and purpose notes on accounts, DNS records, and rotation groups (auto-hidden in privacy mode).
-- **Coupons, Resource Packages, PrePaid Expiry & System Events**: Unified dashboard for cash coupons (including trial credits), active resource packages, and PrePaid ECS instances expiring within 14 days (automated `14/7/3`-day and `<10%` alerts), plus `DescribeInstanceHistoryEvents` proactive alerts for planned reboots, hardware faults, and spot preemption notices.
-- **Pre-Creation Real-Time Price Quote & Multi-Zone Spot Radar**: Live `DescribePrice` quotes before provisioning; scans 1-hour `DescribeSpotPriceHistory` across zones and automatically prioritizes the cheapest in-stock zone during Spot rebuilds.
-- **Security Group Quick-Allow, JIT Auto-Revoke & Home DDNS Whitelist**: One-click allow current client IP, set `1h / 3h / 24h` auto-revoking temporary rules (JIT), sync a home DDNS hostname every 5 minutes, and highlight risky `0.0.0.0/0` rules.
-- **ECS High-Frequency Ops Box & Opt-In Cloud Assistant (Default OFF)**: Rename instance, POST password reset, toggle `DeletionProtection`, schedule `AutoReleaseTime`, create auto-expiring temporary rollback snapshots, or safely reinstall OS matching CPU architecture; optional Cloud Assistant channel is **disabled by default** and strictly locked to 3 built-in safe templates (install/uninstall 15s probe, read-only host check) — zero arbitrary shell execution.
-- **Lightweight Host Telemetry & Workflow Boosters**: CPU / Memory / Disk / Load panel in the instance drawer (reads zero-API local 15s probe `/proc` first, falls back to CMS `DescribeMetricLast`); **Budget Relay Dry-Run timeline simulator**, **batch account permission audit**, **dual-resolver DoH DNS propagation verifier (AliDNS + Cloudflare)**, **single-click Domain & Resolved IP copy (privacy-mask protected)**, **non-destructive `.ecsbkp` restore preview with SHA-256 tamper verification**, **daily spend spike alerts**, **alert storm coalescing (critical first)**, and **post-EIP-swap port probe & probe offline calibration**.
+- **Hidden Cloud Cost Audit & Guarded Cleanup**: Detects **idle unassociated EIPs**, **unattached disks (`Available`)**, **stale non-image orphan snapshots**, **`KeepCharging` stopped ECS instances**, and **Non-CDT / `PayByBandwidth` traffic traps** with monthly waste estimates; enforces region ownership, deletion protection, active EIP-swap retention locks, and explicit confirmation before cleanup.
+- **Periodic Service Health Probes (`TCP / HTTP / HTTPS`) & Auto-Failover**: Custom port/path checks with latency metrics and built-in public IPv4 SSRF protection (blocking private, loopback, and metadata ranges), failing over cleanly to healthy standby nodes while refreshing bound DNS records.
+- **15s Pure POSIX Probes + 6s Dual-Evidence Fast-Confirm & Opt-In Pre-Cutoff Auto-Throttle**: Local traffic probes report every **15 seconds** with **6-second dual-evidence fast-confirm (`fast_confirm`)** upon threshold breach; opt-in **Pre-Cutoff Auto-Bandwidth Throttling** (default OFF; default **85% → 50 Mbps**) skips Shared Bandwidth Packages and fixed-bandwidth instances and auto-restores on the 1st of next month (UTC+8) or via 1-click manual restore.
+- **Plan A Read-Only GHCR Container Release Detection & Deployment-Aware Upgrade Guide**: Strictly **zero-privilege single-container design** (**no `docker.sock`, no online self-updater**). Queries GHCR OCI Registry v2 digests read-only, displays a red-dot link to the [GHCR container package page](https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs), auto-detects **7 deployment modes** plus persistent volume status, and outputs tailored lossless upgrade commands (`ECS_DISABLE_RELEASE_CHECK=1` for air-gapped hosts).
+- **Local Labeling, Batch Bandwidth, SG JIT, Coupons & Opt-In Cloud Assistant**: Local aliases (no cloud write IAM needed, sync-safe), 8 color swatches, tags, ops notes, **Group by Account**, **batch bandwidth (`modify_bandwidth`)**, **1-click `ssh root@IP` copy**, Security Group Quick-Allow + `1–24h` JIT auto-revoke + 5-min Home DDNS whitelist, Cash Coupons / Resource Packages / PrePaid Expiry & `DescribeInstanceHistoryEvents` alerts, live `DescribePrice` quotes, `/proc` host telemetry, and **default-OFF** 3-template Cloud Assistant whitelist.
 
-### 5. Unified Pixel-Locked Topbar, 12 Distinct Themes, Bespoke Privacy Mosaics & Global Umaru Logo
+### 7. Unified Pixel-Locked Topbar, 12 Distinct Themes, Bespoke Privacy Mosaics & Global Umaru Logo
 All 12 themes share a **unified pixel-locked topbar skeleton** (guaranteeing **0px layout shift** on logo, navigation, and toolbar buttons across all 12 themes × 6 tabs) while delivering 12 distinct palettes, surface materials, card geometries, typography treatments, and GPU composite-only motion — keeping the default **Cozy Warm (Umaru)** theme completely faithful. All 11 custom themes include **tailored lightweight SVG privacy mosaics** (`< 16 KB` combined), and the entire console + multi-resolution `/favicon.ico` (`9.5 KB`) defaults globally to the first Umaru portrait (`元气小埋`), with all **16 Umaru avatars** selectable globally across all 12 themes:
 
 | # | Theme Name | Style ID | Visual Direction |
@@ -220,22 +248,20 @@ All 12 themes share a **unified pixel-locked topbar skeleton** (guaranteeing **0
 
 | Category | Capabilities |
 | :--- | :--- |
-| **Tri-Source Traffic & POSIX Probe** | Combines **CDT Official Billing** + **CMS Hybrid Window (`3600s` + `60s`)** + **15s Pure POSIX Probes + 6s Dual-Evidence Fast-Confirm** (`#!/bin/sh`, zero Bash dependency, works on Debian/Ubuntu/Alpine/RHEL; auto-splits **China Mainland 20 GB CNY** vs **Non-Mainland / International 200 GB USD** free CDT pools; auto-configures `vnstat` 1-min flush aligned to UTC+8 calendar months; supports EIP `tx`-only and Shared Bandwidth Package `max(rx, tx)` modes with mid-month calibration and spike guards). |
-| **Multi-Tier Breaker, Auto-Throttle & StopCharging** | Supports **Stop & Notify**, **Non-Disruptive Soft Breaker** (unbind EIP / exclusive outbound-blocking SG rule with 1st-of-month auto-recovery), **Alert Only**, and **Opt-In Pre-Cutoff Auto-Bandwidth Throttling** (default OFF; default 85% → 50 Mbps, skips Shared Bandwidth Packages & fixed-bandwidth instances, auto-restores on 1st of next month UTC+8 or via 1-click manual restore). Supports global and per-instance `StopCharging` vs `KeepCharging`. |
-| **4-Step Lossless EIP Replacement** | Inspects **12 cloud attributes** (`BGP`/`BGP_PRO`, billing type, bandwidth, resource group, deletion protection, `CommonBandwidthPackage`) before swapping; auto-enrolls the new EIP into the original Shared Bandwidth Package and updates all bound DNS records; supports retaining the old IP for one-click lossless rollback. |
-| **Shift Schedules & Traffic Balancing** | **Shift**: `00:00–24:00` daily timetables, `1–31` monthly calendars (stackable with daily windows), fixed-hour rotation, idle gap full-stop, and automatic skip on stuck startup (`3×` / `180s`).<br>**Balance**: `1/3/6/12/24h` top-of-hour evaluation, manual trigger, per-member off-duty policy (`keep`/`stop`), and 10s fast-poll convergence. |
-| **Single-Node Keep-Alive Windows** | Independent daily time window (supports `24:00` and cross-midnight ranges like `20:00–06:00`) intersected with monthly day range (`1–31`); silent off-window stops without false alerts; automatically yields when joining a rotation group. |
-| **Local Labeling & Account Grouping** | **Local instance aliases** (no cloud write IAM needed, sync-safe), 8 color tags, up to 8 custom tags, ops notes & **batch tagging/coloring**; global color-coded **account pills**, one-click **Group by Account**, **one-click `ssh root@IP` copy**, and privacy-masked notes for accounts, DNS records & rotation groups. |
-| **Composite Rotation (OR / AND)** | Combine **Traffic Cap (N GB)**, **Consecutive Duty Duration** (day/hour conversion, ≤ 744h) & **Monthly Budget Cap** with **OR (rotate on any)** or **AND (rotate when all met)** logic, `StopCharging` handoff, exhaustion fallback (`stop_all`/`keep_lowest`) & 5th wizard scenario. |
-| **Budget Relay & 4-Step Wizard** | Multi-account `budget` mode (`relay` / `equalize`) + 4-step wizard; deduplicated parent-account billing, unposted estimate, 4-decimal `RoundDownDiscount`, exhaustion policy (`stop_all` / `keep_lowest`), monthly reset, and multi-pool runway forecasts. |
-| **Health Probes & Orphan Cost Audit** | **TCP/HTTP/HTTPS Health Probes** with SSRF guard, latency metrics, and auto-failover.<br>**Hidden Cost Audit** for idle EIPs, unattached disks, orphan snapshots, and `KeepCharging` stops with guarded cleanup. |
-| **Explicit Multi-Domain DNS & DoH** | Supports **Cloudflare / Alibaba Cloud DNS / Tencent DNSPod / Huawei Cloud DNS** with read-only connectivity tests; bind multiple subdomains or `@` to any instance or group, **single-click copy domains & resolved IPs** (blocked in privacy mode), and verify propagation via **AliDNS + Cloudflare DoH**; never writes empty records during transitions. |
-| **SG JIT, ECS Ops & Cloud Assistant** | **Security Group Quick-Allow**: one-click client IP allow, `1–24h` JIT auto-revoke, 5-min Home DDNS whitelist & risky `0.0.0.0/0` alerts.<br>**ECS Ops**: rename, POST password reset, `DeletionProtection`, `AutoReleaseTime`, auto-expiring snapshots / rollback, arch-matched OS reinstall; **Opt-In Cloud Assistant** (default OFF, strict 3-template safe whitelist). |
-| **Coupons, Price Quotes & Telemetry** | **Cash Coupons / Resource Packages / PrePaid Expiry** dashboard & `DescribeInstanceHistoryEvents` alerts; live **`DescribePrice`** quotes & **Spot Price Radar**; lightweight **CPU/Mem/Disk telemetry** (probe `/proc` first, CMS fallback), **daily bill spike alerts**, and **batch account permission audit**. |
-| **Batch Ops & Multi-Spec Spot Rebuild** | Multi-select **Start / StopCharging / Reboot / Batch Modify Bandwidth (`modify_bandwidth`) / Stop Pref / Maintenance Takeover**, plus one-click `SSH Config` & `CSV` export. Spot rebuild templates support **fallback instance types (`FallbackInstanceTypes`) & Spot-radar-guided cheapest-zone failover**. |
-| **Plan A Read-Only GHCR Release Check** | Zero-privilege single-container architecture (no `docker.sock`, no online updater); read-only GHCR digest check with red-dot jump to the GHCR package page, auto-detects **7 deployment modes** (`docker_compose` / `deploy_script` / `docker_run` / `podman` / `kubernetes` / `systemd` / `source`) + persistent volume status, and generates tailored lossless upgrade commands (`ECS_DISABLE_RELEASE_CHECK=1` to opt out). |
-| **Billing Center (BSS)** | China (`CNY`) & International (`USD`) balance, monthly overview, pretax/discount/round-down/outstanding breakdown, 7/14/30-day item bills, cross-region deduplication, low-balance alerts, daily spike alerts & **Budget Relay Dry-Run simulator**. |
-| **Quiet Hours, Passkey, TG Bot & Backups** | **SMTP**, **Two-Way Telegram Bot** (`/rotations`, `/billing`, inline actions & probe calibration), **Standalone Bark**, **Webhook**, **Alert Storm Coalescing** & **Quiet Hours**; **Multi-Device Passkey**, scoped API keys & **Argon2id + SecretBox** backups (`.ecsbkp` with **dry-run preview & SHA-256 tamper guard**). |
+| **4-Tier Live FX & Dual-Currency Display** | **CFETS → ECB → Frankfurter → ExchangeRate-API** priority chain with finite range validation, site-wide `USD`/`CNY` codes, live RMB/USD conversions, one-click refresh & manual rate lock. |
+| **Tri-Source Traffic & Custom Reset Day** | **CDT Official Billing** + **CMS Hybrid Window (`3600s` + `60s`)** + **15s Pure POSIX Probes + 6s Dual-Evidence Fast-Confirm**; auto-splits **China Mainland 20 GB (CNY)** vs **Non-Mainland 200 GB (USD)** pools, supports **custom traffic reset day (`1–28`, UTC+8)** & Shared Bandwidth `max(rx, tx)` mode. |
+| **CDT Self-Check, Breakdown & Trap Audit** | `GetCdtServiceStatus` / `OpenCdtService` activation check & enablement, `ListCdtInternetTraffic` per-region & per-product GiB breakdown, plus read-only **Non-CDT `PayByTraffic` & `PayByBandwidth` (≥ 5 Mbps)** high-cost trap alerts. |
+| **SWAS (Simple Application Server)** | Unified SWAS sub-view with multi-region discovery, monthly traffic-package telemetry (`ListInstancesTrafficPackages`) & **auto-stop guard** (10-min sync when active, zero overhead otherwise), power controls & firewall rule management. |
+| **Multi-Tier Breaker, Cost Guard & Bandwidth Tiers** | **Stop & Notify**, **Soft Breaker** (unbind EIP / outbound SG block), **Pre-Cutoff Auto-Throttle** (default OFF, 85% → 50 Mbps), **Daily Cost Spike Guard** (`notify_only` / `throttle_5m` / `stop_charging`) & **Time-of-Day Scheduled Bandwidth Tiers** (never overrides active emergency throttles). |
+| **Dual-Stack IPv6 & Multi-Domain DNS / DoH** | Primary ENI **IPv6** discovery (`AdditionalAttributes.1=NETWORK_PRIMARY_ENI_IP`) with privacy masking; **`A` / `AAAA` / `BOTH`** sync across **Cloudflare / AliDNS / DNSPod / HuaweiDNS** + **AliDNS & Cloudflare DoH `A`/`AAAA`** propagation verification. |
+| **ECS Lifecycle OpenAPI Ops** | **Pay-As-You-Go Spec Resize (`ModifyInstanceSpec`)**, **Online/Offline Disk Resize (`ResizeDisk`)**, **SSH KeyPairs (`CreateKeyPair` one-time PEM / `ImportKeyPair` / `AttachKeyPair`)**, **Custom Images & Cross-Region Copy (`CreateImage` / `CopyImage`)**, plus rename, password reset, snapshots, OS reinstall & opt-in 3-template Cloud Assistant. |
+| **RAM Policy Generator & 180-Day AK Audit** | **9-module interactive RAM Minimum-Privilege JSON Generator** with Account UID & Region resource ARN scoping (`acs:<service>:<region>:<uid>:*`) + `ram:ListAccessKeys` 180-day rotation audit. |
+| **Spot & Hot Stock/Price Active Radar** | Persistent `DescribeAvailableResource` + `DescribeSpotPriceHistory` subscriptions evaluated every 5 min with cooldowns, proactively notifying Telegram / Bark / SMTP / Webhook. |
+| **4-Step Lossless EIP Swap** | Inspects **12 cloud attributes** (`CommonBandwidthPackage`, billing, deletion protection) with strict instance-ownership validation; auto-enrolls new EIP, syncs DNS & retains old IP for 1-click rollback. |
+| **Shift, Composite OR/AND & Budget Relay** | **Shift** (`0–24h` / `1–31` days / gap stop), **Balance** (hourly grid), **Composite** (Traffic / Duty / Spend with OR / AND), **Budget Relay / Equalize** (`RoundDownDiscount`, 4-step zero-disruption wizard) & cross-midnight **Single-Node Keep-Alive**. |
+| **Health Probes & Hidden Cost Cleanup** | **TCP/HTTP/HTTPS Probes** with SSRF protection & auto-failover; **Hidden Cost Audit** for idle EIPs, unattached disks, orphan snapshots, `KeepCharging` stops & traffic traps with guarded cleanup. |
+| **Batch Import, Diagnostics & Prometheus** | **Multi-Account CSV/JSON Batch Import**, **strictly allowlisted sanitized diagnostics (`ecs-controller-diagnostics.json`)**, and **Bearer-authenticated (`widget`/`read`/`control`), anonymized Prometheus `/metrics`**. |
+| **Notifications, TG Inline Bot & Backups** | **SMTP**, **Two-Way Telegram Bot** (`/status` & `/fx` inline keyboards, two-step token-confirmed Stop / EIP Swap, `/rotations`, `/billing`, `/orphans`, `/probe`), **Bark**, **Webhook**, **Quiet Hours**, **Passkey** & **Argon2id + SecretBox** backups (`.ecsbkp` dry-run preview + SHA-256 verification). |
 
 ---
 
@@ -296,10 +322,10 @@ cp .env.example .env
 ./deploy.sh --build
 ```
 
-### Lossless Upgrade, Password Reset & Full Uninstall / Clean Reinstall
+### Lossless Upgrade, Password Reset, Prometheus Scrape & Clean Reinstall
 
 ```bash
-# Seamless in-place upgrade (auto-migrates SQLite while preserving all data & groups)
+# Seamless in-place upgrade (auto-migrates SQLite while preserving all data, SWAS, watches & groups)
 docker compose pull && docker compose up -d
 
 # Reset forgotten admin password on host (without losing data)
@@ -310,21 +336,27 @@ docker compose down -v
 # If a legacy ./data/data.sqlite exists in the cloned repo directory, remove it too so it is not re-migrated:
 # rm -rf ./data/data.sqlite ./data/.secret_encryption.key
 
-# Liveness & readiness probes (compatible with Uptime Kuma)
+# Liveness, readiness & Prometheus /metrics scrape check (using a widget/read-scoped API Key)
 curl -fsS http://127.0.0.1:43211/healthz
 curl -fsS http://127.0.0.1:43211/readyz
+curl -fsS -H "Authorization: Bearer <API_KEY>" http://127.0.0.1:43211/metrics
 ```
 
 ---
 
 ## Alibaba Cloud RAM Least-Privilege Policies
 
-Never use your root account AccessKey. Create a dedicated RAM user in the [Alibaba Cloud RAM Console](https://ram.console.aliyun.com/) and attach one of the policies below:
+Never use your root account AccessKey. Create a dedicated RAM user in the [Alibaba Cloud RAM Console](https://ram.console.aliyun.com/) and attach a least-privilege policy.
+
+> **✨ Built-In Interactive RAM Minimum-Privilege Policy Generator (Recommended in v4)**
+> No need to assemble JSON manually! Open **Accounts & Billing / Security Audit → RAM Policy Generator** inside the console, toggle only the modules you need (`readonly`, `control`, `billing`, `eip`, `create_ops`, `sg`, `swas`, `alidns`, `ram_audit`), optionally scope regional services (`ecs`, `vpc`, `swas`) to your **Account UID & Regions** (`acs:<service>:<region>:<uid>:*`), copy the generated JSON directly into Alibaba Cloud RAM, and run the built-in `ram:ListAccessKeys` **180-day AK rotation audit**.
+
+If you prefer creating policies before first login, use the static templates below:
 
 ### Plan A: Full-Featured Custom Policy JSON (Recommended)
 
 <details open>
-<summary><b>Click to collapse/expand Plan A JSON (Monitoring, Auto-Stop, Budget Relay, Orphan Cleanup, EIP Swap, Spot &amp; BSS)</b></summary>
+<summary><b>Click to collapse/expand Plan A JSON (Monitoring, CDT Status Check, Auto-Stop, Budget Relay, Orphan Cleanup, EIP Swap, Spot &amp; BSS)</b></summary>
 
 ```json
 {
@@ -387,7 +419,9 @@ Never use your root account AccessKey. Create a dedicated RAM user in the [Aliba
         "cms:DescribeMetricList",
         "cms:QueryMetricList",
         "cdt:ListCdtInternetTraffic",
-        "cdt:GetCdtService"
+        "cdt:GetCdtService",
+        "cdt:GetCdtServiceStatus",
+        "cdt:GetCdtCbServiceStatus"
       ],
       "Resource": "*"
     },
@@ -453,6 +487,7 @@ Never use your root account AccessKey. Create a dedicated RAM user in the [Aliba
         "cms:QueryMetricList",
         "cdt:ListCdtInternetTraffic",
         "cdt:GetCdtService",
+        "cdt:GetCdtServiceStatus",
         "bss:DescribeBillOverview",
         "bss:DescribeCashDetail",
         "bssapi:QueryAccountBalance",
@@ -475,17 +510,23 @@ Never use your root account AccessKey. Create a dedicated RAM user in the [Aliba
 </details>
 
 <details>
-<summary><b>v3 Optional Least-Privilege Add-On Tiers (Attach Only What You Use)</b></summary>
+<summary><b>v3 &amp; v4 Optional Least-Privilege Add-On Tiers (Attach Only What You Use, or Use the Built-In Generator)</b></summary>
 <br />
 
-- **Tier 1 · Read-Only Insights** (Coupons/Resource Packages, Live Price Quote, Spot Radar, System Maintenance Events, CMS Last Metrics):
+- **Tier 1 · Read-Only Insights, Radar & AK Audit** (Coupons/Resource Packages, Live Price Quote, Spot & Stock Radar, System Events, CMS Last Metrics, 180-Day RAM AK Audit):
   - `bssapi:QueryCashCoupons`, `bssopenapi:QueryCashCoupons`, `bssapi:QueryResourcePackageInstances`, `bssopenapi:QueryResourcePackageInstances`
-  - `ecs:DescribePrice`, `ecs:DescribeSpotPriceHistory`, `ecs:DescribeInstanceHistoryEvents`
-  - `cms:DescribeMetricLast`
-- **Tier 2 · Security Group JIT & ECS Ops** (Attach only if using SG quick-revoke, rename/password/auto-release, snapshots/rollback, or OS reinstall):
-  - `ecs:RevokeSecurityGroup`, `ecs:ModifyInstanceAttribute`, `ecs:ModifyInstanceAutoReleaseTime`
-  - `ecs:CreateSnapshot`, `ecs:ResetDisk`, `ecs:ReplaceSystemDisk`
-- **Tier 3 · Opt-In Cloud Assistant (High-Privilege Warning — Disabled by Default, Not Required Otherwise)**:
+  - `ecs:DescribePrice`, `ecs:DescribeSpotPriceHistory`, `ecs:DescribeInstanceHistoryEvents`, `cms:DescribeMetricLast`
+  - `ram:ListAccessKeys`, `ram:GetUser`
+- **Tier 2 · Security Group JIT & ECS Lifecycle Ops** (SG revoke, rename/password/auto-release, spec/disk resize, SSH KeyPairs, custom images/cross-region copy, snapshots/reinstall, or one-click CDT activation):
+  - `ecs:DescribeSecurityGroups`, `ecs:RevokeSecurityGroup`, `ecs:ModifyInstanceAttribute`, `ecs:ModifyInstanceAutoReleaseTime`
+  - `ecs:ModifyInstanceSpec`, `ecs:ResizeDisk`, `ecs:CreateSnapshot`, `ecs:ResetDisk`, `ecs:ReplaceSystemDisk`
+  - `ecs:DescribeKeyPairs`, `ecs:CreateKeyPair`, `ecs:ImportKeyPair`, `ecs:AttachKeyPair`, `ecs:DetachKeyPair`
+  - `ecs:CreateImage`, `ecs:CopyImage`, `ecs:DeleteImage`, `cdt:OpenCdtService`
+- **Tier 3 · Simple Application Server (SWAS)** (Attach only if managing Alibaba Cloud SWAS instances, traffic packages & firewall rules):
+  - `swas-open:ListRegions`, `swas-open:ListInstances`, `swas-open:ListInstancesTrafficPackages`
+  - `swas-open:StartInstance`, `swas-open:StopInstance`, `swas-open:RebootInstance`
+  - `swas-open:ListFirewallRules`, `swas-open:CreateFirewallRule`, `swas-open:CreateFirewallRules`, `swas-open:DeleteFirewallRule`
+- **Tier 4 · Opt-In Cloud Assistant (High-Privilege Warning — Disabled by Default, Not Required Otherwise)**:
   - `ecs:DescribeCloudAssistantStatus`, `ecs:RunCommand`, `ecs:DescribeInvocationResults`
   - ⚠️ **Security Note**: `ecs:RunCommand` is high-privilege. Only grant it if you explicitly enable Cloud Assistant in System Settings; the backend enforces a strict 3-template built-in whitelist and rejects arbitrary shell commands.
 
@@ -495,11 +536,11 @@ Never use your root account AccessKey. Create a dedicated RAM user in the [Aliba
 
 ## Usage & Interpretation Disclaimers
 
-- **Independent CDT Pool Protection (China Mainland 20 GB vs Non-Mainland / International 200 GB)**
-  - The dashboard grand total is purely an aggregate overview; every pool is guarded independently by `effective_pool_usage >= pool_quota * cutoff_percent` (e.g., `200 GB × 95% = 190 GB` for Non-Mainland / International, `20 GB × 95% = 19 GB` for China Mainland). Parent account fingerprints (`sts:GetCallerIdentity`, stored hashed only) automatically split **China Mainland 20 GB domestic free CDT pools (CNY billing, no `$0.50` round-down)** and **Non-Mainland / International 200 GB free CDT pools (USD billing)**. Multiple RAM keys under the same parent account can share a custom Pool Name; never merge distinct Alibaba Cloud accounts.
+- **Independent CDT Pool Protection (China Mainland 20 GB vs Non-Mainland / International 200 GB) & Custom Reset Day**
+  - The dashboard grand total is purely an aggregate overview; every pool is guarded independently by `effective_pool_usage >= pool_quota * cutoff_percent` (e.g., `200 GB × 95% = 190 GB` for Non-Mainland / International, `20 GB × 95% = 19 GB` for China Mainland). Parent account fingerprints (`sts:GetCallerIdentity`, stored hashed only) automatically split **China Mainland 20 GB domestic free CDT pools (CNY billing, no `$0.50` round-down)** and **Non-Mainland / International 200 GB free CDT pools (USD billing)**. Defaults to the 1st of each calendar month (UTC+8), with optional custom cycle reset days (`1–28`).
   - **Physical Non-Zero-Overshoot Boundary Disclaimer**: Effective usage takes `max(CDT official ledger, deduplicated CMS pool total, online 15s local probe)` and runs **6s dual-evidence fast-confirm** on threshold breach to filter isolated spikes. Because Alibaba Cloud CDT provides no native hard traffic cap and cloud-side telemetry has inherent propagation delay, **physical absolute zero-overshoot under extreme sustained high-bandwidth bursts cannot be guaranteed**, even with 15s probes and pre-cutoff auto-throttling. Reserve `90%–95%` headroom for `≤ 200 Mbps` links, or `85%–88%` + **15s POSIX probe + opt-in pre-cutoff auto-throttle** for `500–1000 Mbps` links.
-- **Opt-In Pre-Cutoff Auto-Bandwidth Throttling (Default OFF)**
-  - Disabled by default (`auto_throttle_enabled = 0`); defaults to triggering at **85%** (strictly below the cutoff line) and temporarily capping bandwidth to **50 Mbps**. Applies only to standalone public IP / standalone EIP instances and **automatically skips Shared Bandwidth Packages and fixed-bandwidth instances**. Original peak bandwidth is **automatically restored on the 1st of next month (UTC+8)** or anytime via **1-click manual restore** in the instance drawer.
+- **Pre-Cutoff Auto-Throttle, Daily Cost Guard & Scheduled Bandwidth Precedence**
+  - **Pre-Cutoff Auto-Bandwidth Throttling** defaults to OFF (`85% → 50 Mbps`), and **Daily Cost Spike Guard** defaults to `notify_only` (opt-in `throttle_5m` → `5 Mbps` or `stop_charging`). Whenever an emergency traffic or daily-cost throttle is active, **time-of-day scheduled bandwidth tiers will NEVER raise bandwidth above it**. All throttles automatically skip Shared Bandwidth Packages and fixed-bandwidth instances and restore cleanly on monthly reset or via 1-click manual restore.
 - **Alibaba Cloud International `$0.50 USD` Round-Down Non-Guarantee Disclaimer**
   - **Important Disclaimer**: Alibaba Cloud's billing round-down (`RoundDownDiscount`) behavior is dynamically governed by Alibaba Cloud's own billing rules. **This console does NOT guarantee that any account will receive `$0.50 USD` or any other bill round-down**, and **China Mainland (CNY) accounts do not have a `$0.50` round-down mechanism**. The core purpose of budget relay is to enforce your per-account spend cap and automatically rotate across standby accounts; pairing a `0.40–0.45 USD` threshold with conservative unposted estimation, `StopCharging`, and end-of-month Hidden Cloud Cost Audits provides the strongest cost control.
 - **15s Pure POSIX Local Probes & Shared Bandwidth Mode**
@@ -507,10 +548,11 @@ Never use your root account AccessKey. Create a dedicated RAM user in the [Aliba
   - Standalone EIPs default to **outbound `tx` only**; instances inside a Shared Bandwidth Package can switch to **`max(rx, tx)` bidirectional peak**, with interactive mid-month calibration against live cloud traffic.
 - **Plan A Read-Only GHCR Release Detection & Security Boundary**
   - CDT-ECS stays strictly zero-privilege: **it never mounts `docker.sock` and never runs an in-container online updater**. **Settings → About** checks GHCR OCI manifest digests read-only, surfaces a red-dot link to the GHCR package page when a newer image is published, detects 7 deployment modes plus persistent volume status (warning if ephemeral storage is detected), and outputs tailored lossless upgrade commands. Set `ECS_DISABLE_RELEASE_CHECK=1` to disable outbound release checks completely in air-gapped environments.
-- **4-Step Lossless EIP Swap & Explicit Multi-Domain DNS Protection**
-  - Only standalone Pay-As-You-Go (`PostPaid`) EIPs support one-click EIP swap (fixed public IPs and PrePaid EIPs are safely blocked). Choose **"Retain Old IP"** to verify connectivity and DNS updates before releasing the old EIP (note that idle unassociated EIPs accrue minor hourly holding fees until released).
-- **One-Click Privacy Mask & Encrypted Backups**
-  - The top-right **Privacy Mask** obscures all IPs, key prefixes, instance IDs, domains, upgrade commands, and notes with bespoke theme-matched SVG mosaics for safe sharing (still watch your browser URL bar).
+- **4-Step Lossless EIP Swap & Explicit Dual-Stack DNS Protection**
+  - Only standalone Pay-As-You-Go (`PostPaid`) EIPs support one-click EIP swap (fixed public IPs and PrePaid EIPs are safely blocked), with backend instance-ownership verification. Choose **"Retain Old IP"** to verify connectivity and DNS updates (`A` / `AAAA` / `BOTH`) before releasing the old EIP (note that idle unassociated EIPs accrue minor hourly holding fees until released).
+- **One-Click Privacy Mask, Sanitized Diagnostics, Anonymized Metrics & Encrypted Backups**
+  - The top-right **Privacy Mask** obscures all IPv4/IPv6 addresses, key prefixes, instance IDs, domains, upgrade commands, and notes with bespoke theme-matched SVG mosaics for safe sharing (still watch your browser URL bar).
+  - Exported `ecs-controller-diagnostics.json` bundles and Prometheus `/metrics` enforce **strict privacy sanitization and label anonymization**, containing zero credentials, IPs, domains, or instance IDs.
   - **Settings → Appearance & Backup** exports Argon2id + SecretBox encrypted `.ecsbkp` archives (with dry-run preview & SHA-256 tamper verification) and supports scheduled S3 / WebDAV uploads; restoring on a new host automatically re-encrypts all secrets under the new instance master key.
 
 ---
@@ -536,14 +578,16 @@ A clean, zero-secret [`.env.example`](.env.example) template is included at the 
 
 ---
 
-## Development & Verification
+## Development, Security Hardening & Verification
+
+Every release undergoes full-stack security and regression verification — including **orphan EIP/disk pre-cleanup guards & EIP swap ownership checks**, **round-robin DDNS health filtering**, **cross-midnight keep-alive boundary fixes**, **global Dry-Run enforcement**, **public IPv4 SSRF blocking**, **two-step Telegram single-use confirmation tokens**, **allowlisted sanitized diagnostics & anonymized Prometheus `/metrics`**, and multi-viewport accessibility & privacy-mask audits.
 
 ```bash
-# Go vet & race detector across all 8 packages
+# Go vet & race detector across all 8 packages (including v4 OpenAPI, FX, storage, worker & API security tests)
 go vet ./...
 go test -race -count=1 ./...
 
-# Frontend logic, 12-theme contract, global Umaru logo & privacy mask tests (129 tests)
+# Frontend logic, FX/billing display, 12-theme contract, global Umaru logo & privacy mask tests
 node --test tests/*.cjs
 
 # Multi-viewport headless Chrome privacy & responsive layout audit
@@ -554,16 +598,17 @@ node tests/browser/privacy.cjs
 
 ## Upstream Credits & Open-Source Attributions
 
-This project builds upon the open-source work, architecture, and libraries below. Deepest thanks to every original author and contributor:
+This project builds upon the open-source work, architecture, official OpenAPI specifications, and libraries below. Deepest thanks to every original author, maintainer, and contributor:
 
-### 1. Upstream Core Projects
+### 1. Upstream Core Projects & Technical References
 
-| Repository | Original Authors & Contributors | License | Lineage & Feature Attribution |
+| Repository / Specification | Original Authors & Contributors | License | Lineage & Reference Attribution |
 | :--- | :--- | :---: | :--- |
-| [`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor) (`main`) | **青柠** (NodeSeek `@qning` / [`@wang4386`](https://github.com/wang4386)), [`@xiamiyu123`](https://github.com/xiamiyu123), [`@260yinpan`](https://github.com/260yinpan), [`@GGBondHere`](https://github.com/GGBondHere), [`@imengying`](https://github.com/imengying), [`@kfqkfy`](https://github.com/kfqkfy) | MIT | Pioneering single-binary Go + SQLite Alibaba Cloud CDT monitor & ECS automation console (first CDT panel on NodeSeek); laid the foundation for shared-pool deduplication, `KeepCharging`/`StopCharging`, CNY/USD billing cache, scoped API keys, S3/WebDAV backups & multi-channel notifications |
+| [`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor) (`main`) | **青柠** (NodeSeek `@qning` / [`@wang4386`](https://github.com/wang4386)), [`@xiamiyu123`](https://github.com/xiamiyu123), [`@260yinpan`](https://github.com/260yinpan), [`@GGBondHere`](https://github.com/GGBondHere), [`@imengying`](https://github.com/imengying), [`@kfqkfy`](https://github.com/kfqkfy) | MIT | Pioneering single-binary Go + SQLite Alibaba Cloud CDT monitor & ECS automation console (first CDT panel on NodeSeek); laid the foundation for shared-pool deduplication, `KeepCharging`/`StopCharging`, CNY/USD billing cache, scoped API keys, S3/WebDAV backups & multi-channel notifications; **also referenced in v4 for CDT traffic-guard concepts and IPv6 network interface discovery inspirations** |
 | [`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller) (`main`) | [`@Kori1c`](https://github.com/Kori1c), [`@xixi-zhao`](https://github.com/xixi-zhao) | MIT | Evolved from `wang4386/CDT-Monitor` with dual CMS + CDT verification, ECS creation wizard & managed EIP swaps, Passkey login, 6-decimal billing precision alignment, journal log motion & one-click crystal-sand privacy masking |
 | [`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management) (`main`) | [`@BeacherZ`](https://github.com/BeacherZ), [`@PyGuy2`](https://github.com/PyGuy2) | MIT | 4-step lossless EIP replacement (Shared Bandwidth Package re-join & old-IP rollback), shift schedules (`0–24h` / `1–31` days / gap stop / stuck-boot failover), hourly traffic balancing, single-node keep-alive windows, explicit multi-domain DNS bindings, `vnStat` minute probe calibration & standalone Bark alerts |
 | Community PR #2 Theme | [`@AiLi1337`](https://github.com/AiLi1337) | MIT | Contributed the 12th **Shadcn UI (Neutral Zinc)** grayscale theme palette, 1px hairline border spec & dual-ring focus system |
+| [Alibaba Cloud Official OpenAPI Explorer](https://next.api.aliyun.com/) & [`alibabacloud-go`](https://github.com/alibabacloud-go) SDKs | Alibaba Cloud | Apache-2.0 | Authoritative API contracts verified across both China and International sites: `CDT 2021-08-13`, `SWAS-OPEN 2020-06-01`, `Ecs 2014-05-26`, `BssOpenApi 2017-12-14`, `Vpc 2016-04-28`, `Cms 2019-01-01`, `Ram 2015-05-01`, `Alidns 2015-01-09` |
 
 ### 2. Third-Party Open-Source Libraries
 

@@ -208,16 +208,89 @@ func testAliDNSConnection(ctx context.Context, c *alidnsClient, zone string) (st
 	return fmt.Sprintf("阿里云 DNS 连通成功 · 域名 %s（当前共 %d 条记录）", domain, total), nil
 }
 
+// AliDNS synchronizes A and AAAA records against Alibaba Cloud DNS RPC v1.
+type AliDNS struct {
+	AccessKeyID     string
+	AccessKeySecret string
+	Zone            string
+	TTL             int
+	Endpoint        string
+	HTTPClient      *http.Client
+}
+
+func NewAliDNS(accessKeyID, accessKeySecret, zone string) *AliDNS {
+	return &AliDNS{
+		AccessKeyID:     strings.TrimSpace(accessKeyID),
+		AccessKeySecret: strings.TrimSpace(accessKeySecret),
+		Zone:            normalizeDomain(zone),
+		Endpoint:        defaultAliDNSEndpoint,
+	}
+}
+
+func (a *AliDNS) client() *alidnsClient {
+	return &alidnsClient{
+		accessKeyID:     strings.TrimSpace(a.AccessKeyID),
+		accessKeySecret: strings.TrimSpace(a.AccessKeySecret),
+		endpoint:        strings.TrimSpace(a.Endpoint),
+		httpCli:         a.HTTPClient,
+	}
+}
+
+func (a *AliDNS) SyncA(ctx context.Context, host string, ips []string) error {
+	return a.SyncAWithTTL(ctx, host, ips, a.TTL)
+}
+
+func (a *AliDNS) SyncAWithTTL(ctx context.Context, host string, ips []string, ttl int) error {
+	if a == nil || strings.TrimSpace(a.AccessKeyID) == "" || strings.TrimSpace(a.AccessKeySecret) == "" {
+		return fmt.Errorf("AliDNS 凭据未配置")
+	}
+	normZone, _, sub, err := resolveHostInZone(a.Zone, host)
+	if err != nil {
+		return err
+	}
+	unique, err := normalizePublicIPv4List(ips)
+	if err != nil {
+		return err
+	}
+	return syncAliDNS(ctx, a.client(), normZone, sub, unique, ttl)
+}
+
+// SyncAAAA manages only Type == "AAAA" records for host with exact-RR filtering
+// and full pagination, preserving A, TXT, CNAME, and sibling hosts.
+func (a *AliDNS) SyncAAAA(ctx context.Context, host string, ipv6s []string) error {
+	return a.SyncAAAAWithTTL(ctx, host, ipv6s, a.TTL)
+}
+
+func (a *AliDNS) SyncAAAAWithTTL(ctx context.Context, host string, ipv6s []string, ttl int) error {
+	if a == nil || strings.TrimSpace(a.AccessKeyID) == "" || strings.TrimSpace(a.AccessKeySecret) == "" {
+		return fmt.Errorf("AliDNS 凭据未配置")
+	}
+	normZone, _, sub, err := resolveHostInZone(a.Zone, host)
+	if err != nil {
+		return err
+	}
+	unique, err := normalizePublicIPv6List(ipv6s)
+	if err != nil {
+		return err
+	}
+	return syncAliDNSAAAA(ctx, a.client(), normZone, sub, unique, ttl)
+}
+
 func (c *alidnsClient) listDomainRecords(ctx context.Context, zone, sub string) ([]alidnsRecord, error) {
+	return c.listDomainRecordsByType(ctx, zone, sub, "A")
+}
+
+func (c *alidnsClient) listDomainRecordsByType(ctx context.Context, zone, sub, recordType string) ([]alidnsRecord, error) {
 	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(zone)), ".")
 	targetSub := strings.TrimSpace(sub)
 	if targetSub == "" {
 		targetSub = "@"
 	}
+	recordType = strings.ToUpper(strings.TrimSpace(recordType))
 	var matched []alidnsRecord
 	fetched := 0
 	for page := 1; page <= alidnsMaxPages; page++ {
-		resp, err := c.describeDomainRecordsPage(ctx, domain, targetSub, "A", page, alidnsPageSize)
+		resp, err := c.describeDomainRecordsPage(ctx, domain, targetSub, recordType, page, alidnsPageSize)
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +299,7 @@ func (c *alidnsClient) listDomainRecords(ctx context.Context, zone, sub string) 
 		for _, rec := range records {
 			line := strings.TrimSpace(rec.Line)
 			if strings.EqualFold(strings.TrimSpace(rec.RR), targetSub) &&
-				strings.EqualFold(strings.TrimSpace(rec.Type), "A") &&
+				strings.EqualFold(strings.TrimSpace(rec.Type), recordType) &&
 				(line == "" || strings.EqualFold(line, "default")) {
 				matched = append(matched, rec)
 			}
@@ -248,10 +321,14 @@ func (c *alidnsClient) listDomainRecords(ctx context.Context, zone, sub string) 
 }
 
 func (c *alidnsClient) addDomainRecord(ctx context.Context, domain, rr, ip string, ttl int64) error {
+	return c.addDomainRecordByType(ctx, domain, rr, "A", ip, ttl)
+}
+
+func (c *alidnsClient) addDomainRecordByType(ctx context.Context, domain, rr, recordType, ip string, ttl int64) error {
 	_, err := c.do(ctx, "AddDomainRecord", map[string]string{
 		"DomainName": domain,
 		"RR":         rr,
-		"Type":       "A",
+		"Type":       strings.ToUpper(strings.TrimSpace(recordType)),
 		"Value":      ip,
 		"TTL":        strconv.FormatInt(ttl, 10),
 		"Line":       "default",
@@ -260,10 +337,14 @@ func (c *alidnsClient) addDomainRecord(ctx context.Context, domain, rr, ip strin
 }
 
 func (c *alidnsClient) updateDomainRecord(ctx context.Context, rec alidnsRecord, rr string, ttl int64) error {
+	return c.updateDomainRecordByType(ctx, rec, rr, "A", ttl)
+}
+
+func (c *alidnsClient) updateDomainRecordByType(ctx context.Context, rec alidnsRecord, rr, recordType string, ttl int64) error {
 	params := map[string]string{
 		"RecordId": rec.RecordId,
 		"RR":       rr,
-		"Type":     "A",
+		"Type":     strings.ToUpper(strings.TrimSpace(recordType)),
 		"Value":    strings.TrimSpace(rec.Value),
 		"TTL":      strconv.FormatInt(ttl, 10),
 	}
@@ -293,6 +374,18 @@ func (c *alidnsClient) deleteDomainRecord(ctx context.Context, recordID string) 
 // exact RR/Type filtering, create-before-delete ordering, in-place TTL/status updates,
 // and exact RecordId deletion.
 func syncAliDNS(ctx context.Context, c *alidnsClient, zone, sub string, ips []string, ttl int) error {
+	return syncAliDNSByType(ctx, c, zone, sub, "A", ips, ttl)
+}
+
+func syncAliDNSAAAA(ctx context.Context, c *alidnsClient, zone, sub string, ipv6s []string, ttl int) error {
+	unique, err := normalizePublicIPv6List(ipv6s)
+	if err != nil {
+		return err
+	}
+	return syncAliDNSByType(ctx, c, zone, sub, "AAAA", unique, ttl)
+}
+
+func syncAliDNSByType(ctx context.Context, c *alidnsClient, zone, sub, recordType string, ips []string, ttl int) error {
 	effectiveTTL := int64(600)
 	if ttl >= 60 {
 		effectiveTTL = int64(ttl)
@@ -305,7 +398,8 @@ func syncAliDNS(ctx context.Context, c *alidnsClient, zone, sub string, ips []st
 	if targetSub == "" {
 		targetSub = "@"
 	}
-	current, err := c.listDomainRecords(ctx, domain, targetSub)
+	recordType = strings.ToUpper(strings.TrimSpace(recordType))
+	current, err := c.listDomainRecordsByType(ctx, domain, targetSub, recordType)
 	if err != nil {
 		return fmt.Errorf("AliDNS 查询失败，请检查域名和权限: %s", app.RedactLogMessage(err.Error()))
 	}
@@ -327,12 +421,16 @@ func syncAliDNS(ctx context.Context, c *alidnsClient, zone, sub string, ips []st
 	present := map[string]bool{}
 	var remove, updateTTL, enableRecs []alidnsRecord
 	for _, rec := range ordered {
-		if !strings.EqualFold(strings.TrimSpace(rec.Type), "A") || !strings.EqualFold(strings.TrimSpace(rec.RR), targetSub) {
+		if !strings.EqualFold(strings.TrimSpace(rec.Type), recordType) || !strings.EqualFold(strings.TrimSpace(rec.RR), targetSub) {
 			continue
 		}
 		val := strings.TrimSpace(rec.Value)
+		if canon, ok := canonicalRecordIP(recordType, val); ok {
+			val = canon
+		}
 		if slices.Contains(ips, val) && !present[val] {
 			present[val] = true
+			rec.Value = val
 			if ttl > 0 && rec.TTL != effectiveTTL && !(effectiveTTL < 600 && rec.TTL == 600) {
 				updateTTL = append(updateTTL, rec)
 			}
@@ -349,9 +447,9 @@ func syncAliDNS(ctx context.Context, c *alidnsClient, zone, sub string, ips []st
 		if present[ip] {
 			continue
 		}
-		if err := c.addDomainRecord(ctx, domain, targetSub, ip, effectiveTTL); err != nil {
+		if err := c.addDomainRecordByType(ctx, domain, targetSub, recordType, ip, effectiveTTL); err != nil {
 			if effectiveTTL < 600 && isAliDNSTTLFloorError(err) {
-				if retryErr := c.addDomainRecord(ctx, domain, targetSub, ip, 600); retryErr == nil {
+				if retryErr := c.addDomainRecordByType(ctx, domain, targetSub, recordType, ip, 600); retryErr == nil {
 					continue
 				} else {
 					return fmt.Errorf("AliDNS 添加解析未成功，已保留旧地址: %s", app.RedactLogMessage(retryErr.Error()))
@@ -363,12 +461,12 @@ func syncAliDNS(ctx context.Context, c *alidnsClient, zone, sub string, ips []st
 
 	// 2. Update TTL and re-enable disabled records in-place by exact RecordId.
 	for _, rec := range updateTTL {
-		if err := c.updateDomainRecord(ctx, rec, targetSub, effectiveTTL); err != nil && !isAliDNSDuplicateError(err) {
+		if err := c.updateDomainRecordByType(ctx, rec, targetSub, recordType, effectiveTTL); err != nil && !isAliDNSDuplicateError(err) {
 			if effectiveTTL < 600 && isAliDNSTTLFloorError(err) {
 				if rec.TTL == 600 {
 					continue
 				}
-				if retryErr := c.updateDomainRecord(ctx, rec, targetSub, 600); retryErr == nil || isAliDNSDuplicateError(retryErr) {
+				if retryErr := c.updateDomainRecordByType(ctx, rec, targetSub, recordType, 600); retryErr == nil || isAliDNSDuplicateError(retryErr) {
 					continue
 				} else {
 					return fmt.Errorf("AliDNS 更新解析 TTL 失败，请检查记录: %s", app.RedactLogMessage(retryErr.Error()))

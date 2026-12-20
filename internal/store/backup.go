@@ -37,6 +37,9 @@ var optionalBackupTables = []string{
 	"keepalives",
 	"dns_records",
 	"sg_temp_rules",
+	"swas_instances",
+	"stock_watches",
+	"cdt_status_cache",
 }
 
 // InspectSnapshot opens an extracted backup SQLite file read-only to verify
@@ -103,6 +106,8 @@ func (s *Store) InspectSnapshot(path string, encryptionKey [32]byte) (*app.Backu
 		"keepalives":     countTable(source, "keepalives", "enabled=1"),
 		"apiKeys":        countTable(source, "api_keys", "revoked_at=0"),
 		"passkeys":       countTable(source, "passkey_credentials", ""),
+		"swasInstances":  countTable(source, "swas_instances", ""),
+		"stockWatches":   countTable(source, "stock_watches", ""),
 		"logs":           countTable(source, "logs", ""),
 	}
 	currentCounts := map[string]int{
@@ -115,6 +120,8 @@ func (s *Store) InspectSnapshot(path string, encryptionKey [32]byte) (*app.Backu
 		"keepalives":     countTable(s.DB, "keepalives", "enabled=1"),
 		"apiKeys":        countTable(s.DB, "api_keys", "revoked_at=0"),
 		"passkeys":       countTable(s.DB, "passkey_credentials", ""),
+		"swasInstances":  countTable(s.DB, "swas_instances", ""),
+		"stockWatches":   countTable(s.DB, "stock_watches", ""),
 		"logs":           countTable(s.DB, "logs", ""),
 	}
 
@@ -282,12 +289,16 @@ func (s *Store) RestoreSnapshot(path string, encryptionKey [32]byte) error {
 	}
 
 	// Atomically re-encrypt all restored secrets from the backup key to this
-	// installation's persistent disk encryption key.
+	// installation's persistent disk encryption key, and immediately seal any
+	// legacy plaintext secrets so they are never persisted unencrypted.
 	localKey := s.EncryptionKey()
 	if localKey != encryptionKey {
 		if err := reencryptRestoredSecrets(tx, encryptionKey, localKey); err != nil {
 			return rollback(err)
 		}
+	}
+	if err := sealPlaintextRestoredSecrets(tx, localKey); err != nil {
+		return rollback(err)
 	}
 
 	// Verify restored credentials cannot permanently lock out the administrator.
@@ -302,7 +313,7 @@ func (s *Store) RestoreSnapshot(path string, encryptionKey [32]byte) error {
 	if err := tx.QueryRow(`SELECT value FROM settings WHERE key='password_login_enabled'`).Scan(&passLoginEnabled); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return rollback(err)
 	}
-	if strings.TrimSpace(passLoginEnabled) == "0" {
+	if !restoredSettingBool(passLoginEnabled, true) {
 		var pkCount int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM passkey_credentials`).Scan(&pkCount); err != nil {
 			return rollback(err)
@@ -508,6 +519,145 @@ func reencryptRestoredSecrets(tx *sql.Tx, fromKey, toKey [32]byte) error {
 						item[k] = sealed
 						changed = true
 					}
+				}
+			}
+			if changed {
+				encoded, mErr := json.Marshal(groupItems)
+				if mErr != nil {
+					return mErr
+				}
+				if _, uErr := tx.Exec(`UPDATE settings SET value=? WHERE key='account_groups'`, string(encoded)); uErr != nil {
+					return uErr
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func restoredSettingBool(value string, defaultValue bool) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" || trimmed == "<nil>" {
+		return defaultValue
+	}
+	return trimmed == "1" || strings.EqualFold(trimmed, "true")
+}
+
+func sealPlaintextRestoredSecrets(tx *sql.Tx, toKey [32]byte) error {
+	sealColumn := func(table, idCol, secretCol string) error {
+		rows, err := tx.Query(`SELECT ` + idCol + `,` + secretCol + ` FROM ` + table + ` WHERE ` + secretCol + ` IS NOT NULL AND ` + secretCol + `<>'' AND ` + secretCol + ` NOT LIKE 'ENC1%'`)
+		if err != nil {
+			return err
+		}
+		type item struct {
+			id  any
+			val string
+		}
+		var list []item
+		for rows.Next() {
+			var id any
+			var val string
+			if err := rows.Scan(&id, &val); err != nil {
+				rows.Close()
+				return err
+			}
+			list = append(list, item{id: id, val: val})
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		for _, it := range list {
+			sealed, err := SealWithKey(it.val, toKey)
+			if err != nil {
+				return fmt.Errorf("seal %s.%s: %w", table, secretCol, err)
+			}
+			if _, err := tx.Exec(`UPDATE `+table+` SET `+secretCol+`=? WHERE `+idCol+`=?`, sealed, it.id); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	if err := sealColumn("accounts", "id", "access_key_secret"); err != nil {
+		return err
+	}
+	if err := sealColumn("passkey_credentials", "id", "credential_data"); err != nil {
+		return err
+	}
+	if err := sealColumn("traffic_probes", "id", "token_encrypted"); err != nil {
+		return err
+	}
+	if err := sealColumn("spot_templates", "id", "login_password"); err != nil {
+		return err
+	}
+
+	for _, key := range secretSettingKeys {
+		var value string
+		err := tx.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&value)
+		if errors.Is(err, sql.ErrNoRows) || value == "" || strings.HasPrefix(value, "ENC1") {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read restored secret setting %s: %w", key, err)
+		}
+		sealed, sealErr := SealWithKey(value, toKey)
+		if sealErr != nil {
+			return sealErr
+		}
+		if _, err := tx.Exec(`UPDATE settings SET value=? WHERE key=?`, sealed, key); err != nil {
+			return fmt.Errorf("seal restored secret setting %s: %w", key, err)
+		}
+	}
+
+	var rawGroupSecrets string
+	err := tx.QueryRow(`SELECT value FROM settings WHERE key='account_group_secrets'`).Scan(&rawGroupSecrets)
+	if err == nil && strings.TrimSpace(rawGroupSecrets) != "" {
+		var secretMap map[string]string
+		if json.Unmarshal([]byte(rawGroupSecrets), &secretMap) == nil && len(secretMap) > 0 {
+			changed := false
+			for k, v := range secretMap {
+				if v == "" || strings.HasPrefix(v, "ENC1") {
+					continue
+				}
+				sealed, sealErr := SealWithKey(v, toKey)
+				if sealErr != nil {
+					return fmt.Errorf("seal account_group_secrets[%s]: %w", k, sealErr)
+				}
+				secretMap[k] = sealed
+				changed = true
+			}
+			if changed {
+				encoded, mErr := json.Marshal(secretMap)
+				if mErr != nil {
+					return mErr
+				}
+				if _, uErr := tx.Exec(`UPDATE settings SET value=? WHERE key='account_group_secrets'`, string(encoded)); uErr != nil {
+					return uErr
+				}
+			}
+		}
+	}
+
+	var rawGroups string
+	err = tx.QueryRow(`SELECT value FROM settings WHERE key='account_groups'`).Scan(&rawGroups)
+	if err == nil && strings.TrimSpace(rawGroups) != "" {
+		var groupItems []map[string]any
+		if json.Unmarshal([]byte(rawGroups), &groupItems) == nil && len(groupItems) > 0 {
+			changed := false
+			for i, item := range groupItems {
+				for _, field := range []string{"AccessKeySecret", "accessKeySecret"} {
+					strVal, ok := item[field].(string)
+					if !ok || strings.TrimSpace(strVal) == "" || strVal == "********" || strings.HasPrefix(strVal, "ENC1") {
+						continue
+					}
+					sealed, sealErr := SealWithKey(strVal, toKey)
+					if sealErr != nil {
+						return fmt.Errorf("seal account_groups[%d].%s: %w", i, field, sealErr)
+					}
+					item[field] = sealed
+					changed = true
 				}
 			}
 			if changed {

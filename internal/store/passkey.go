@@ -194,9 +194,6 @@ func (s *Store) ConsumePasskeyChallenge(id, kind, sessionID string) (string, boo
 	var data string
 	var expiresAt int64
 	err = tx.QueryRow(`SELECT session_data,expires_at FROM passkey_challenges WHERE id=? AND kind=? AND session_id=?`, id, kind, hashedSessionID).Scan(&data, &expiresAt)
-	if errors.Is(err, sql.ErrNoRows) && rawSessionID != "" {
-		err = tx.QueryRow(`SELECT session_data,expires_at FROM passkey_challenges WHERE id=? AND kind=? AND session_id=?`, id, kind, rawSessionID).Scan(&data, &expiresAt)
-	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}

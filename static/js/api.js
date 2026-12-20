@@ -127,6 +127,7 @@
     config,
     configBaseline,
     validateAccounts,
+    accountsOverride,
     fetchImpl,
     fetchConfig,
     syncSettings,
@@ -138,11 +139,12 @@
   }) => {
     const doFetch = fetchImpl || request;
     if (scope === 'accounts') {
-      if (validateAccounts && !validateAccounts()) return false;
+      const accountsPayload = Array.isArray(accountsOverride) ? accountsOverride : (config.value.Accounts || []);
+      if (validateAccounts && !validateAccounts(accountsPayload)) return false;
       const res = await doFetch('index.php?action=save_config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ save_scope: 'accounts', Accounts: config.value.Accounts || [] })
+        body: JSON.stringify({ save_scope: 'accounts', Accounts: accountsPayload })
       });
       const data = await res.json().catch(() => {throw new Error('响应异常，请刷新后核对操作结果')});
       if (!res.ok || data.success === false) {
@@ -207,11 +209,16 @@
     if (value == null || typeof value === 'boolean' || (typeof value === 'string' && !value.trim())) return '--';
     const num = Number(value);
     if (!Number.isFinite(num)) return '--';
+    const cur = String(currency || 'CNY').trim().toUpperCase() || 'CNY';
     if (root.ECSBillingDisplay?.amount) {
-      return root.ECSBillingDisplay.amount(num, currency);
+      return root.ECSBillingDisplay.amount(num, cur);
     }
-    const sym = currency === 'USD' ? '$' : currency === 'CNY' ? '¥' : `${currency} `;
-    return `${sym}${num.toFixed(6).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')}`;
+    const sym = cur === 'USD' ? '$' : cur === 'CNY' ? '¥' : `${cur} `;
+    let formatted = Math.abs(num).toFixed(6).replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
+    const isZero = Number(formatted) === 0;
+    if (isZero) formatted = '0';
+    const sign = num < 0 && !isZero ? '-' : '';
+    return `${sign}${sym}${formatted}`;
   };
 
   return {

@@ -108,15 +108,22 @@ func (w *Worker) resumeCut(ctx context.Context, g app.RotationGroup, all map[int
 		if w.Store.StopBlocked(old.ID) || old.InstanceStatus != "Running" || old.AutoStartBlocked || effectiveAccountIP(old) != p.OldIP || old.ScheduleBlockedByTraffic || old.SoftBreakerState != "" || probeService(ctx, p.OldIP, g.Plan.Port) != nil {
 			return "", true, fmt.Errorf("新旧服务均无法确认，保留现状，请人工接管")
 		}
+		gRollback := g
+		gRollback.ActiveAccountID = old.ID
+		var oldV6 []string
+		if v6 := accountIPv6(old); v6 != "" {
+			oldV6 = []string{v6}
+		}
 		if g.DomainRecord != "" {
 			if p.OldIP == "" {
 				return "", true, fmt.Errorf("回滚缺少原地址")
 			}
-			if err := w.syncRotationDNS(ctx, g, []string{p.OldIP}); err != nil {
+			if err := w.syncRotationDNSWithIPv6(ctx, gRollback, []string{p.OldIP}, oldV6); err != nil {
 				return "", true, err
 			}
 		} else if p.OldIP != "" && w.ddnsCanSyncExplicit() {
-			if err := w.SyncBoundDNSForGroup(ctx, g, []string{p.OldIP}, true); err != nil {
+			rollbackIPs := append([]string{p.OldIP}, oldV6...)
+			if err := w.SyncBoundDNSForGroup(ctx, gRollback, rollbackIPs, true); err != nil {
 				return "", true, err
 			}
 		}

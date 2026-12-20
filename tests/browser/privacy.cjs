@@ -11,7 +11,7 @@ const root=process.cwd();
  page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,200))});
  page.on('pageerror',e=>errors.push(e.message));
  const data=['cn-hongkong','ap-southeast-1','ap-northeast-1','cn-hongkong','us-west-1','eu-central-1'].map((regionId,i)=>({
-   id:i+1,regionId,groupKey:'private-key-'+i,instanceName:['香港一号','新加坡节点','东京主机','香港备用','硅谷节点','法兰克福'][i],instanceId:'i-secret-'+i,publicIp:i===1?'2001:db8:0:1::2222':'192.0.2.'+(101+i),privateIp:'10.0.2.'+i,remark:'private-alias-'+i,
+   id:i+1,regionId,groupKey:'LTAIsecret'+i+'|'+regionId,instanceName:['香港一号','新加坡节点','东京主机','香港备用','硅谷节点','法兰克福'][i],instanceId:'i-secret-'+i,publicIp:i===1?'2001:db8:0:1::2222':'192.0.2.'+(101+i),privateIp:'10.0.2.'+i,remark:'private-alias-'+i,
    trafficUsed:24.73+8*i,percentageOfUse:20,trafficScope:'instance',maxTraffic:200,status:i===5?'Stopped':'Running',updatedAt:Math.round(Date.now()/1000),internetMaxBandwidthOut:[1000,200,100,500,200,300][i]
  }));
  const Accounts=data.map((a,i)=>({...a,AccessKeyId:'LTAIsecret'+i,AccessKeySecretSet:true,instanceCount:1,usageUsed:a.trafficUsed,usagePercent:21,trafficScope:'account',billing:{enabled:true,balance:31.5,monthly_cost:i%2?3.56:23.98,currency:'CNY',cost_currency:i%2?'USD':'CNY'}}));
@@ -107,18 +107,24 @@ const root=process.cwd();
   assert.equal(await page.locator('.book-identity .mosaic').count(),12);
   assert.equal(await page.locator('.book-money strong').count(),12);
   await snap('book-'+w);
-  await button('更多账号操作');
-  await checkMask('account menu');
-  await button('移除账号');
+  assert.equal(await page.locator('.book-options').count(),0);
+  await button('编辑与检测');
   await checkMask('declined disclosure');
-  await page.keyboard.press('Escape');
   await button('查看账单明细');await page.locator('.bill-sheet .data-table').waitFor();
   await checkMask('bills');await snap('billing-'+w);
   await page.locator('.bill-sheet .mask-switch').click();
   assert((await page.locator('.bill-sheet').innerText()).includes('i-secret'));
   await page.locator('.bill-sheet .mask-switch').click();await button('近 14 天');await checkMask('14d');
   await page.keyboard.press('Escape');
-  await nav(1);await checkMask('instances');await button('详情');await page.locator('.drawer-panel').waitFor();await checkMask('drawer');
+  await nav(1);await checkMask('instances');
+  const acctFilterSel=page.locator('select[aria-label="按账号筛选"]');
+  const acctFilterVals=await acctFilterSel.evaluate(el=>({value:el.value,options:Array.from(el.options).map(o=>o.value),html:el.outerHTML}));
+  assert.deepEqual(acctFilterVals.options,['','0','1','2','3','4','5']);
+  assert.doesNotMatch(acctFilterVals.html,/LTAI|private-key|private-alias/);
+  await acctFilterSel.selectOption('1');
+  await checkMask('instances-account-filter');
+  await acctFilterSel.selectOption('');
+  await button('详情');await page.locator('.drawer-panel').waitFor();await checkMask('drawer');
   if(w===390||w===1366)await snap('detail-'+w);
   await page.keyboard.press('Escape');
   await nav(3);await checkMask('rotation');

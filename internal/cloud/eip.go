@@ -47,6 +47,7 @@ func IsStopChargingUnsupported(err error) bool {
 			"operationdenied.localdisk", "operationdenied.prepaidinstance",
 			"operationdenied.classicnetwork", "operationdenied.notsupported",
 			"instancechargetype.notsupport",
+			"invalidinstancechargetype", "instancewithlocaldisknotsupported",
 		} {
 			if strings.Contains(code, kw) || strings.Contains(msg, kw) {
 				return true
@@ -55,7 +56,7 @@ func IsStopChargingUnsupported(err error) bool {
 		return false
 	}
 	lower := strings.ToLower(err.Error())
-	for _, kw := range []string{"stopcharging", "economicalmode", "operationdenied.nostock", "chargetypeviolation", "不支持节省停机"} {
+	for _, kw := range []string{"stopcharging", "economicalmode", "operationdenied.nostock", "chargetypeviolation", "invalidinstancechargetype", "instancewithlocaldisknotsupported", "不支持节省停机"} {
 		if strings.Contains(lower, kw) {
 			return true
 		}

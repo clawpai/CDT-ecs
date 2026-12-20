@@ -69,6 +69,8 @@ type Server struct {
 	ReleaseHTTPClient       *http.Client
 	FXFetcher               func(context.Context, time.Time) (app.FXQuote, error)
 	fxRefreshInFlight       atomic.Bool
+	verifyDNSFunc           func(ctx context.Context, fqdn, recordType string, expectedIPs []string, proxied bool) (*notify.DoHVerifyResult, error)
+	startedAt               time.Time
 }
 
 type cachedAsset struct {
@@ -101,6 +103,7 @@ func New(st *store.Store, dataDir, templatePath, setupToken string, client cloud
 		Log:         log.Default(),
 		rateBuckets: map[string][]int64{},
 		previews:    map[string]map[string]any{},
+		startedAt:   time.Now(),
 	}
 	srv.SetTrustedProxies("127.0.0.1/8,::1/128")
 	return srv
@@ -387,6 +390,10 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/healthz" {
 		s.json(w, 200, map[string]any{"ok": true, "initialized": s.Store.IsInitialized(), "version": fallback(app.Version, "dev")})
+		return
+	}
+	if r.URL.Path == "/metrics" {
+		s.handleMetrics(w, r)
 		return
 	}
 	if r.URL.Path == "/probe/install.sh" {
@@ -848,7 +855,7 @@ func (s *Server) authenticatedAction(w http.ResponseWriter, r *http.Request, act
 		return
 	}
 	data, decodeErr := readJSON(r)
-	if decodeErr != nil && s.mutating(action) && r.ContentLength != 0 {
+	if decodeErr != nil && s.mutating(action) {
 		s.error(w, 400, decodeErr.Error())
 		return
 	}
@@ -939,6 +946,66 @@ func (s *Server) authenticatedAction(w http.ResponseWriter, r *http.Request, act
 		s.batchLabelInstances(w, data)
 	case "save_account_group_label":
 		s.saveAccountGroupLabel(w, data)
+	case "get_cdt_diagnostics":
+		s.getCDTDiagnostics(w, r, data)
+	case "open_cdt_service":
+		s.openCDTService(w, r, data)
+	case "list_swas_instances":
+		s.listSWASInstances(w)
+	case "sync_swas_instances":
+		s.syncSWASInstances(w, r, data)
+	case "control_swas_instance":
+		s.controlSWASInstance(w, r, data)
+	case "save_swas_guard":
+		s.saveSWASGuard(w, data)
+	case "list_swas_firewall":
+		s.listSWASFirewall(w, r, data)
+	case "add_swas_firewall":
+		s.addSWASFirewall(w, r, data)
+	case "delete_swas_firewall":
+		s.deleteSWASFirewall(w, r, data)
+	case "modify_instance_spec":
+		s.modifyInstanceSpec(w, r, data)
+	case "list_instance_disks":
+		s.listInstanceDisks(w, r, data)
+	case "resize_instance_disk":
+		s.resizeInstanceDisk(w, r, data)
+	case "list_key_pairs":
+		s.listKeyPairs(w, r, data)
+	case "create_key_pair":
+		s.createKeyPair(w, r, data)
+	case "import_key_pair":
+		s.importKeyPair(w, r, data)
+	case "attach_key_pair":
+		s.attachKeyPair(w, r, data)
+	case "detach_key_pair":
+		s.detachKeyPair(w, r, data)
+	case "list_self_images":
+		s.listSelfImages(w, r, data)
+	case "create_custom_image":
+		s.createCustomImage(w, r, data)
+	case "copy_custom_image":
+		s.copyCustomImage(w, r, data)
+	case "delete_custom_image":
+		s.deleteCustomImage(w, r, data)
+	case "save_account_v4_policy":
+		s.saveAccountV4Policy(w, data)
+	case "list_stock_watches":
+		s.listStockWatches(w)
+	case "save_stock_watch":
+		s.saveStockWatch(w, data)
+	case "delete_stock_watch":
+		s.deleteStockWatch(w, data)
+	case "check_stock_watch_now":
+		s.checkStockWatchNow(w, r, data)
+	case "generate_ram_policy":
+		s.generateRAMPolicy(w, r, data)
+	case "audit_ram_access_keys":
+		s.auditRAMAccessKeys(w, r, data)
+	case "batch_import_accounts":
+		s.batchImportAccounts(w, data)
+	case "export_diagnostics":
+		s.exportDiagnostics(w)
 	case "preview_eip_replace":
 		s.previewEIPReplace(w, r, data)
 	case "start_eip_replace":
@@ -1696,24 +1763,24 @@ func (s *Server) status(w http.ResponseWriter) {
 
 	threshold := float64(numberString(s.Store.GetSetting("traffic_threshold", ""), 95))
 	now := time.Now()
-	curMonth := app.BillingNow(now).Format("2006-01")
 	data := make([]map[string]any, 0, len(accounts))
 	for _, a := range accounts {
 		if a.InstanceID == "" {
 			continue
 		}
+		acctCycle := app.BillingCycleKey(now, a.TrafficResetDay)
 		effectiveUsed := a.TrafficUsed
 		effectiveSource := "none"
-		if a.TrafficAPIStatus == "fallback_cdt" && (a.TrafficBillingMonth == curMonth || a.TrafficBillingMonth == "") {
+		if a.TrafficAPIStatus == "fallback_cdt" && (a.TrafficBillingMonth == acctCycle || a.TrafficBillingMonth == "") {
 			effectiveSource = "cdt"
-		} else if (a.TrafficAPIStatus == "ok" || (a.TrafficAPIStatus == "" && a.TrafficUsed > 0)) && (a.TrafficBillingMonth == curMonth || a.TrafficBillingMonth == "") {
+		} else if (a.TrafficAPIStatus == "ok" || (a.TrafficAPIStatus == "" && a.TrafficUsed > 0)) && (a.TrafficBillingMonth == acctCycle || a.TrafficBillingMonth == "") {
 			effectiveSource = "cms"
 		}
 		var probeInfo any
 		if p, ok := probeByAcc[a.ID]; ok && p.Enabled {
 			poolLimit := s.Store.PoolLimit(a)
-			apiAvail := a.TrafficAPIStatus == "ok" && (a.TrafficBillingMonth == curMonth || a.TrafficBillingMonth == "")
-			sameMonthStamp := p.LastReportAt > 0 && app.BillingNow(time.Unix(p.LastReportAt, 0)).Format("2006-01") == curMonth
+			apiAvail := a.TrafficAPIStatus == "ok" && (a.TrafficBillingMonth == acctCycle || a.TrafficBillingMonth == "")
+			sameMonthStamp := p.LastReportAt > 0 && app.BillingCycleKey(time.Unix(p.LastReportAt, 0), a.TrafficResetDay) == acctCycle
 			guardOK := worker.ProbeGuardValid(p.EffectiveGB, a.TrafficUsed, poolLimit, apiAvail)
 			probeInfo = map[string]any{
 				"online":         p.Online && sameMonthStamp,
@@ -1730,10 +1797,10 @@ func (s *Server) status(w http.ResponseWriter) {
 				"load1":          p.Load1,
 				"uptimeSec":      p.UptimeSec,
 			}
-			if p.Online && sameMonthStamp && p.BillingMonth == curMonth && guardOK && p.EffectiveGB > effectiveUsed {
+			if p.Online && sameMonthStamp && p.BillingMonth == acctCycle && guardOK && p.EffectiveGB > effectiveUsed {
 				effectiveUsed = p.EffectiveGB
 				effectiveSource = "probe"
-			} else if p.Online && sameMonthStamp && p.BillingMonth == curMonth && guardOK && effectiveSource == "none" {
+			} else if p.Online && sameMonthStamp && p.BillingMonth == acctCycle && guardOK && effectiveSource == "none" {
 				effectiveUsed = p.EffectiveGB
 				effectiveSource = "probe"
 			}
@@ -1786,6 +1853,10 @@ func (s *Server) status(w http.ResponseWriter) {
 		if domains == nil {
 			domains = []string{}
 		}
+		resetDay := a.TrafficResetDay
+		if resetDay < 1 || resetDay > 28 {
+			resetDay = 1
+		}
 		data = append(data, map[string]any{
 			"trafficStop": attempt.Phase,
 			"id":          a.ID, "accountId": a.ID, "instanceId": a.InstanceID, "instanceName": a.InstanceName,
@@ -1800,7 +1871,10 @@ func (s *Server) status(w http.ResponseWriter) {
 			"stoppedMode": a.StoppedMode, "preferredStopMode": a.PreferredStopMode, "sortOrder": a.SortOrder,
 			"keepChargingWarning": a.InstanceStatus == "Stopped" && a.StoppedMode == "KeepCharging",
 			"owner":               owner, "keepalive": kaInfo, "eipTask": eipInfo, "boundDomains": domains,
-			"publicIp": a.PublicIP, "privateIp": a.PrivateIP,
+			"publicIp": a.PublicIP, "publicIpv6": a.PublicIPv6, "privateIp": a.PrivateIP,
+			"internetChargeType": a.InternetChargeType, "trafficResetDay": resetDay,
+			"bwScheduleEnabled": a.BwScheduleEnabled, "bwScheduleLowStart": a.BwScheduleLowStart, "bwScheduleLowEnd": a.BwScheduleLowEnd,
+			"bwScheduleLowMbps": a.BwScheduleLowMbps, "bwScheduleNormalMbps": a.BwScheduleNormalMbps, "bwScheduleActive": a.BwScheduleActive,
 			"vpcId": a.VPCID, "vswitchId": a.VSwitchID, "securityGroupId": a.SecurityGroupID,
 			"trafficUsed": a.TrafficUsed, "cmsTrafficUsed": a.TrafficUsed, "effectiveTrafficUsed": effectiveUsed, "effectiveTrafficSource": effectiveSource,
 			"throttledOrigBandwidth": throttledOrig, "throttledTo": throttledTo, "throttledAt": throttledAt,
@@ -2115,12 +2189,10 @@ func (s *Server) saveConfigWithSession(data map[string]any, currentSessionID str
 	if err := s.validateNotifications(data); err != nil {
 		return err
 	}
-	passwordChanged := false
-	if password := stringValue(data["admin_password"]); password != "" && password != "********" {
-		if err := s.Store.SetAdminPassword(password); err != nil {
+	if _, hasAccounts := data["Accounts"]; hasAccounts {
+		if _, _, err := s.parseAndValidateAccounts(data); err != nil {
 			return err
 		}
-		passwordChanged = true
 	}
 	updates := map[string]string{}
 	for key, value := range map[string]any{"traffic_warnings": warnings, "traffic_threshold": threshold, "shutdown_mode": fallback(stringValue(data["shutdown_mode"]), "KeepCharging"), "force_stop": bool01(data["force_stop"]), "threshold_action": fallback(stringValue(data["threshold_action"]), "stop_and_notify"), "keep_alive": bool01(data["keep_alive"]), "monthly_auto_start": bool01(data["monthly_auto_start"]), "api_interval": interval, "enable_billing": bool01(data["enable_billing"]), "password_login_enabled": bool01(passwordLoginEnabled)} {
@@ -2135,8 +2207,14 @@ func (s *Server) saveConfigWithSession(data map[string]any, currentSessionID str
 	if _, ok := data["auto_orphan_audit"]; ok {
 		updates["auto_orphan_audit"] = bool01(data["auto_orphan_audit"])
 	}
-	if _, ok := data["auto_throttle_enabled"]; ok {
-		enabled := truthy(data["auto_throttle_enabled"])
+	_, hasThrottleEnabled := data["auto_throttle_enabled"]
+	_, hasThrottlePct := data["auto_throttle_percent"]
+	_, hasThrottleMbps := data["auto_throttle_mbps"]
+	if hasThrottleEnabled || hasThrottlePct || hasThrottleMbps {
+		enabled := settingBool(s.Store.GetSetting("auto_throttle_enabled", ""), false)
+		if hasThrottleEnabled {
+			enabled = truthy(data["auto_throttle_enabled"])
+		}
 		trigPct := number(data["auto_throttle_percent"], numberString(s.Store.GetSetting("auto_throttle_percent", ""), 85))
 		mbps := number(data["auto_throttle_mbps"], numberString(s.Store.GetSetting("auto_throttle_mbps", ""), 50))
 		if enabled && (trigPct < 1 || trigPct >= threshold) {
@@ -2202,29 +2280,32 @@ func (s *Server) saveConfigWithSession(data map[string]any, currentSessionID str
 		}
 		updates["bill_spike_pct"] = strconv.Itoa(pct)
 	}
-	s.Store.ActionMu.Lock()
-	if !passwordLoginEnabled && s.Store.PasskeyCount() == 0 {
-		s.Store.ActionMu.Unlock()
-		return fmt.Errorf("关闭密码登录前请先设置至少一个 Passkey")
-	}
-	settingsErr := s.Store.SetSettings(updates)
-	s.Store.ActionMu.Unlock()
-	if settingsErr != nil {
-		return settingsErr
-	}
-	if passwordChanged || (wasPasswordLoginEnabled && !passwordLoginEnabled) {
-		s.Store.RevokeAllAuthArtifactsExcept(currentSessionID)
-	}
 	if brand, ok := data["AppBrand"].(map[string]any); ok {
 		logoURL := strings.TrimSpace(stringValue(brand["logo_url"]))
 		if !validBrandLogoURL(logoURL) {
 			return fmt.Errorf("Logo 地址只允许使用站内路径或 https:// 链接")
 		}
-		_ = s.Store.SetSetting("app_name", brandName)
-		_ = s.Store.SetSetting("app_logo_url", logoURL)
+		updates["app_name"] = brandName
+		updates["app_logo_url"] = logoURL
 		if rawPreset, hasPreset := brand["logo_preset"]; hasPreset {
-			_ = s.Store.SetSetting("app_logo_preset", validLogoPreset(stringValue(rawPreset)))
+			updates["app_logo_preset"] = validLogoPreset(stringValue(rawPreset))
 		}
+	}
+	passwordChanged := false
+	if password := stringValue(data["admin_password"]); password != "" && password != "********" {
+		hash, err := store.HashAdminPassword(password)
+		if err != nil {
+			return err
+		}
+		updates["admin_password"] = hash
+		passwordChanged = true
+	}
+	revokeAuth := passwordChanged || (wasPasswordLoginEnabled && !passwordLoginEnabled)
+	s.Store.ActionMu.Lock()
+	settingsErr := s.Store.SaveConfigAtomic(updates, !passwordLoginEnabled, revokeAuth, currentSessionID)
+	s.Store.ActionMu.Unlock()
+	if settingsErr != nil {
+		return settingsErr
 	}
 	if err := s.saveIntegrations(data); err != nil {
 		return err
@@ -2400,97 +2481,104 @@ func (s *Server) saveConfigWithSession(data map[string]any, currentSessionID str
 	return nil
 }
 
-func (s *Server) saveAccounts(data map[string]any) ([]string, error) {
-	var warnings []string
+type groupLabelPresence struct {
+	hasColor bool
+	hasNote  bool
+}
+
+func (s *Server) parseAndValidateAccounts(data map[string]any) ([]app.AccountGroup, []groupLabelPresence, error) {
 	raw, ok := data["Accounts"].([]any)
 	if !ok {
-		return nil, fmt.Errorf("账号列表格式无效")
+		return nil, nil, fmt.Errorf("账号列表格式无效")
 	}
 	if err := validateAccountRegionUniqueness(raw); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if raw, ok := data["Accounts"].([]any); ok {
-		type groupLabelPresence struct {
-			hasColor bool
-			hasNote  bool
+	oldGroups, _ := s.Store.LoadGroups()
+	groups := make([]app.AccountGroup, 0, len(raw))
+	labelPresence := make([]groupLabelPresence, 0, len(raw))
+	for _, v := range raw {
+		rawMap, _ := v.(map[string]any)
+		b, _ := json.Marshal(v)
+		var g app.AccountGroup
+		if json.Unmarshal(b, &g) != nil || strings.TrimSpace(g.AccessKeyID) == "" || strings.TrimSpace(g.RegionID) == "" || !validServerRegionID(g.RegionID) {
+			return nil, nil, fmt.Errorf("账号或地域格式无效，请检查输入")
 		}
-		oldGroups, _ := s.Store.LoadGroups()
-		groups := make([]app.AccountGroup, 0, len(raw))
-		labelPresence := make([]groupLabelPresence, 0, len(raw))
-		for _, v := range raw {
-			rawMap, _ := v.(map[string]any)
-			b, _ := json.Marshal(v)
-			var g app.AccountGroup
-			if json.Unmarshal(b, &g) != nil || strings.TrimSpace(g.AccessKeyID) == "" || strings.TrimSpace(g.RegionID) == "" || !validServerRegionID(g.RegionID) {
-				return warnings, fmt.Errorf("账号或地域格式无效，请检查输入")
+		g.AccessKeyID = strings.TrimSpace(g.AccessKeyID)
+		g.RegionID = strings.TrimSpace(g.RegionID)
+		var prevGroup *app.AccountGroup
+		for i := range oldGroups {
+			o := &oldGroups[i]
+			if (g.GroupKey != "" && o.GroupKey == g.GroupKey) || (o.AccessKeyID == g.AccessKeyID && strings.EqualFold(o.RegionID, g.RegionID)) {
+				prevGroup = o
+				break
 			}
-			g.AccessKeyID = strings.TrimSpace(g.AccessKeyID)
-			g.RegionID = strings.TrimSpace(g.RegionID)
-			var prevGroup *app.AccountGroup
-			for i := range oldGroups {
-				o := &oldGroups[i]
-				if (g.GroupKey != "" && o.GroupKey == g.GroupKey) || (o.AccessKeyID == g.AccessKeyID && strings.EqualFold(o.RegionID, g.RegionID)) {
-					prevGroup = o
+		}
+		var presence groupLabelPresence
+		if rawMap != nil {
+			_, presence.hasColor = rawMap["colorTag"]
+			_, presence.hasNote = rawMap["note"]
+			if prevGroup != nil {
+				if !presence.hasColor {
+					g.ColorTag = prevGroup.ColorTag
+				}
+				if !presence.hasNote {
+					g.Note = prevGroup.Note
+				}
+			}
+		}
+		g.ColorTag = app.NormalizeColorTag(g.ColorTag)
+		g.Note = app.TruncateRunes(g.Note, 200)
+		if g.ScheduleEnabled && g.ScheduleMode == "windows" {
+			if err := worker.ValidateWindows(g.Windows); err != nil {
+				return nil, nil, err
+			}
+			g.ScheduleStartEnabled = true
+			g.ScheduleStopEnabled = true
+		}
+		if g.AccessKeySecret == "********" {
+			matched := false
+			for _, o := range oldGroups {
+				if o.GroupKey == g.GroupKey && o.AccessKeyID == g.AccessKeyID && strings.EqualFold(o.RegionID, g.RegionID) && o.AccessKeySecret != "" && o.AccessKeySecret != "********" {
+					g.AccessKeySecret = o.AccessKeySecret
+					matched = true
 					break
 				}
 			}
-			var presence groupLabelPresence
-			if rawMap != nil {
-				_, presence.hasColor = rawMap["colorTag"]
-				_, presence.hasNote = rawMap["note"]
-				if prevGroup != nil {
-					if !presence.hasColor {
-						g.ColorTag = prevGroup.ColorTag
-					}
-					if !presence.hasNote {
-						g.Note = prevGroup.Note
-					}
-				}
-			}
-			g.ColorTag = app.NormalizeColorTag(g.ColorTag)
-			g.Note = app.TruncateRunes(g.Note, 200)
-			if g.ScheduleEnabled && g.ScheduleMode == "windows" {
-				if err := worker.ValidateWindows(g.Windows); err != nil {
-					return warnings, err
-				}
-				g.ScheduleStartEnabled = true
-				g.ScheduleStopEnabled = true
-			}
-			{
-				if g.AccessKeySecret == "********" {
-					matched := false
-					for _, o := range oldGroups {
-						if o.GroupKey == g.GroupKey && o.AccessKeyID == g.AccessKeyID && strings.EqualFold(o.RegionID, g.RegionID) && o.AccessKeySecret != "" && o.AccessKeySecret != "********" {
-							g.AccessKeySecret = o.AccessKeySecret
-							matched = true
-							break
-						}
-					}
-					if !matched {
-						return warnings, fmt.Errorf("修改 AccessKeyId 或地域后，请重新输入完整的 AccessKey Secret")
-					}
-				}
-				if g.AccessKeyID != "" && g.RegionID != "" {
-					if g.MaxTraffic <= 0 {
-						g.MaxTraffic = app.DefaultLimit(g.RegionID)
-					}
-					if g.ScheduleEnabled && g.ScheduleMode == "cron" {
-						if g.ScheduleStartEnabled && strings.TrimSpace(g.StartCron) != "" {
-							if err := worker.ValidateCron(g.StartCron); err != nil {
-								return warnings, fmt.Errorf("开机 Cron 无效: %w", err)
-							}
-						}
-						if g.ScheduleStopEnabled && strings.TrimSpace(g.StopCron) != "" {
-							if err := worker.ValidateCron(g.StopCron); err != nil {
-								return warnings, fmt.Errorf("停机 Cron 无效: %w", err)
-							}
-						}
-					}
-					groups = append(groups, g)
-					labelPresence = append(labelPresence, presence)
-				}
+			if !matched {
+				return nil, nil, fmt.Errorf("修改 AccessKeyId 或地域后，请重新输入完整的 AccessKey Secret")
 			}
 		}
+		if g.AccessKeyID != "" && g.RegionID != "" {
+			if g.MaxTraffic <= 0 {
+				g.MaxTraffic = app.DefaultLimit(g.RegionID)
+			}
+			if g.ScheduleEnabled && g.ScheduleMode == "cron" {
+				if g.ScheduleStartEnabled && strings.TrimSpace(g.StartCron) != "" {
+					if err := worker.ValidateCron(g.StartCron); err != nil {
+						return nil, nil, fmt.Errorf("开机 Cron 无效: %w", err)
+					}
+				}
+				if g.ScheduleStopEnabled && strings.TrimSpace(g.StopCron) != "" {
+					if err := worker.ValidateCron(g.StopCron); err != nil {
+						return nil, nil, fmt.Errorf("停机 Cron 无效: %w", err)
+					}
+				}
+			}
+			groups = append(groups, g)
+			labelPresence = append(labelPresence, presence)
+		}
+	}
+	return groups, labelPresence, nil
+}
+
+func (s *Server) saveAccounts(data map[string]any) ([]string, error) {
+	var warnings []string
+	groups, labelPresence, err := s.parseAndValidateAccounts(data)
+	if err != nil {
+		return warnings, err
+	}
+	{
 		// Update the pool membership and quotas under the same lock used by
 		// automation. Release it before any inventory/network operation.
 		err := func() error {
@@ -3159,6 +3247,35 @@ func (s *Server) replaceIP(w http.ResponseWriter, data map[string]any) {
 		return
 	}
 	oldAllocationID, oldIP := a.EIPAllocationID, a.PublicIP
+	if eipCli, ok := client.(cloud.EIPReplacementClient); ok {
+		prof, profErr := eipCli.InspectEIPProfile(rctx(), a.RegionID, oldAllocationID)
+		if profErr != nil {
+			s.error(w, 400, "读取云端 EIP 配置失败，无法安全执行旧版更换: "+profErr.Error())
+			return
+		}
+		if prof != nil {
+			if pkgID := strings.TrimSpace(prof.BandwidthPackageID); pkgID != "" {
+				s.error(w, 409, fmt.Sprintf("当前 EIP 已加入共享带宽包 (%s)，旧版接口不支持安全迁移共享带宽包；请使用新版安全更换 IP（start_eip_replace）", pkgID))
+				return
+			}
+			if strings.EqualFold(strings.TrimSpace(prof.ChargeType), "PrePaid") {
+				s.error(w, 409, "当前 EIP 为包年包月 (PrePaid)，不支持旧版直接释放更换；请使用新版安全更换 IP（start_eip_replace）核对配置")
+				return
+			}
+			if prof.DeletionProtection {
+				s.error(w, 409, "当前 EIP 已开启删除保护，旧版直接更换会导致旧 EIP 无法释放；请使用新版安全更换 IP（start_eip_replace）或先关闭删除保护")
+				return
+			}
+			if prof.HasReservationData {
+				s.error(w, 409, "当前 EIP 存在未生效变配或续费订单，暂不支持更换；请稍后使用新版安全更换 IP（start_eip_replace）")
+				return
+			}
+			if prof.InstanceID != "" && prof.InstanceID != a.InstanceID {
+				s.error(w, 409, fmt.Sprintf("云端 EIP 当前绑定实例 (%s) 与本地记录 (%s) 不一致，请先同步实例后再使用新版安全更换 IP（start_eip_replace）", prof.InstanceID, a.InstanceID))
+				return
+			}
+		}
+	}
 	alloc, ip, err := allocateEIP(rctx(), client, a.RegionID, maxInt(a.InternetBandwidth, 1))
 	if err != nil {
 		s.error(w, 400, err.Error())
@@ -3278,6 +3395,12 @@ func (s *Server) refreshAccount(w http.ResponseWriter, data map[string]any) {
 		return
 	}
 	a.InstanceStatus, a.PublicIP, a.PrivateIP, a.InstanceType = instance.Status, instance.PublicIP, instance.PrivateIP, instance.InstanceType
+	if instance.PublicIPv6 != "" {
+		a.PublicIPv6 = instance.PublicIPv6
+	}
+	if instance.InternetChargeType != "" {
+		a.InternetChargeType = instance.InternetChargeType
+	}
 	a.CPU, a.Memory, a.OSName = instance.CPU, instance.Memory, instance.OSName
 	if a.PublicIPMode == "eip" && a.EIPAddress != "" {
 		a.PublicIP = a.EIPAddress
@@ -3286,10 +3409,11 @@ func (s *Server) refreshAccount(w http.ResponseWriter, data map[string]any) {
 	bjNow := app.BillingNow(now)
 	a.LastSeenAt, a.MissingCount, a.MissingSince, a.CloudPresence = now.Unix(), 0, 0, "present"
 	month := bjNow.Format("2006-01")
-	if a.TrafficBillingMonth != "" && a.TrafficBillingMonth != month {
+	acctCycle := app.BillingCycleKey(now, a.TrafficResetDay)
+	if a.TrafficBillingMonth != "" && a.TrafficBillingMonth != acctCycle {
 		a.TrafficUsed = 0
 	}
-	a.TrafficBillingMonth = month
+	a.TrafficBillingMonth = acctCycle
 	reading, metricErr := s.helperWorker().SampleTraffic(rctx(), client, *a, now)
 	if metricErr == nil {
 		a.TrafficUsed = reading.GB
@@ -3850,7 +3974,11 @@ func (s *Server) csrfOK(w http.ResponseWriter, r *http.Request) bool {
 }
 func (s *Server) mutating(a string) bool {
 	switch a {
-	case "save_insights", "refresh_fx_rate", "set_maintenance", "upload_backup", "discover_regions", "simulate_traffic", "save_config", "upload_logo", "clear_logs", "logout", "create_ecs", "consume_ecs_create_task", "fetch_instances", "test_account", "preview_ecs_create", "get_bill_details", "get_vnc_url", "get_ecs_disk_options", "control_instance", "reboot_instance", "modify_bandwidth", "restore_throttled_bandwidth", "recover_soft_breaker", "delete_instance", "replace_instance_ip", "refresh_account", "sync_account_group", "sync_instances", "restore_schedule_block", "send_test_email", "send_test_telegram", "send_test_webhook", "send_test_bark", "passkey_register_start", "passkey_register_finish", "rename_passkey", "delete_passkey", "create_backup", "restore_backup", "preview_backup", "create_probe_token", "set_probe_mode", "delete_probe", "calibrate_probe", "save_spot_template", "delete_spot_template", "trigger_spot_rebuild", "save_rotation_group", "delete_rotation_group", "switch_rotation_group", "balance_rotation_group", "budget_rotation_group", "probe_rotation_health", "rotation_wizard_preflight", "apply_rotation_wizard", "refresh_billing", "scan_orphan_resources", "cleanup_orphan_resource", "test_dns_connection", "verify_dns_record", "batch_instance_action", "create_api_key", "revoke_api_key", "revoke_session", "revoke_other_sessions", "start_eip_replace", "rollback_eip_replace", "retry_eip_replace", "release_old_eip", "save_keepalive", "delete_keepalive", "set_preferred_stop_mode", "reorder_instances", "save_dns_record", "bind_dns_record", "delete_dns_record", "reorder_dns_records", "sync_dns_record", "sync_all_dns_records", "run_monitor_now", "get_account_assets", "estimate_ecs_price", "get_spot_price_radar", "get_security_group_rules", "add_security_group_rule", "revoke_security_group_rule", "modify_instance_attr", "set_auto_release_time", "list_instance_snapshots", "create_temp_snapshot", "reset_disk_snapshot", "replace_system_disk", "cloud_assistant_status", "cloud_assistant_exec", "get_instance_metrics", "simulate_budget_rotation", "batch_test_accounts", "save_logo_preset", "save_instance_label", "batch_label_instances", "save_account_group_label":
+	case "save_insights", "refresh_fx_rate", "set_maintenance", "upload_backup", "discover_regions", "simulate_traffic", "save_config", "upload_logo", "clear_logs", "logout", "create_ecs", "consume_ecs_create_task", "fetch_instances", "test_account", "preview_ecs_create", "get_bill_details", "get_vnc_url", "get_ecs_disk_options", "control_instance", "reboot_instance", "modify_bandwidth", "restore_throttled_bandwidth", "recover_soft_breaker", "delete_instance", "replace_instance_ip", "refresh_account", "sync_account_group", "sync_instances", "restore_schedule_block", "send_test_email", "send_test_telegram", "send_test_webhook", "send_test_bark", "passkey_register_start", "passkey_register_finish", "rename_passkey", "delete_passkey", "create_backup", "restore_backup", "preview_backup", "create_probe_token", "set_probe_mode", "delete_probe", "calibrate_probe", "save_spot_template", "delete_spot_template", "trigger_spot_rebuild", "save_rotation_group", "delete_rotation_group", "switch_rotation_group", "balance_rotation_group", "budget_rotation_group", "probe_rotation_health", "rotation_wizard_preflight", "apply_rotation_wizard", "refresh_billing", "scan_orphan_resources", "cleanup_orphan_resource", "test_dns_connection", "verify_dns_record", "batch_instance_action", "create_api_key", "revoke_api_key", "revoke_session", "revoke_other_sessions", "start_eip_replace", "rollback_eip_replace", "retry_eip_replace", "release_old_eip", "save_keepalive", "delete_keepalive", "set_preferred_stop_mode", "reorder_instances", "save_dns_record", "bind_dns_record", "delete_dns_record", "reorder_dns_records", "sync_dns_record", "sync_all_dns_records", "run_monitor_now", "get_account_assets", "estimate_ecs_price", "get_spot_price_radar", "get_security_group_rules", "add_security_group_rule", "revoke_security_group_rule", "modify_instance_attr", "set_auto_release_time", "list_instance_snapshots", "create_temp_snapshot", "reset_disk_snapshot", "replace_system_disk", "cloud_assistant_status", "cloud_assistant_exec", "get_instance_metrics", "simulate_budget_rotation", "batch_test_accounts", "save_logo_preset", "save_instance_label", "batch_label_instances", "save_account_group_label",
+		"open_cdt_service", "sync_swas_instances", "control_swas_instance", "save_swas_guard", "add_swas_firewall", "delete_swas_firewall",
+		"modify_instance_spec", "resize_instance_disk", "create_key_pair", "import_key_pair", "attach_key_pair", "detach_key_pair",
+		"create_custom_image", "copy_custom_image", "delete_custom_image", "save_account_v4_policy",
+		"save_stock_watch", "delete_stock_watch", "check_stock_watch_now", "audit_ram_access_keys", "batch_import_accounts":
 		return true
 	}
 	return false
@@ -3999,6 +4127,9 @@ func readJSON(r *http.Request) (map[string]any, error) {
 	var data map[string]any
 	err := json.NewDecoder(io.LimitReader(r.Body, 4<<20)).Decode(&data)
 	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return map[string]any{}, nil
+		}
 		return nil, fmt.Errorf("请求 JSON 无效")
 	}
 	if data == nil {

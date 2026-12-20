@@ -360,6 +360,7 @@
           menuAccount.value=-1;
           editingPasskeyId.value=0;
           selectedInstanceIds.value=[];
+          batchFailures.value=[];
           labelModal.open=false;
           batchLabelModal.open=false;
           accountLabelModal.open=false;
@@ -396,15 +397,18 @@
       const toasts = ref([]);
       let toastSeq = 1;
 
-      const notifyToast = (message, type = 'info', duration = 4200) => {
-        if(privacy.value && loggedIn.value)return;
+      const notifyToast = (message, type = 'info', shareSafeOrDuration = false, duration = 4200) => {
+        const shareSafe = typeof shareSafeOrDuration === 'boolean' ? shareSafeOrDuration : false;
+        const ms = typeof shareSafeOrDuration === 'number' ? shareSafeOrDuration : duration;
+        if (privacy.value && loggedIn.value && !shareSafe) return;
         const id = toastSeq++;
-        if(toasts.value.length>=2)toasts.value.shift();
-        toasts.value.push({ id, message, type });
-        if (duration > 0) {
-          setTimeout(() => dismissToast(id), duration);
+        if (toasts.value.length >= 2) toasts.value.shift();
+        toasts.value.push({ id, message, type, shareSafe });
+        if (ms > 0) {
+          setTimeout(() => dismissToast(id), ms);
         }
       };
+      const visibleToasts = computed(() => (privacy.value && loggedIn.value) ? toasts.value.filter((t) => t.shareSafe) : toasts.value);
       const dismissToast = (id) => {
         toasts.value = toasts.value.filter((t) => t.id !== id);
       };
@@ -633,6 +637,11 @@
         return msg?label+' · '+msg:'';
       };
       const poolWarnings=computed(()=>(selectedPool.value?[selectedPool.value]:pools.value).map(poolWarning).filter(Boolean));
+      const poolWarningSummary = computed(() => {
+        const list = poolWarnings.value;
+        if (!list.length) return '';
+        return list.length > 1 ? `${list[0]}（共 ${list.length} 个流量池预警）` : list[0];
+      });
       const trafficSourceLabel = (src) => ({
         probe: '本地 15s 探针',
         cms: '云监控 CMS (1–2m)',
@@ -981,7 +990,8 @@
       };
       const jumpToAccountInstances = (groupKey) => {
         if (!groupKey) return;
-        instanceAccountFilter.value = groupKey;
+        const idx = accountFilterOptions.value.findIndex((o) => o.groupKey === groupKey);
+        instanceAccountFilter.value = idx >= 0 ? accountFilterOptions.value[idx].groupKey : groupKey;
         activeTab.value = 'instances';
       };
       const clearInstanceFilters = () => {
@@ -1046,8 +1056,9 @@
       const configuredProbeCount = computed(() => instances.value.filter((i) => i.probe).length);
       const softBreakerCount = computed(() => instances.value.filter((i) => i.softBreakerState).length);
 
+      let extra = null;
       const effectiveUsdRate = computed(() =>
-        Number(extra.insights.rate?.usd) ||
+        Number(extra?.insights?.rate?.usd) ||
         Number((config.value.Accounts || []).find((a) => a.rate?.usd > 0)?.rate?.usd) ||
         window.ECSDashboard.referenceRate.usd
       );
@@ -1055,7 +1066,7 @@
         config.value.Accounts,
         instances.value,
         null,
-        extra.insights.rate?.usd > 0 ? extra.insights.rate : null
+        extra && extra.insights.rate?.usd > 0 ? extra.insights.rate : null
       ));
       const savedBillingEnabled=computed(()=>{
         try { return !!JSON.parse(configBaseline.value).enable_billing; } catch (_) { return false; }
@@ -1067,10 +1078,16 @@
               config.value.Accounts,
               instances.value,
               selectedPool.value.members,
-              extra.insights.rate?.usd > 0 ? extra.insights.rate : null
+              extra && extra.insights.rate?.usd > 0 ? extra.insights.rate : null
             )
           : accountTotal.value)
       }));
+      extra = window.ECSInsights.setup({
+        API, activeTab, loggedIn, notifyToast, askConfirm,
+        fetchConfig: (...args) => fetchConfig(...args),
+        fetchStatusData: (...args) => fetchStatusData(...args),
+        summary, billingSummary, scopeInstances, isDark, config, pools, privacy
+      });
       const costLabel=window.ECSDashboard.costLabel;
       const allInstanceTags = computed(() => {
         if (privacy.value) return [];
@@ -1120,6 +1137,21 @@
         }
         return out;
       });
+      const instanceAccountFilterIdx = computed({
+        get: () => {
+          if (instanceAccountFilter.value === 'all' || !instanceAccountFilter.value) return '';
+          const idx = accountFilterOptions.value.findIndex((o) => o.groupKey === instanceAccountFilter.value);
+          return idx >= 0 ? String(idx) : '';
+        },
+        set: (v) => {
+          if (v === '' || v === 'all' || v == null) {
+            instanceAccountFilter.value = 'all';
+            return;
+          }
+          const opt = accountFilterOptions.value[Number(v)];
+          instanceAccountFilter.value = opt ? opt.groupKey : 'all';
+        }
+      });
       const filteredInstances = computed(() => {
         const q = instanceSearch.value.trim().toLowerCase();
         return instances.value.filter((inst) => {
@@ -1156,7 +1188,7 @@
             const displayIdx = accIdx >= 0 ? accIdx + 1 : byKey.size + 1;
             const pool = rowPool(inst);
             let monthlyCostLabel = '';
-            if (acc?.billing?.enabled && acc.billing.monthly_cost != null) {
+            if (acc?.billing?.enabled && isFiniteMoney(acc.billing.monthly_cost)) {
               const cur = acc.billing.cost_currency || acc.billing.currency || ((acc.siteType || 'china') === 'china' ? 'CNY' : 'USD');
               const baseLabel = formatCurrencyWithCode(acc.billing.monthly_cost, cur);
               const cnyApprox = formatCnyApprox(acc.billing.monthly_cost, cur, true);
@@ -1200,6 +1232,7 @@
         if (Number.isNaN(d.getTime())) return String(ts);
         return d.toLocaleString('zh-CN', { hour12: false });
       };
+      const isFiniteMoney = (value) => value != null && typeof value !== 'boolean' && (typeof value !== 'string' || value.trim() !== '') && Number.isFinite(Number(value));
       const formatCurrencyValue = (value, currency = 'CNY') => API.formatCurrencyValue(value, currency);
       const formatCurrencyWithCode = (value, currency = 'CNY') => {
         const formatted = formatCurrencyValue(value, currency);
@@ -1221,9 +1254,10 @@
             ? (compact ? '约 -<¥0.01' : '约 -<¥0.01 人民币')
             : (compact ? '约 <¥0.01' : '约 <¥0.01 人民币');
         }
-        const sign = cny < 0 ? '-' : '';
         const abs = Math.abs(cny);
-        return compact ? `约 ${sign}¥${abs.toFixed(2)}` : `约 ${sign}¥${abs.toFixed(2)} 人民币`;
+        const formatted = abs.toFixed(2);
+        const sign = cny < 0 && Number(formatted) !== 0 ? '-' : '';
+        return compact ? `约 ${sign}¥${formatted}` : `约 ${sign}¥${formatted} 人民币`;
       };
       const formatUsdApproxFromCny = (cnyVal) => {
         if (cnyVal == null || typeof cnyVal === 'boolean' || (typeof cnyVal === 'string' && !cnyVal.trim())) return '';
@@ -1231,15 +1265,23 @@
         const rate = Number(effectiveUsdRate.value);
         if (!Number.isFinite(num) || !Number.isFinite(rate) || rate <= 0) return '';
         const usd = num / rate;
-        const sign = usd < 0 ? '-' : '';
-        return `约 ${sign}$${Math.abs(usd).toFixed(2)} USD`;
+        const abs = Math.abs(usd);
+        if (abs > 0 && abs < 0.01) {
+          return usd < 0 ? '约 -<$0.01 USD' : '约 <$0.01 USD';
+        }
+        const formatted = abs.toFixed(2);
+        const sign = usd < 0 && Number(formatted) !== 0 ? '-' : '';
+        return `约 ${sign}$${formatted} USD`;
       };
       const refreshingFxRate = ref(false);
+      let fxRateSeq = 0;
       const refreshFxRateNow = async () => {
-        if (refreshingFxRate.value) return;
+        if (refreshingFxRate.value || !loggedIn.value) return;
+        const seq = ++fxRateSeq;
         refreshingFxRate.value = true;
         try {
           const res = await API.postJSON('refresh_fx_rate', {});
+          if (seq !== fxRateSeq || !loggedIn.value) return;
           const nextRate = res?.rate && Number(res.rate.usd) > 0
             ? {
                 usd: Number(res.rate.usd),
@@ -1248,23 +1290,35 @@
               }
             : null;
           if (nextRate) {
-            extra.insights.rate = nextRate;
-            if (extra.preferences?.value && typeof extra.preferences.value === 'object') {
-              extra.preferences.value.usd_rate = String(nextRate.usd);
-            }
-            if (extra.insights.options && typeof extra.insights.options === 'object') {
-              extra.insights.options.usd_rate = String(nextRate.usd);
-            }
+            const formatted = nextRate.usd.toFixed(4);
+            const syncedRate = { ...nextRate, usd: Number(formatted) };
+            extra.syncRate(syncedRate);
             for (const acc of (config.value.Accounts || [])) {
-              acc.rate = { ...nextRate };
+              acc.rate = { ...syncedRate };
             }
           }
-          notifyToast(res?.message || '已同步最新官方参考汇率', 'success');
+          notifyToast(privacy.value ? '已同步最新官方参考汇率' : (res?.message || '已同步最新官方参考汇率'), 'success', true);
         } catch (e) {
-          notifyToast(e?.message || '同步汇率失败', 'error');
+          if (seq === fxRateSeq && loggedIn.value) {
+            notifyToast(privacy.value ? '同步汇率失败，请稍后重试' : (e?.message || '同步汇率失败'), 'error', true);
+          }
         } finally {
-          refreshingFxRate.value = false;
+          if (seq === fxRateSeq) refreshingFxRate.value = false;
         }
+      };
+      const billingCurrencySuffix = (value, currency = 'CNY') => {
+        if (!isFiniteMoney(value)) return '';
+        const cur = String(currency || 'CNY').trim().toUpperCase();
+        return (cur === 'USD' || cur === 'CNY') ? ` ${cur}` : '';
+      };
+      const billingFooterCurrencyNote = (acc) => {
+        const cur = String(acc?.billing?.cost_currency || acc?.billing?.currency || siteDefaultCurrency(acc?.siteType)).trim().toUpperCase();
+        if (cur === 'USD') {
+          const src = extra?.insights?.rate?.source || accountTotal.value.rate?.source || '官方参考中间价';
+          return `参考汇率：${src} 1 USD ≈ ${Number(effectiveUsdRate.value).toFixed(4)} CNY`;
+        }
+        if (cur === 'CNY') return '币种：人民币 (CNY)';
+        return `币种：${cur}`;
       };
       const formatBillingAmount = (value, currency = 'CNY') => BillingDisplay?.amount ? BillingDisplay.amount(value, currency) : formatCurrencyValue(value, currency);
       const statusText = (s) => ({ Running: '运行中', Stopped: '已停止', Starting: '启动中', Stopping: '停止中', Releasing: '释放中', Pending: '创建中' }[s] || (privacy.value ? '未知' : s) || '未知');
@@ -1305,15 +1359,18 @@
         const base = own.label || ({ keepalive: '单机保活', shift: '联合换班', balance: '流量均衡', budget: '预算接力', composite: '复合轮换', failover: '主备切换', runtime: '时长均衡' }[own.kind] || '闲散手动');
         return own.duty && own.kind !== 'keepalive' ? `${base} · 当班` : base;
       };
-      const formatMoneyPrecise = (val, currency = 'USD') => {
-        if (val == null || !Number.isFinite(Number(val))) return '—';
+      const formatMoneyPrecise = (val, currency = 'USD', withCode = false) => {
+        if (val == null || typeof val === 'boolean' || (typeof val === 'string' && !val.trim()) || !Number.isFinite(Number(val))) return '—';
         const n = Number(val);
-        const cur = String(currency || 'USD').toUpperCase();
+        const cur = String(currency || 'USD').trim().toUpperCase();
         const sym = cur === 'CNY' ? '¥' : cur === 'USD' ? '$' : (cur ? cur + ' ' : '');
-        const sign = n < 0 ? '-' : '';
         const abs = Math.abs(n);
         const digits = (abs > 0 && abs < 0.01) ? 4 : (cur === 'USD' && abs < 10 ? 3 : 2);
-        return `${sign}${sym}${abs.toFixed(digits)}`;
+        const formatted = abs.toFixed(digits);
+        const sign = n < 0 && Number(formatted) !== 0 ? '-' : '';
+        const out = `${sign}${sym}${formatted}`;
+        if (withCode && (cur === 'USD' || cur === 'CNY')) return `${out} ${cur}`;
+        return out;
       };
       const healthStateLabel = (st) => ({ ok: '探活正常', degraded: '探活波动', failed: '探活异常', paused: '已暂停', unknown: '待探测' }[st?.state] || '待探测');
       const healthStateClass = (st) => ({ ok: 'tag-live', degraded: 'tag-warn', failed: 'tag-cutoff', paused: 'tag-muted', unknown: 'tag-muted' }[st?.state] || 'tag-muted');
@@ -1352,9 +1409,29 @@
       };
 
       // --- Data Fetching ---
+      let configSeq = 0;
+      let statusSeq = 0;
+      let rotationSeq = 0;
+      let keepaliveSeq = 0;
+      let dnsSeq = 0;
+      let spotTplSeq = 0;
+      let apiKeySeq = 0;
+      let sessionSeq = 0;
+      let passkeySeq = 0;
+      let accountAssetsSeq = 0;
+      let orphanSeq = 0;
+      let batchAuditSeq = 0;
+      let priceQuoteSeq = 0;
+      let spotRadarSeq = 0;
+      let createDiskSeq = 0;
+      let budgetSimSeq = 0;
+      let accountTestSeq = 0;
+      let caExecSeq = 0;
+
       const fetchConfig = async (preserveDirtySettings = false) => {
+        const seq = ++configSeq;
         const data = await API.getJSON('get_config');
-        if(!loggedIn.value)return;
+        if (seq !== configSeq || !loggedIn.value) return;
         backupStatus.value=data.backup_status||'';
         delete data.backup_status;
         savedThreshold.value=Number(data.traffic_threshold)||95;
@@ -1385,6 +1462,16 @@
           config.value = merged;
           configBaseline.value = API.buildSettingsSnapshot(config.value);
         }
+        const accRate = merged.Accounts.find((a) => Number.isFinite(Number(a?.rate?.usd)) && Number(a.rate.usd) > 0)?.rate;
+        if (accRate && extra?.insights) {
+          const cur = extra.insights.rate;
+          const nextUsd = Number(accRate.usd);
+          const nextDate = accRate.date || '';
+          const nextSource = accRate.source || '';
+          if (!cur || Number(cur.usd) !== nextUsd || (cur.date || '') !== nextDate || (cur.source || '') !== nextSource) {
+            extra.syncRate({ usd: nextUsd, date: nextDate, source: nextSource }, { cancelLoad: false, preserveDirty: true });
+          }
+        }
         brand.name = merged.AppBrand.name || 'ECS 控制台';
         brand.logo_url = merged.AppBrand.logo_url || '';
         if (merged.AppBrand.logo_preset && logos.some(l => l.id === merged.AppBrand.logo_preset)) {
@@ -1396,8 +1483,9 @@
       };
 
       const fetchStatusData = async () => {
+        const seq = ++statusSeq;
         const res = await API.getJSON('get_status');
-        if(!loggedIn.value)return;
+        if (seq !== statusSeq || !loggedIn.value) return;
         if(!Array.isArray(res.data))throw new Error('实例数据格式异常');
         instances.value = res.data.map(i=>({...i,stale:!!i.sample&&i.status==='Running'&&(!i.sample.lastGood||Date.now()/1000-i.sample.lastGood>Math.max(180,2*(res.sync_interval||600)))}));
         systemLastRun.value = res.system_last_run || '';
@@ -1426,45 +1514,57 @@
       };
 
       const fetchRotationGroups = async () => {
+        const seq = ++rotationSeq;
         try {
           const res = await API.getJSON('get_rotation_groups');
+          if (seq !== rotationSeq || !loggedIn.value) return;
           rotationGroups.value = (res.data || []).map(g=>({...g,preview:res.plans?.[g.id]}));
-        } catch (e) {readError.value='读取失败，请重试。'+e.message;throw e}
+        } catch (e) { if (seq !== rotationSeq || !loggedIn.value) return; readError.value='读取失败，请重试。'+e.message;throw e }
       };
 
       const fetchKeepalives = async () => {
+        const seq = ++keepaliveSeq;
         try {
           const res = await API.getJSON('get_keepalives');
+          if (seq !== keepaliveSeq || !loggedIn.value) return;
           keepaliveRules.value = res.data || [];
-        } catch (e) { readError.value = '读取失败，请重试。' + e.message; throw e; }
+        } catch (e) { if (seq !== keepaliveSeq || !loggedIn.value) return; readError.value = '读取失败，请重试。' + e.message; throw e; }
       };
 
       const fetchDNSRecords = async () => {
+        const seq = ++dnsSeq;
         try {
           const res = await API.getJSON('get_dns_records');
+          if (seq !== dnsSeq || !loggedIn.value) return;
           dnsRecords.value = res.data || [];
-        } catch (e) { readError.value = '读取失败，请重试。' + e.message; throw e; }
+        } catch (e) { if (seq !== dnsSeq || !loggedIn.value) return; readError.value = '读取失败，请重试。' + e.message; throw e; }
       };
 
       const fetchSpotTemplates = async () => {
+        const seq = ++spotTplSeq;
         try {
           const res = await API.getJSON('get_spot_templates');
+          if (seq !== spotTplSeq || !loggedIn.value) return;
           spotTemplates.value = res.data || [];
-        } catch (e) {readError.value='读取失败，请重试。'+e.message;throw e}
+        } catch (e) { if (seq !== spotTplSeq || !loggedIn.value) return; readError.value='读取失败，请重试。'+e.message;throw e }
       };
 
       const fetchAPIKeys = async () => {
+        const seq = ++apiKeySeq;
         try {
           const res = await API.getJSON('get_api_keys');
+          if (seq !== apiKeySeq || !loggedIn.value) return;
           apiKeys.value = res.data || [];
-        } catch (e) {readError.value='读取失败，请重试。'+e.message;throw e}
+        } catch (e) { if (seq !== apiKeySeq || !loggedIn.value) return; readError.value='读取失败，请重试。'+e.message;throw e }
       };
 
       const fetchSessions = async () => {
+        const seq = ++sessionSeq;
         try {
           const res = await API.getJSON('get_sessions');
+          if (seq !== sessionSeq || !loggedIn.value) return;
           sessions.value = res.data || [];
-        } catch (e) {readError.value='读取失败，请重试。'+e.message;throw e}
+        } catch (e) { if (seq !== sessionSeq || !loggedIn.value) return; readError.value='读取失败，请重试。'+e.message;throw e }
       };
 
       const fetchVersionInfo = async (opts = {}) => {
@@ -1534,7 +1634,9 @@
             actions.push(fetchConfig(true).then(()=>{lastConfigRead=Date.now()}));
           }
           if(['dashboard','instances','accounts'].includes(activeTab.value))actions.push(fetchOverviewCharts());
-          if(activeTab.value==='rotation')actions.push(fetchRotationGroups(),fetchSpotTemplates(),fetchKeepalives(),fetchDNSRecords());
+          if(activeTab.value==='accounts' && (force || !v4?.cdtDiag?.loaded))actions.push(v4?.loadCDTDiagnostics(false));
+          if(activeTab.value==='instances' && (force || !v4?.swasState?.loaded))actions.push(v4?.loadSWASInstances());
+          if(activeTab.value==='rotation')actions.push(fetchRotationGroups(),fetchSpotTemplates(),fetchKeepalives(),fetchDNSRecords(),v4?.loadStockWatches());
           if(activeTab.value==='settings'&&settingsSubTab.value==='ddns')actions.push(fetchDNSRecords(),fetchRotationGroups());
           if(activeTab.value==='settings'&&settingsSubTab.value==='security')actions.push(fetchSessions(),fetchPasskeys());
           if(activeTab.value==='settings'&&settingsSubTab.value==='apikeys')actions.push(fetchAPIKeys());
@@ -1561,8 +1663,40 @@
       };
       const stopPolling=()=>{clearInterval(pollTimer);pollTimer=null};
 
+      let v4 = null;
+
       // --- Auth Actions ---
       const handleLogoutLocal = () => {
+        drawerSeq++;
+        probeSeq++;
+        eipPreviewSeq++;
+        pollSequence++;
+        wizardPreflightSeq++;
+        billSequence++;
+        metricsSeq++;
+        sgSeq++;
+        opsSnapSeq++;
+        caSeq++;
+        caExecSeq++;
+        fxRateSeq++;
+        priceQuoteSeq++;
+        spotRadarSeq++;
+        createDiskSeq++;
+        budgetSimSeq++;
+        accountTestSeq++;
+        statusSeq++;
+        configSeq++;
+        rotationSeq++;
+        keepaliveSeq++;
+        dnsSeq++;
+        spotTplSeq++;
+        apiKeySeq++;
+        sessionSeq++;
+        passkeySeq++;
+        accountAssetsSeq++;
+        orphanSeq++;
+        batchAuditSeq++;
+        refreshingFxRate.value = false;
         setAuthHint(false);
         initialDataLoaded.value = false;
         bootError.value = '';
@@ -1605,9 +1739,16 @@
         Object.assign(priceQuote, { loading: false, data: null, error: '' });
         Object.assign(spotRadar, { loading: false, items: [], error: '' });
         Object.assign(sgModal, { open: false, inst: null, direction: 'ingress', loading: false, busy: false, sgId: '', clientIp: '', rules: [] });
-        Object.assign(sgModal.form, { ipProtocol: 'tcp', portRange: '22', cidr: '', useClientIp: true, ttlMinutes: 60, ddnsDomain: '', description: '' });
+        Object.assign(sgModal.form, { ipProtocol: 'tcp', portRange: '22', cidr: '', useClientIp: true, ttlMinutes: 60, ddnsDomain: '', description: '', policy: 'accept', priority: 1 });
         Object.assign(opsModal, { open: false, inst: null, instId: 0, busy: false, loadingSnaps: false, disks: [], snapshots: [] });
+        opsModal.attr.password = '';
+        opsModal.reinstall.password = '';
+        opsModal.reinstall.confirmInstanceId = '';
         Object.assign(caModal, { open: false, inst: null, loading: false, running: '', status: null, output: null, error: '' });
+        clearProbeModalSensitive();
+        clearAccountModalSensitive();
+        spotModal.form.loginPassword = '';
+        batchFailures.value = [];
         labelModal.open = false;
         labelModal.busy = false;
         labelModal.inst = null;
@@ -1627,6 +1768,7 @@
         instanceOwnerFilter.value = 'all';
         instanceAccountFilter.value = 'all';
         instanceTagFilter.value = '';
+        v4?.resetV4OnLogout();
         closeAllModals();
       };
 
@@ -1731,8 +1873,10 @@
       const editingPasskeyName = ref('');
 
       const fetchPasskeys = async () => {
+        const seq = ++passkeySeq;
         try {
           const res = await API.getJSON('list_passkeys');
+          if (seq !== passkeySeq || !loggedIn.value) return;
           passkeys.value = res.data || [];
         } catch (_) {}
       };
@@ -2231,7 +2375,7 @@
       };
 
       // --- Explicit Multi-Record DNS Management ---
-      const dnsForm = reactive({ id: 0, record: '', targetValue: '', note: '', proxied: false, ttl: 120, busy: false, syncingAll: false });
+      const dnsForm = reactive({ id: 0, record: '', recordType: 'A', targetValue: '', note: '', proxied: false, ttl: 120, busy: false, syncingAll: false });
       watch(() => config.value.Ddns?.provider, (provider) => {
         if (provider !== 'cloudflare' && Number(dnsForm.ttl) === 1) {
           dnsForm.ttl = 120;
@@ -2248,6 +2392,7 @@
       const editDNSRecord = (rec) => {
         dnsForm.id = rec.id || 0;
         dnsForm.record = rec.record || '';
+        dnsForm.recordType = String(rec.recordType || 'A').toUpperCase();
         dnsForm.targetValue = formatDnsTargetValue(rec);
         dnsForm.note = rec.note || '';
         dnsForm.proxied = !!rec.proxied;
@@ -2256,6 +2401,7 @@
       const cancelEditDNSRecord = () => {
         dnsForm.id = 0;
         dnsForm.record = '';
+        dnsForm.recordType = 'A';
         dnsForm.targetValue = '';
         dnsForm.note = '';
         dnsForm.proxied = false;
@@ -2270,6 +2416,7 @@
           const res = await API.postJSON('save_dns_record', {
             id: dnsForm.id || 0,
             record: dnsForm.record.trim(),
+            recordType: dnsForm.recordType || 'A',
             targetKind,
             targetId,
             note: (dnsForm.note || '').trim(),
@@ -2449,8 +2596,7 @@
           const targetBw = Number(bwModal.bandwidth);
           if (bwModal.batchIds.length > 0) {
             const out = await API.postJSON('batch_instance_action', { ids: bwModal.batchIds, op: 'modify_bandwidth', bandwidth: targetBw });
-            notifyToast(out.message || `已批量调整带宽为 ${targetBw} Mbps`, out.failed > 0 ? 'warning' : 'success', 4000);
-            selectedInstanceIds.value = [];
+            applyBatchActionOutcome(out, `已批量调整带宽为 ${targetBw} Mbps`);
           } else {
             await API.postJSON('modify_bandwidth', { accountId: bwModal.inst.id, bandwidth: targetBw });
             notifyToast(`公网带宽峰值已调整为 ${targetBw} Mbps`, 'success');
@@ -2508,18 +2654,28 @@
       const probeModal = reactive({
         open: false, inst: null, loading: false, saving: false, probe: null,
         netMode: 'eip', offsetGb: 0, apiGb: 0,
-        installCmd: '', headerInstallCmd: '', uninstallCmd: ''
+        installCmd: '', headerInstallCmd: '', uninstallCmd: '', useHeaderCmd: false
       });
       let probeSeq = 0;
+      const clearProbeModalSensitive = () => {
+        probeModal.inst = null;
+        probeModal.probe = null;
+        probeModal.installCmd = '';
+        probeModal.headerInstallCmd = '';
+        probeModal.uninstallCmd = '';
+        probeModal.useHeaderCmd = false;
+      };
       const closeProbeModal = () => {
         probeSeq++;
         probeModal.open = false;
         probeModal.loading = false;
+        clearProbeModalSensitive();
       };
       watch(() => probeModal.open, (v) => {
         if (!v) {
           probeSeq++;
           probeModal.loading = false;
+          clearProbeModalSensitive();
         }
       });
       const openProbeModal = async (inst) => {
@@ -2536,6 +2692,7 @@
         probeModal.installCmd = '';
         probeModal.headerInstallCmd = '';
         probeModal.uninstallCmd = '';
+        probeModal.useHeaderCmd = false;
         try {
           const res = await API.getJSON('get_probe', { accountId: targetId });
           if (seq !== probeSeq || !probeModal.open || probeModal.inst?.id !== targetId) return;
@@ -2664,8 +2821,10 @@
         createModal.consumed=false;
         createModal.step = 1;
         createModal.diskOptions = [{ value: 'cloud_essd_entry', label: 'ESSD Entry', min: 20, max: 32768 }];
-        priceQuote.data = null; priceQuote.error = '';
-        spotRadar.items = []; spotRadar.error = '';
+        priceQuoteSeq++; spotRadarSeq++; createDiskSeq++;
+        priceQuote.loading = false; priceQuote.data = null; priceQuote.error = '';
+        spotRadar.loading = false; spotRadar.items = []; spotRadar.error = '';
+        createModal.loadingDisks = false;
         createModal.previewId = '';
         createModal.previewSummary = null;
         createModal.previewWarnings = [];
@@ -2695,6 +2854,11 @@
         createModal.open = true;
       };
 
+      const createModalCurrency = computed(() => {
+        const acc = (config.value.Accounts || []).find((a) => a.groupKey === createModal.form.accountGroupKey);
+        return String(acc?.billing?.cost_currency || acc?.billing?.currency || siteDefaultCurrency(acc?.siteType)).trim().toUpperCase();
+      });
+
       let pickingSpotRadar = false;
       const onCreateAccountChange = () => {
         const acc = (config.value.Accounts || []).find((a) => a.groupKey === createModal.form.accountGroupKey);
@@ -2702,19 +2866,41 @@
         createModal.form.zoneId = '';
         createModal.diskOptions = [{ value: 'cloud_essd_entry', label: 'ESSD Entry', min: 20, max: 32768 }];
         createModal.form.systemDiskCategory = 'cloud_essd_entry';
-        priceQuote.data = null; priceQuote.error = '';
-        spotRadar.items = []; spotRadar.error = '';
+        priceQuoteSeq++; spotRadarSeq++; createDiskSeq++;
+        createModal.loadingDisks = false;
+        priceQuote.loading = false; priceQuote.data = null; priceQuote.error = '';
+        spotRadar.loading = false; spotRadar.items = []; spotRadar.error = '';
       };
 
       watch(() => [createModal.form.regionId, createModal.form.instanceType, createModal.form.spotStrategy], () => {
         createModal.form.zoneId = '';
-        priceQuote.data = null; priceQuote.error = '';
+        priceQuoteSeq++;
+        priceQuote.loading = false; priceQuote.data = null; priceQuote.error = '';
         if (!pickingSpotRadar) {
+          createDiskSeq++; spotRadarSeq++;
+          createModal.loadingDisks = false;
           createModal.diskOptions = [{ value: 'cloud_essd_entry', label: 'ESSD Entry', min: 20, max: 32768 }];
           createModal.form.systemDiskCategory = 'cloud_essd_entry';
-          spotRadar.items = []; spotRadar.error = '';
+          spotRadar.loading = false; spotRadar.items = []; spotRadar.error = '';
         }
       });
+
+      watch(
+        () => [
+          createModal.form.systemDiskCategory,
+          createModal.form.systemDiskSize,
+          createModal.form.internetMaxBandwidthOut,
+          createModal.form.publicIpMode,
+          createModal.form.spotDuration,
+          createModal.form.zoneId
+        ],
+        () => {
+          priceQuoteSeq++;
+          priceQuote.loading = false;
+          priceQuote.data = null;
+          priceQuote.error = '';
+        }
+      );
 
       const selectSpotRadarZone = async (pt) => {
         if (!pt) return;
@@ -2730,6 +2916,8 @@
       };
 
       const fetchCreateDiskOptions = async () => {
+        const seq = ++createDiskSeq;
+        const snap = `${createModal.form.accountGroupKey}|${createModal.form.regionId}|${createModal.form.instanceType}|${createModal.form.spotStrategy}`;
         createModal.loadingDisks = true;
         try {
           const res = await API.postJSON('get_ecs_disk_options', {
@@ -2740,6 +2928,8 @@
             systemDiskCategory: createModal.form.systemDiskCategory,
             spotStrategy: createModal.form.spotStrategy
           });
+          const curSnap = `${createModal.form.accountGroupKey}|${createModal.form.regionId}|${createModal.form.instanceType}|${createModal.form.spotStrategy}`;
+          if (seq !== createDiskSeq || !loggedIn.value || !createModal.open || curSnap !== snap) return;
           const opts = res.data?.options || [];
           if (opts.length) {
             createModal.diskOptions = opts;
@@ -2751,9 +2941,9 @@
           createModal.form.zoneId = res.data?.zoneId || '';
           notifyToast(`已检测到 ${opts.length} 种可用系统盘（可用区 ${res.data?.zoneId || '自动'}）`, 'success', 2600);
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === createDiskSeq && loggedIn.value && createModal.open) notifyToast(err.message, 'error');
         } finally {
-          createModal.loadingDisks = false;
+          if (seq === createDiskSeq) createModal.loadingDisks = false;
         }
       };
 
@@ -2811,6 +3001,9 @@
       };
       const closeCreateModal=()=>{
         pollSequence++;clearTimeout(createPollTimer);
+        priceQuoteSeq++; spotRadarSeq++; createDiskSeq++;
+        createModal.loadingDisks = false;
+        priceQuote.loading = false; spotRadar.loading = false;
         createModal.task=null;createModal.taskId='';createModal.form.loginPassword='';
         createModal.open=false;
       };
@@ -2828,8 +3021,21 @@
           loginPassword: '', cooldownSeconds: 300, maxRebuildsPerDay: 3
         }
       });
+      const spotModalCurrency = computed(() => {
+        const acc = (config.value.Accounts || []).find((a) => a.groupKey === spotModal.form.groupKey)
+          || (spotModal.form.accountId ? accountGroupOf({ accountId: spotModal.form.accountId }) : null);
+        return String(acc?.billing?.cost_currency || acc?.billing?.currency || siteDefaultCurrency(acc?.siteType)).trim().toUpperCase();
+      });
+      watch(() => spotModal.open, (v) => {
+        if (!v) {
+          spotRadarSeq++;
+          spotRadar.loading = false;
+          spotModal.form.loginPassword = '';
+        }
+      });
       const openSpotModalForInstance = (inst) => {
-        spotRadar.items = []; spotRadar.error = '';
+        spotRadarSeq++;
+        spotRadar.loading = false; spotRadar.items = []; spotRadar.error = '';
         const existing = spotTemplates.value.find((t) => t.accountId === inst.id || (t.instanceId && t.instanceId === inst.instanceId));
         if (existing) {
           Object.assign(spotModal.form, { ...existing, fallbackInstanceTypesText: (existing.fallbackInstanceTypes || []).join(', '), loginPassword: '' });
@@ -2850,7 +3056,8 @@
         spotModal.open = true;
       };
       const editSpotTemplate = (tpl) => {
-        spotRadar.items = []; spotRadar.error = '';
+        spotRadarSeq++;
+        spotRadar.loading = false; spotRadar.items = []; spotRadar.error = '';
         Object.assign(spotModal.form, { ...tpl, fallbackInstanceTypesText: (tpl.fallbackInstanceTypes || []).join(', '), loginPassword: '' });
         spotModal.open = true;
       };
@@ -2869,6 +3076,7 @@
           const fallbacks = String(spotModal.form.fallbackInstanceTypesText || '').split(/[,，;\s]+/).map((s) => s.trim()).filter(Boolean);
           await API.postJSON('save_spot_template', { ...spotModal.form, fallbackInstanceTypes: fallbacks });
           notifyToast('抢占式自动重建模板已保存', 'success');
+          spotModal.form.loginPassword = '';
           spotModal.open = false;
           await fetchSpotTemplates();
         } catch (err) {
@@ -3701,15 +3909,19 @@
           const bid = g?.ownerKey ? `owner:${g.ownerKey}|${site}` : `${g?.AccessKeyId || inst.groupKey}|${site}`;
           if (!billingIds.has(bid)) {
             billingIds.add(bid);
-            if (g?.billing?.monthly_cost != null) {
-              const raw = Number(g.billing.monthly_cost) || 0;
-              const billCurr = String(g.billing.cost_currency || g.billing.currency || siteDefaultCurrency(site)).toUpperCase();
-              const conv = (billCurr && billCurr !== curr)
-                ? (billCurr === 'USD' && curr === 'CNY' ? raw * usdRate : billCurr === 'CNY' && curr === 'USD' ? raw / usdRate : raw)
-                : raw;
-              currentMonthSpent += conv;
-              const d = conv / dayOfMonth;
-              if (d > 0.001) perAccBurns.push(d);
+            const rawVal = g?.billing?.monthly_cost;
+            if (isFiniteMoney(rawVal)) {
+              const raw = Number(rawVal);
+              const billCurr = String(g.billing.cost_currency || g.billing.currency || siteDefaultCurrency(site)).trim().toUpperCase();
+              let conv = null;
+              if (billCurr === curr) conv = raw;
+              else if (billCurr === 'USD' && curr === 'CNY') conv = raw * usdRate;
+              else if (billCurr === 'CNY' && curr === 'USD') conv = raw / usdRate;
+              if (conv != null && Number.isFinite(conv)) {
+                currentMonthSpent += conv;
+                const d = conv / dayOfMonth;
+                if (d > 0.001) perAccBurns.push(d);
+              }
             }
           }
           const p = rowPool(inst);
@@ -3925,20 +4137,25 @@
       // --- F1: Cloud Orphan Resource Audit & Safe Cleanup ---
       const orphanAudit = reactive({ scanning: false, scannedAt: 0, items: [], wasteByCurrency: {}, warnings: [], error: '', cleaningKey: '' });
       const scanOrphanResources = async () => {
+        if (!loggedIn.value) return;
+        const seq = ++orphanSeq;
         orphanAudit.scanning = true;
         orphanAudit.error = '';
         try {
           const res = await API.postJSON('scan_orphan_resources', {});
+          if (seq !== orphanSeq || !loggedIn.value) return;
           orphanAudit.items = res.items || [];
           orphanAudit.wasteByCurrency = res.wasteByCurrency || {};
           orphanAudit.warnings = res.warnings || [];
           orphanAudit.scannedAt = res.scannedAt || Math.floor(Date.now() / 1000);
           notifyToast(orphanAudit.items.length ? `扫描完成，检出 ${orphanAudit.items.length} 项潜在隐形扣费资源` : '体检通过，未发现闲置 EIP / 未挂载云盘或普通停机扣费项', orphanAudit.items.length ? 'warning' : 'success');
         } catch (err) {
-          orphanAudit.error = err.message;
-          notifyToast(err.message, 'error');
+          if (seq === orphanSeq && loggedIn.value) {
+            orphanAudit.error = err.message;
+            notifyToast(err.message, 'error');
+          }
         } finally {
-          orphanAudit.scanning = false;
+          if (seq === orphanSeq) orphanAudit.scanning = false;
         }
       };
       const cleanupOrphanItem = async (item) => {
@@ -4010,6 +4227,31 @@
       // --- F5: Multi-Select Batch Instance Actions & SSH Config Export ---
       const selectedInstanceIds = ref([]);
       const batchBusy = ref(false);
+      const batchFailures = ref([]);
+      const clearBatchFailures = () => { batchFailures.value = []; };
+      const applyBatchActionOutcome = (out, fallbackMsg) => {
+        const results = Array.isArray(out?.results) ? out.results : [];
+        const failedItems = results.filter((r) => r && r.ok === false);
+        if (out?.failed > 0 && failedItems.length) {
+          const failedIds = failedItems.map((r) => Number(r.id)).filter((id) => id > 0);
+          selectedInstanceIds.value = failedIds;
+          batchFailures.value = failedItems.map((r) => {
+            const inst = instances.value.find((i) => i.id === Number(r.id));
+            return {
+              id: Number(r.id) || 0,
+              label: r.label || (inst ? instDisplayName(inst) : `实例 #${r.id}`),
+              message: r.message || '执行失败'
+            };
+          });
+          const preview = batchFailures.value.slice(0, 2).map((f) => `${f.label}: ${f.message}`).join('；');
+          const tail = batchFailures.value.length > 2 ? `（另有 ${batchFailures.value.length - 2} 项）` : '';
+          notifyToast(`${out.message || fallbackMsg} · ${preview}${tail}`, 'warning', 6000);
+        } else {
+          batchFailures.value = [];
+          selectedInstanceIds.value = [];
+          notifyToast(out?.message || fallbackMsg, out?.failed > 0 ? 'warning' : 'success', 4000);
+        }
+      };
       watch(visibleInstances, (list) => {
         if (!selectedInstanceIds.value.length) return;
         const allowed = new Set(list.map((i) => i.id));
@@ -4031,7 +4273,7 @@
         if (allVisibleSelected.value) selectedInstanceIds.value = [];
         else selectedInstanceIds.value = visibleInstances.value.map((i) => i.id);
       };
-      const clearInstanceSelection = () => { selectedInstanceIds.value = []; };
+      const clearInstanceSelection = () => { selectedInstanceIds.value = []; batchFailures.value = []; };
       const runBatchAction = async (op, extra = {}) => {
         const ids = selectedInstanceIds.value.slice();
         if (!ids.length) { notifyToast('请先勾选至少一台实例', 'warning'); return; }
@@ -4046,8 +4288,7 @@
         batchBusy.value = true;
         try {
           const out = await API.postJSON('batch_instance_action', { ids, op, ...extra });
-          notifyToast(out.message || '批量操作已提交', out.failed > 0 ? 'warning' : 'success', 4000);
-          selectedInstanceIds.value = [];
+          applyBatchActionOutcome(out, '批量操作已提交');
           await fetchStatusData();
         } catch (err) {
           notifyToast(err.message, 'error');
@@ -4057,7 +4298,7 @@
       };
       const exportSSHConfig = (onlySelected = false) => {
         if (privacy.value) {
-          notifyToast('当前处于隐私打码模式，请先取消打码后再导出真实 IP 的 SSH Config', 'warning');
+          notifyToast('当前处于隐私打码模式，请先取消打码后再导出真实 IP 的 SSH Config', 'warning', true);
           return;
         }
         const source = onlySelected && selectedInstanceIds.value.length
@@ -4358,7 +4599,7 @@
 
       // --- Account Group Modal & RAM Test & Billing Details ---
       const accountModal = reactive({
-        open: false, editIndex: -1, busy: false, testing: false, testResult: null,
+        open: false, editIndex: -1, editGroupKey: '', busy: false, testing: false, testResult: null,
         form: {
           AccessKeyId: '', AccessKeySecret: '', regionId: 'cn-hongkong', maxTraffic: 200,
           remark: '', colorTag: '', note: '', siteType: 'china', groupKey: '',
@@ -4367,13 +4608,34 @@
           balanceAlertThreshold: 0, monthlyBudgetLimit: 0, budgetAction: 'notify_only', budgetExtrapolate: false
         }
       });
+      const clearAccountModalSensitive = () => {
+        accountTestSeq++;
+        accountModal.testing = false;
+        accountModal.testResult = null;
+        accountModal.editIndex = -1;
+        accountModal.editGroupKey = '';
+        Object.assign(accountModal.form, {
+          AccessKeyId: '', AccessKeySecret: '', regionId: 'cn-hongkong', maxTraffic: 200,
+          remark: '', colorTag: '', note: '', siteType: 'china', groupKey: '',
+          poolAlias: '', windows: [],
+          scheduleEnabled: false, scheduleMode: 'daily', scheduleStartEnabled: true, scheduleStopEnabled: true,
+          startTime: '08:00', stopTime: '23:00', scheduleWeekdays: '', startCron: '0 8 * * 1-5', stopCron: '0 23 * * 1-5',
+          balanceAlertThreshold: 0, monthlyBudgetLimit: 0, budgetAction: 'notify_only', budgetExtrapolate: false
+        });
+      };
+      watch(() => accountModal.open, (v) => {
+        if (!v) clearAccountModalSensitive();
+      });
 
       const openAccountModal = (acc = null, idx = -1) => {
+        accountTestSeq++;
+        accountModal.testing = false;
         accountModal.regions=REGIONS;
         accountModal.customQuota=false;
         accountModal.form.windows=JSON.parse(JSON.stringify(acc?.windows||[]));
         accountModal.form.poolAlias=acc?.poolAlias||'';
-        accountModal.editIndex = idx;
+        accountModal.editIndex = acc ? idx : -1;
+        accountModal.editGroupKey = acc?.groupKey || '';
         accountModal.testResult = null;
         if (acc) {
           Object.assign(accountModal.form, {
@@ -4426,22 +4688,27 @@
       };
 
       const runAccountPermissionTest = async () => {
+        if (!loggedIn.value || !accountModal.open) return;
+        const seq = ++accountTestSeq;
+        const targetAk = accountModal.form.AccessKeyId;
+        const targetRegion = accountModal.form.regionId;
         accountModal.testing = true;
         accountModal.testResult = null;
         try {
           const res = await API.postJSON('test_account', { account: { ...accountModal.form } });
+          if (seq !== accountTestSeq || !loggedIn.value || !accountModal.open || accountModal.form.AccessKeyId !== targetAk || accountModal.form.regionId !== targetRegion) return;
           accountModal.testResult = res;
           notifyToast(res.message || '检查完成', res.status==='ok'?'success':res.status==='error'?'error':'warning');
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === accountTestSeq && loggedIn.value && accountModal.open) notifyToast(err.message, 'error');
         } finally {
-          accountModal.testing = false;
+          if (seq === accountTestSeq) accountModal.testing = false;
         }
       };
 
-      const validateAccounts = () => {
+      const validateAccounts = (list = config.value.Accounts) => {
         const seen = new Set();
-        for (const acc of config.value.Accounts || []) {
+        for (const acc of list || []) {
           if (!acc.AccessKeyId?.trim() || !acc.regionId?.trim()) {
             notifyToast('AccessKey ID 和区域不能为空', 'warning');
             return false;
@@ -4456,10 +4723,11 @@
         return true;
       };
 
-      const persistConfig = (message = '系统设置已保存', scope = 'settings') => API.persistConfig({
+      const persistConfig = (message = '系统设置已保存', scope = 'settings', accountsOverride = null) => API.persistConfig({
         config,
         configBaseline,
         validateAccounts,
+        accountsOverride,
         fetchImpl: API.request,
         fetchConfig: () => fetchConfig(false),
         syncSettings: () => fetchConfig(false),
@@ -4474,7 +4742,7 @@
         if (!accountModal.form.AccessKeyId.trim() || !accountModal.form.regionId.trim()) {
           notifyToast('请填写 AccessKey ID 和区域', 'warning'); return;
         }
-        if (accountModal.editIndex < 0 && !accountModal.form.AccessKeySecret.trim()) {
+        if (accountModal.editIndex < 0 && !accountModal.editGroupKey && !accountModal.form.AccessKeySecret.trim()) {
           notifyToast('新账号必须填写 AccessKey Secret', 'warning'); return;
         }
         if(!(Number(accountModal.form.maxTraffic)>0)){notifyToast('请填写大于 0 的流量额度','warning');return}
@@ -4484,7 +4752,6 @@
           if(!accepted.ok)return;
         }
         accountModal.busy = true;
-        const backup = JSON.parse(JSON.stringify(config.value.Accounts || []));
         try {
           const entry = {
             ...accountModal.form,
@@ -4494,16 +4761,23 @@
             balanceAlertThreshold: Number(accountModal.form.balanceAlertThreshold) || 0,
             monthlyBudgetLimit: Number(accountModal.form.monthlyBudgetLimit) || 0
           };
-          if (accountModal.editIndex >= 0) {
-            config.value.Accounts.splice(accountModal.editIndex, 1, entry);
+          const nextAccounts = (config.value.Accounts || []).map((a) => ({ ...a }));
+          const isEditing = !!(accountModal.editGroupKey || accountModal.editIndex >= 0);
+          if (isEditing) {
+            const targetIdx = accountModal.editGroupKey
+              ? nextAccounts.findIndex((a) => a.groupKey === accountModal.editGroupKey)
+              : accountModal.editIndex;
+            if (targetIdx < 0 || targetIdx >= nextAccounts.length) {
+              notifyToast('原账号组已不存在或已被移除，请刷新后重试', 'warning');
+              return;
+            }
+            nextAccounts.splice(targetIdx, 1, entry);
           } else {
-            config.value.Accounts.push(entry);
+            nextAccounts.push(entry);
           }
-          const ok = await persistConfig('账号配置已保存并同步实例', 'accounts');
+          const ok = await persistConfig('账号配置已保存并同步实例', 'accounts', nextAccounts);
           if (ok) accountModal.open = false;
-          else config.value.Accounts=backup;
         } catch (err) {
-          config.value.Accounts = backup;
           notifyToast(err.message, 'error');
         } finally {
           accountModal.busy = false;
@@ -4512,6 +4786,8 @@
 
       const deleteAccountGroup = async (idx) => {
         const acc = config.value.Accounts[idx];
+        if (!acc) return;
+        const targetKey = acc.groupKey || '';
         const res = await askConfirm({
           title: '删除账号组',
           message: `确定移除账号组「${acc.remark || acc.AccessKeyId} (${acc.regionId})」？该操作仅从本面板移除管理，不会销毁云端实例。`,
@@ -4519,12 +4795,13 @@
           danger: true
         });
         if (!res.ok) return;
-        const backup = JSON.parse(JSON.stringify(config.value.Accounts));
         try {
-          config.value.Accounts.splice(idx, 1);
-          if(!await persistConfig('账号组已移除','accounts'))config.value.Accounts=backup;
+          const nextAccounts = (config.value.Accounts || []).map((a) => ({ ...a }));
+          const targetIdx = targetKey ? nextAccounts.findIndex((a) => a.groupKey === targetKey) : idx;
+          if (targetIdx < 0 || targetIdx >= nextAccounts.length) return;
+          nextAccounts.splice(targetIdx, 1);
+          await persistConfig('账号组已移除', 'accounts', nextAccounts);
         } catch (err) {
-          config.value.Accounts = backup;
           notifyToast(err.message, 'error');
         }
       };
@@ -4810,7 +5087,7 @@
       const sgModal = reactive({
         open: false, inst: null, direction: 'ingress', loading: false, busy: false,
         sgId: '', clientIp: '', rules: [],
-        form: { ipProtocol: 'tcp', portRange: '22', cidr: '', useClientIp: true, ttlMinutes: 60, ddnsDomain: '', description: '' }
+        form: { ipProtocol: 'tcp', portRange: '22', cidr: '', useClientIp: true, ttlMinutes: 60, ddnsDomain: '', description: '', policy: 'accept', priority: 1 }
       });
       let sgSeq = 0;
       watch(() => sgModal.open, (v) => {
@@ -4827,7 +5104,7 @@
         sgModal.sgId = inst.securityGroupId || '';
         sgModal.clientIp = '';
         sgModal.rules = [];
-        Object.assign(sgModal.form, { ipProtocol: 'tcp', portRange: '22', cidr: '', useClientIp: true, ttlMinutes: 60, ddnsDomain: '', description: '' });
+        Object.assign(sgModal.form, { ipProtocol: 'tcp', portRange: '22', cidr: '', useClientIp: true, ttlMinutes: 60, ddnsDomain: '', description: '', policy: 'accept', priority: 1 });
         sgModal.open = true;
         await loadSGRules();
       };
@@ -4860,11 +5137,13 @@
             accountId: sgModal.inst.id,
             direction: sgModal.direction,
             ipProtocol: sgModal.form.ipProtocol,
-            portRange: sgModal.form.portRange,
+            portRange: sgModal.form.ipProtocol === 'icmp' ? '-1/-1' : sgModal.form.portRange,
             cidr: sgModal.form.useClientIp ? '' : sgModal.form.cidr,
             useClientIp: sgModal.form.useClientIp && !ddns,
             ttlMinutes: ddns ? 0 : (Number(sgModal.form.ttlMinutes) || 0),
             ddnsDomain: ddns,
+            policy: sgModal.form.policy || 'accept',
+            priority: Math.max(1, Math.min(100, Number(sgModal.form.priority) || 1)),
             description: (sgModal.form.description || '').trim()
           });
           notifyToast(res.message || '安全组规则已放行', 'success');
@@ -4911,6 +5190,9 @@
         if (!v) {
           opsSnapSeq++;
           opsModal.loadingSnaps = false;
+          opsModal.attr.password = '';
+          opsModal.reinstall.password = '';
+          opsModal.reinstall.confirmInstanceId = '';
         }
       });
       const openOpsModal = async (inst, tab = 'attr') => {
@@ -4934,8 +5216,12 @@
         opsModal.reinstall.systemDiskSize = 0;
         opsModal.reinstall.confirmInstanceId = '';
         opsModal.reinstall.password = '';
+        v4?.syncOpsV4ForInstance(inst);
         opsModal.open = true;
         if (tab === 'snap') await loadOpsSnapshots();
+        else if (tab === 'spec') await v4?.loadOpsDisks();
+        else if (tab === 'keypair') await v4?.loadOpsKeyPairs();
+        else if (tab === 'image') await v4?.loadOpsSelfImages();
       };
       const saveInstanceAttr = async () => {
         if (!opsModal.inst) return;
@@ -5053,12 +5339,33 @@
         }
       };
 
+      v4 = window.ECSV4Features.setup({
+        API,
+        Vue: window.Vue,
+        loggedIn,
+        privacy,
+        config,
+        instances,
+        opsModal,
+        opsModalInst,
+        notifyToast,
+        askConfirm,
+        fetchConfig,
+        fetchStatusData,
+        fetchOverviewCharts,
+        regionName,
+        siteDefaultCurrency,
+        copyText
+      });
+
       const caModal = reactive({ open: false, inst: null, loading: false, running: '', status: null, output: null, error: '' });
       let caSeq = 0;
       watch(() => caModal.open, (v) => {
         if (!v) {
           caSeq++;
+          caExecSeq++;
           caModal.loading = false;
+          caModal.running = '';
         }
       });
       const openCAModal = async (inst) => {
@@ -5085,26 +5392,36 @@
         }
       };
       const runCATemplate = async (template) => {
-        if (!caModal.inst) return;
+        if (!caModal.inst || !loggedIn.value) return;
+        const seq = ++caExecSeq;
+        const targetId = caModal.inst.id;
         caModal.running = template;
         caModal.output = null;
         try {
-          const res = await API.postJSON('cloud_assistant_exec', { accountId: caModal.inst.id, template });
+          const res = await API.postJSON('cloud_assistant_exec', { accountId: targetId, template });
+          if (seq !== caExecSeq || !loggedIn.value || !caModal.open || caModal.inst?.id !== targetId) return;
           caModal.output = res;
           notifyToast(`云助手「${res.label || template}」已执行完成`, 'success');
           if (template === 'install_probe' || template === 'uninstall_probe') {
             await fetchStatusData();
           }
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === caExecSeq && loggedIn.value && caModal.open && caModal.inst?.id === targetId) notifyToast(err.message, 'error');
         } finally {
-          caModal.running = '';
+          if (seq === caExecSeq) caModal.running = '';
         }
       };
 
       const priceQuote = reactive({ loading: false, data: null, error: '' });
       const spotRadar = reactive({ loading: false, items: [], error: '' });
+      const createQuoteIdentity = () => {
+        const f = createModal.form;
+        return `${f.accountGroupKey}|${f.regionId}|${f.zoneId}|${f.instanceType}|${f.systemDiskCategory}|${f.systemDiskSize}|${f.internetMaxBandwidthOut}|${f.publicIpMode}|${f.spotStrategy}|${f.spotDuration}`;
+      };
       const fetchCreatePriceQuote = async () => {
+        if (!loggedIn.value || !createModal.open) return;
+        const seq = ++priceQuoteSeq;
+        const snap = createQuoteIdentity();
         priceQuote.loading = true;
         priceQuote.error = '';
         try {
@@ -5120,20 +5437,28 @@
             spotStrategy: f.spotStrategy,
             spotDuration: f.spotDuration
           });
+          if (seq !== priceQuoteSeq || !loggedIn.value || !createModal.open || createQuoteIdentity() !== snap) return;
           priceQuote.data = res.data || null;
         } catch (err) {
-          priceQuote.error = err.message;
+          if (seq === priceQuoteSeq && loggedIn.value && createModal.open && createQuoteIdentity() === snap) {
+            priceQuote.error = err.message;
+          }
         } finally {
-          priceQuote.loading = false;
+          if (seq === priceQuoteSeq) priceQuote.loading = false;
         }
       };
       const fetchSpotPriceRadar = async (fromSpotModal = false) => {
+        if (!loggedIn.value) return;
+        const modalOpen = () => (fromSpotModal ? spotModal.open : createModal.open);
+        if (!modalOpen()) return;
+        const seq = ++spotRadarSeq;
+        const f = fromSpotModal ? spotModal.form : createModal.form;
+        const groupKey = fromSpotModal ? (f.groupKey || config.value.Accounts[0]?.groupKey || '') : f.accountGroupKey;
+        const snap = `${fromSpotModal ? 'spot' : 'create'}|${groupKey}|${f.regionId || ''}|${f.instanceType}|${f.osKey}|${f.spotDuration}`;
         spotRadar.loading = true;
         spotRadar.error = '';
         spotRadar.items = [];
         try {
-          const f = fromSpotModal ? spotModal.form : createModal.form;
-          const groupKey = fromSpotModal ? (f.groupKey || config.value.Accounts[0]?.groupKey || '') : f.accountGroupKey;
           const res = await API.postJSON('get_spot_price_radar', {
             accountGroupKey: groupKey,
             regionId: f.regionId || '',
@@ -5141,51 +5466,77 @@
             osKey: f.osKey,
             spotDuration: f.spotDuration
           });
+          const curF = fromSpotModal ? spotModal.form : createModal.form;
+          const curGroup = fromSpotModal ? (curF.groupKey || config.value.Accounts[0]?.groupKey || '') : curF.accountGroupKey;
+          const curSnap = `${fromSpotModal ? 'spot' : 'create'}|${curGroup}|${curF.regionId || ''}|${curF.instanceType}|${curF.osKey}|${curF.spotDuration}`;
+          if (seq !== spotRadarSeq || !loggedIn.value || !modalOpen() || curSnap !== snap) return;
           spotRadar.items = res.data || [];
           if (!spotRadar.items.length) spotRadar.error = '当前规格在所选地域暂无抢占式历史成交报价';
         } catch (err) {
-          spotRadar.error = err.message || '抢占价雷达查询失败';
-          notifyToast(spotRadar.error, 'error');
+          if (seq === spotRadarSeq && loggedIn.value && modalOpen()) {
+            spotRadar.error = err.message || '抢占价雷达查询失败';
+            notifyToast(spotRadar.error, 'error');
+          }
         } finally {
-          spotRadar.loading = false;
+          if (seq === spotRadarSeq) spotRadar.loading = false;
         }
       };
 
       const accountAssets = reactive({ loading: false, loaded: false, groups: [], prepaidEcs: [], error: '' });
       const loadAccountAssets = async (refresh = false) => {
+        if (!loggedIn.value) return;
+        const seq = ++accountAssetsSeq;
         accountAssets.loading = true;
         accountAssets.error = '';
         try {
           const res = await API.postJSON('get_account_assets', { refresh });
+          if (seq !== accountAssetsSeq || !loggedIn.value) return;
           accountAssets.groups = res.groups || [];
           accountAssets.prepaidEcs = res.prepaidEcs || [];
           accountAssets.loaded = true;
         } catch (err) {
-          accountAssets.error = err.message;
+          if (seq === accountAssetsSeq && loggedIn.value) accountAssets.error = err.message;
         } finally {
-          accountAssets.loading = false;
+          if (seq === accountAssetsSeq) accountAssets.loading = false;
         }
       };
 
       const batchAudit = reactive({ open: false, running: false, passed: 0, total: 0, results: [] });
+      watch(() => batchAudit.open, (v) => {
+        if (!v) {
+          batchAuditSeq++;
+          batchAudit.running = false;
+        }
+      });
       const runBatchAccountTest = async () => {
+        if (!loggedIn.value) return;
+        const seq = ++batchAuditSeq;
         batchAudit.open = true;
         batchAudit.running = true;
         batchAudit.results = [];
         try {
           const res = await API.postJSON('batch_test_accounts', {});
+          if (seq !== batchAuditSeq || !loggedIn.value || !batchAudit.open) return;
           batchAudit.passed = res.passed || 0;
           batchAudit.total = res.total || 0;
           batchAudit.results = res.results || [];
         } catch (err) {
-          notifyToast(err.message, 'error');
+          if (seq === batchAuditSeq && loggedIn.value && batchAudit.open) notifyToast(err.message, 'error');
         } finally {
-          batchAudit.running = false;
+          if (seq === batchAuditSeq) batchAudit.running = false;
         }
       };
 
       const budgetSim = reactive({ open: false, loading: false, title: '', data: null, error: '' });
+      watch(() => budgetSim.open, (v) => {
+        if (!v) {
+          budgetSimSeq++;
+          budgetSim.loading = false;
+        }
+      });
       const runBudgetSimulation = async (rgOrDraft) => {
+        if (!loggedIn.value) return;
+        const seq = ++budgetSimSeq;
         budgetSim.open = true;
         budgetSim.loading = true;
         budgetSim.data = null;
@@ -5200,11 +5551,12 @@
                 budgetCurrency: wizardModal.form.budgetCurrency || resolvedWizardCurrency.value
               };
           const res = await API.postJSON('simulate_budget_rotation', payload);
+          if (seq !== budgetSimSeq || !loggedIn.value || !budgetSim.open) return;
           budgetSim.data = res.data || null;
         } catch (err) {
-          budgetSim.error = err.message;
+          if (seq === budgetSimSeq && loggedIn.value && budgetSim.open) budgetSim.error = err.message;
         } finally {
-          budgetSim.loading = false;
+          if (seq === budgetSimSeq) budgetSim.loading = false;
         }
       };
 
@@ -5303,10 +5655,16 @@
         opsModal.open = false;
         opsModal.loadingSnaps = false;
         caSeq++;
+        caExecSeq++;
         caModal.open = false;
         caModal.loading = false;
+        caModal.running = '';
+        batchAuditSeq++;
         batchAudit.open = false;
+        batchAudit.running = false;
+        budgetSimSeq++;
         budgetSim.open = false;
+        budgetSim.loading = false;
         labelModal.open = false;
         batchLabelModal.open = false;
         accountLabelModal.open = false;
@@ -5325,6 +5683,7 @@
         if (confirmDialog.open || confirmDialog.resolver) resolveConfirm(false);
         else confirmDialog.open = false;
         closeInstanceDrawer();
+        v4?.closeV4Modals();
         closePalette();
       };
 
@@ -5344,12 +5703,17 @@
           logController.stop();
         }
         if(!loggedIn.value)return;
-        if(tab==='accounts')await Promise.all([fetchConfig(true),fetchOverviewCharts()]).catch(e=>{readError.value=e.message});
+        if(tab==='accounts'){
+          await Promise.all([fetchConfig(true),fetchOverviewCharts()]).catch(e=>{readError.value=e.message});
+          v4?.loadCDTDiagnostics(false).catch(() => {});
+        }
         if (tab === 'dashboard' || tab==='instances') {
           await fetchOverviewCharts().catch(e=>{readError.value=e.message});
+          if (tab === 'instances') v4?.loadSWASInstances().catch(() => {});
           nextTick(() => renderDashboardCharts());
         } else if (tab === 'rotation') {
           await Promise.allSettled([fetchRotationGroups(), fetchSpotTemplates(), fetchKeepalives(), fetchDNSRecords()]);
+          v4?.loadStockWatches().catch(() => {});
         } else if (tab === 'settings') {
           if (settingsSubTab.value === 'ddns') await Promise.allSettled([fetchDNSRecords(), fetchRotationGroups()]);
           if (settingsSubTab.value === 'apikeys') await fetchAPIKeys().catch(() => {});
@@ -5531,8 +5895,24 @@
       });
 
       const currentOrigin = window.location.origin;
-      const extra=window.ECSInsights.setup({API,activeTab,loggedIn,notifyToast,askConfirm,fetchConfig,fetchStatusData,summary,billingSummary,scopeInstances,isDark,config,pools,privacy});
-
+      const prometheusScrapeConfig = computed(() => v4.buildPrometheusScrapeConfig(currentOrigin, newKeyForm.createdRawKey || ''));
+      const {
+        RAM_POLICY_MODULES, SWAS_FIREWALL_PROTOCOLS, DNS_RECORD_TYPES,
+        orphanKindMeta, canCleanupOrphanItem, swasUsagePercent, formatSwasSpec,
+        cdtDiag, loadCDTDiagnostics, openCDTServiceForOwner,
+        instancesSubView, setInstancesSubView, swasState, swasGuardDraft, swasAccountOptions,
+        loadSWASInstances, syncSWASInstancesNow, controlSWASInstance, saveSWASGuard,
+        swasFwModal, openSWASFirewallModal, closeSWASFirewallModal, loadSWASFirewallRules, addSWASFirewallRule, deleteSWASFirewallRule,
+        opsV4, clearCreatedPrivateKey, loadOpsDisks, onSelectResizeDisk, submitModifyInstanceSpec, submitResizeInstanceDisk,
+        loadOpsKeyPairs, createKeyPairNow, downloadCreatedPrivateKey, importKeyPairNow, attachKeyPairNow, detachKeyPairNow,
+        loadOpsSelfImages, createCustomImageNow, toggleCopyCustomImage, submitCopyCustomImage, deleteCustomImageNow,
+        saveAccountV4PolicyNow,
+        stockWatches, stockWatchModal, stockWatchCurrency, loadStockWatches, openStockWatchModal, onStockWatchAccountChange, saveStockWatchNow, checkStockWatchNow, deleteStockWatchNow,
+        ramPolicyModal, openRAMPolicyModal, toggleRAMPolicyModule, selectRAMPolicyPreset, generateRAMPolicyNow,
+        ramAuditModal, openRAMAuditModal, runRAMAuditNow, jumpToRAMPolicyForAudit,
+        batchImportModal, openBatchImportModal, fillBatchImportTemplate, submitBatchImport,
+        diagnosticsExporting, exportDiagnosticsBundle
+      } = v4;
 
       return {
         ...extra,
@@ -5540,7 +5920,7 @@
         // constants
         REGIONS, OS_OPTIONS, INSTANCE_TYPES, WEEKDAYS, WEBHOOK_PRESETS, COLOR_TAGS, QUICK_TAG_PRESETS, currentOrigin,
         themeMode, isDark, setTheme, cycleTheme, themeText, uiStyle, setUiStyle, styleMenuOpen, themeList, currentThemeMeta, motion, allowMotion, nav, privacy, togglePrivacy, showBrand, displayedLogo, logoChoice, logos, logo, bandwidth, poolIndex, rowPool, shortcutKey, pageTitle,
-        readError,backupStatus,activity,pools,poolKey,summary,displayUsedGb,multiPool,protectionLabel,poolProtection,gb,issue,regionName,meterState,poolWarning,poolWarnings,
+        readError,backupStatus,activity,pools,poolKey,summary,displayUsedGb,multiPool,protectionLabel,poolProtection,gb,issue,regionName,meterState,poolWarning,poolWarnings,poolWarningSummary,
         trafficSourceLabel,trafficSourceShort,protectionGradeMeta,formatBurnMinutes,formatHumanDurationMinutes,formatCooldownSeconds,formatBurstRate,formatRuntimeHours,isInternationalSite,bandwidthBurstPreview,overviewTrafficCertainty,fleetProtectionAudit,
         alertList,visibleInstances,groupedVisibleInstances,sparkline,lastSample,costLabel,trendPoints,
         privateText,protectedLabel,safeLog,accountTotal,protectedName,protectClick,localGif,gifSelected,useGif,selectPortrait,importLogoGif,removeLogoGif,savedThreshold,savedAction,savedBillingEnabled,openInstanceLogs,
@@ -5551,13 +5931,13 @@
         brand, loginPassword, loginBusy, loginError, setupForm,
         submitSetup, submitPasswordLogin, loginWithPasskey, registerPasskey, doLogout,
         // chrome
-        activeTab, settingsSubTab, mobileMenuOpen, menuAccount, toasts, notifyToast, dismissToast,
+        activeTab, settingsSubTab, mobileMenuOpen, menuAccount, toasts, visibleToasts, notifyToast, dismissToast,
         confirmDialog, resolveConfirm,
         // core data
         config, settingsDirty, instances, filteredInstances, allInstanceTags, accountFilterOptions, systemLastRun, syncInterval, syncingAll, versionInfo,
         releaseModal, hasNewContainerRelease, showReleaseBanner, activeUpgradeOption, refreshReleaseNow, onReleaseRedDotClick, dismissReleaseBanner,
         scopeInstances,runningCount, stoppedCount, spotCount, onlineProbeCount, configuredProbeCount, softBreakerCount,
-        billingSummary, instanceSearch, instanceFilter, instanceOwnerFilter, instanceAccountFilter, instanceTagFilter, instanceGroupByAccount, toggleGroupByAccount, jumpToAccountInstances, clearInstanceFilters, hasActiveInstanceFilters, instanceViewMode, setInstanceViewMode, canDragInstances, draggingInstId, onInstanceDragStart, onInstanceDrop, busyIds, openMenuId, toggleActionMenu, closeActionMenu,
+        billingSummary, instanceSearch, instanceFilter, instanceOwnerFilter, instanceAccountFilter, instanceAccountFilterIdx, instanceTagFilter, instanceGroupByAccount, toggleGroupByAccount, jumpToAccountInstances, clearInstanceFilters, hasActiveInstanceFilters, instanceViewMode, setInstanceViewMode, canDragInstances, draggingInstId, onInstanceDragStart, onInstanceDrop, busyIds, openMenuId, toggleActionMenu, closeActionMenu,
         drawerOpen, drawerInst, drawerChartRange, drawerChartEl, drawerHistoryLoading, openInstanceDrawer, closeInstanceDrawer,
         paletteOpen, paletteQuery, paletteInputEl, openPalette, closePalette, paletteMatchedInstances, paletteActions, runPaletteAction,
         // charts
@@ -5567,12 +5947,12 @@
         // logs
         logController, LogView,
         // formatting & helpers
-        formatGB, formatPct, formatRate, formatTime, formatCountdown, formatDutyDuration, formatCurrencyValue, formatCurrencyWithCode, formatCnyApprox, formatUsdApproxFromCny, effectiveUsdRate, refreshingFxRate, refreshFxRateNow, formatBillingAmount, formatMoneyPrecise,
+        formatGB, formatPct, formatRate, formatTime, formatCountdown, formatDutyDuration, isFiniteMoney, formatCurrencyValue, formatCurrencyWithCode, formatCnyApprox, formatUsdApproxFromCny, effectiveUsdRate, refreshingFxRate, refreshFxRateNow, formatBillingAmount, billingCurrencySuffix, billingFooterCurrencyNote, formatMoneyPrecise,
         statusText, statusBadgeClass, softBreakerLabel, thresholdActionLabel, rotationModeLabel, ddnsConfigured, goConfigureDDNS, ownerBadgeText, ownerBadgeClass, healthStateLabel, healthStateClass, copyText,
         // instance actions & F5 batch & quick labeling
         syncAllInstances, runMonitorNow, updatePreferredStopMode, refreshInstance, controlInstance, rebootInstance, replaceInstanceIP, startFreshEipReplace,
         openVnc, recoverSoftBreaker, releaseInstance,
-        selectedInstanceIds, allVisibleSelected, batchBusy, toggleSelectInstance, toggleSelectAllVisible, clearInstanceSelection, runBatchAction, exportSSHConfig, exportInstancesCSV,
+        selectedInstanceIds, allVisibleSelected, batchBusy, batchFailures, clearBatchFailures, toggleSelectInstance, toggleSelectAllVisible, clearInstanceSelection, runBatchAction, exportSSHConfig, exportInstancesCSV,
         labelModal, openLabelModal, addLabelTagsFromInput, toggleLabelPresetTag, removeLabelTag, saveInstanceLabel,
         batchLabelModal, openBatchLabelModal, addBatchTagsFromInput, toggleBatchPresetTag, removeBatchTag, saveBatchLabel,
         accountLabelModal, openAccountLabelModal, saveAccountGroupLabel,
@@ -5582,8 +5962,8 @@
         eipModal, eipModalInst, closeEipModal, refreshEipPreview, submitEipReplace, retryFailedEip, rollbackRetainedEip, releaseRetainedEip, isTerminalEipState, eipStateLabel,
         keepaliveModal, openKeepaliveModal, onKeepaliveAccountChange, saveKeepaliveModal, toggleKeepaliveEnabled, removeKeepaliveRule,
         dnsForm, dnsTestState, testDNSConnection, draggingDnsId, formatDnsTargetValue, editDNSRecord, cancelEditDNSRecord, saveDNSRecordForm, quickBindDNSRecord, syncOneDNSRecord, syncAllDNSRecordsNow, removeDNSRecord, onDnsDragStart, onDnsDrop,
-        createModal, openCreateModal, onCreateAccountChange, selectSpotRadarZone, fetchCreateDiskOptions, previewCreateECS, submitCreateECS, closeCreateModal,
-        spotModal, openSpotModalForInstance, editSpotTemplate, onSpotOsChange, saveSpotTemplate, deleteSpotTemplate, triggerSpotRebuild,
+        createModal, createModalCurrency, openCreateModal, onCreateAccountChange, selectSpotRadarZone, fetchCreateDiskOptions, previewCreateECS, submitCreateECS, closeCreateModal,
+        spotModal, spotModalCurrency, openSpotModalForInstance, editSpotTemplate, onSpotOsChange, saveSpotTemplate, deleteSpotTemplate, triggerSpotRebuild,
         rotationModal, siteDefaultCurrency, rotationGroupCurrency, resolvedRotationCurrency, draggingRotMemberIdx, openRotationModal, toggleRotationMember, moveRotationMember, onRotMemberDrop, equalSplitShiftHours, equalSplitShiftDays, shiftSchedulePreview, rotationTimelineSegments, saveRotationGroup, switchRotationNow, probeRotationHealthNow, deleteRotationGroup,
         setCompositeDurationPreset, setWizardDurationPreset, onDurationUnitSwitch, compositeRuleSummary, wizardCompositeRuleSummary,
         WIZARD_SCENARIOS, wizardModal, wizardSelectableInstances, resolvedWizardCurrency, openRotationWizard, selectWizardScenario, toggleWizardMember, runWizardPreflight, wizardCoverageEstimate, wizardNextStep, copyBssRamPolicy, submitRotationWizard,
@@ -5602,7 +5982,23 @@
         caModal, openCAModal, runCATemplate,
         priceQuote, spotRadar, fetchCreatePriceQuote, fetchSpotPriceRadar,
         accountAssets, loadAccountAssets, batchAudit, runBatchAccountTest,
-        budgetSim, runBudgetSimulation, dnsVerifyMap, verifyOneDNSRecord
+        budgetSim, runBudgetSimulation, dnsVerifyMap, verifyOneDNSRecord,
+        // v4 features
+        RAM_POLICY_MODULES, SWAS_FIREWALL_PROTOCOLS, DNS_RECORD_TYPES, prometheusScrapeConfig,
+        orphanKindMeta, canCleanupOrphanItem, swasUsagePercent, formatSwasSpec,
+        cdtDiag, loadCDTDiagnostics, openCDTServiceForOwner,
+        instancesSubView, setInstancesSubView, swasState, swasGuardDraft, swasAccountOptions,
+        loadSWASInstances, syncSWASInstancesNow, controlSWASInstance, saveSWASGuard,
+        swasFwModal, openSWASFirewallModal, closeSWASFirewallModal, loadSWASFirewallRules, addSWASFirewallRule, deleteSWASFirewallRule,
+        opsV4, clearCreatedPrivateKey, loadOpsDisks, onSelectResizeDisk, submitModifyInstanceSpec, submitResizeInstanceDisk,
+        loadOpsKeyPairs, createKeyPairNow, downloadCreatedPrivateKey, importKeyPairNow, attachKeyPairNow, detachKeyPairNow,
+        loadOpsSelfImages, createCustomImageNow, toggleCopyCustomImage, submitCopyCustomImage, deleteCustomImageNow,
+        saveAccountV4PolicyNow,
+        stockWatches, stockWatchModal, stockWatchCurrency, loadStockWatches, openStockWatchModal, onStockWatchAccountChange, saveStockWatchNow, checkStockWatchNow, deleteStockWatchNow,
+        ramPolicyModal, openRAMPolicyModal, toggleRAMPolicyModule, selectRAMPolicyPreset, generateRAMPolicyNow,
+        ramAuditModal, openRAMAuditModal, runRAMAuditNow, jumpToRAMPolicyForAudit,
+        batchImportModal, openBatchImportModal, fillBatchImportTemplate, submitBatchImport,
+        diagnosticsExporting, exportDiagnosticsBundle
       };
     }
   });

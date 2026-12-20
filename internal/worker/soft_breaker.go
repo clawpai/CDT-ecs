@@ -331,7 +331,8 @@ func (w *Worker) ApplyImmediateProtection(ctx context.Context, client cloud.Clie
 			continue
 		}
 		seenInst[instKey] = true
-		if validTraffic(peer.TrafficUsed) && peer.TrafficAPIStatus != "fallback_cdt" && peer.TrafficAPIStatus != "error" && peer.TrafficAPIStatus != "unknown" && (peer.TrafficBillingMonth == "" || peer.TrafficBillingMonth == cycle) {
+		peerCycle := app.BillingCycleKey(now, peer.TrafficResetDay)
+		if validTraffic(peer.TrafficUsed) && peer.TrafficAPIStatus != "fallback_cdt" && peer.TrafficAPIStatus != "error" && peer.TrafficAPIStatus != "unknown" && (peer.TrafficBillingMonth == "" || peer.TrafficBillingMonth == peerCycle) {
 			cmsSum += peer.TrafficUsed
 			apiAvailable = true
 		}

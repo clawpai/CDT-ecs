@@ -19,13 +19,17 @@
     const amount = (value, currency = 'CNY', fixedDecimals = null) => {
         const parsed = Number(value ?? 0);
         if (!Number.isFinite(parsed)) return '--';
-        const symbol = currency === 'USD' ? '$' : currency === 'CNY' ? '¥' : `${currency} `;
+        const cur = String(currency || 'CNY').trim().toUpperCase() || 'CNY';
+        const symbol = cur === 'USD' ? '$' : cur === 'CNY' ? '¥' : `${cur} `;
         const fixed = Number.isInteger(fixedDecimals);
         const precision = fixed ? Math.min(20, Math.max(0, fixedDecimals)) : 6;
-        let formatted = parsed.toFixed(precision);
+        const abs = Math.abs(parsed);
+        let formatted = abs.toFixed(precision);
         if (!fixed) formatted = formatted.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1');
-        if (Number(formatted) === 0) formatted = fixed ? (0).toFixed(precision) : '0';
-        return `${symbol}${formatted}`;
+        const isZero = Number(formatted) === 0;
+        if (isZero) formatted = fixed ? (0).toFixed(precision) : '0';
+        const sign = parsed < 0 && !isZero ? '-' : '';
+        return `${sign}${symbol}${formatted}`;
     };
 
     const codeKinds = new Map([

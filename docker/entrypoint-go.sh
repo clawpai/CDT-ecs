@@ -29,7 +29,7 @@ if [ ! -L /migration-data ] \
     done
 fi
 
-for state_file in "$data_dir/.secret_encryption.key" "$data_dir/data.sqlite" "$data_dir/data.sqlite-wal" "$data_dir/data.sqlite-shm" "$data_dir/brand_logo" "$data_dir/brand-logo.png" "$data_dir/brand-logo.jpg" "$data_dir/brand-logo.webp" "$data_dir/brand-logo.gif"; do
+for state_file in "$data_dir/.secret_encryption.key" "$data_dir/data.sqlite" "$data_dir/data.sqlite-wal" "$data_dir/data.sqlite-shm" "$data_dir/data.sqlite-journal" "$data_dir/brand_logo" "$data_dir/brand-logo.png" "$data_dir/brand-logo.jpg" "$data_dir/brand-logo.webp" "$data_dir/brand-logo.gif"; do
     if [ -L "$state_file" ]; then
         echo "Refusing to start with symlinked state file: $state_file" >&2
         exit 1

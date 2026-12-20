@@ -842,7 +842,7 @@ func (s *Server) handleProbeConfig(w http.ResponseWriter, r *http.Request) {
 		"net_mode":    probe.NetMode,
 		"quota_gb":    quota,
 		"api_gb":      math.Round(acc.TrafficUsed*10000) / 10000,
-		"month":       app.BillingNow(time.Now()).Format("2006-01"),
+		"month":       app.BillingCycleKey(time.Now(), acc.TrafficResetDay),
 	})
 }
 
@@ -876,14 +876,18 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	month := stringValue(data["month"])
-	if month == "" {
-		month = app.BillingNow(now).Format("2006-01")
+	calMonth := app.BillingNow(now).Format("2006-01")
+	account, accErr := s.Store.Account(probe.AccountID, false)
+	acctCycle := calMonth
+	if accErr == nil && account != nil {
+		acctCycle = app.BillingCycleKey(now, account.TrafficResetDay)
 	}
-	if month != app.BillingNow(now).Format("2006-01") || data["tx_bytes"] == nil {
+	reqMonth := strings.TrimSpace(stringValue(data["month"]))
+	if (reqMonth != "" && reqMonth != calMonth && reqMonth != acctCycle) || data["tx_bytes"] == nil {
 		s.error(w, 400, "需要本月的出站字节数")
 		return
 	}
+	month := acctCycle
 	tx, validTx := parseStrictNonNegFloat(data["tx_bytes"], float64(int64(1)<<51))
 	if !validTx {
 		s.error(w, 400, "出站计数异常")
@@ -918,7 +922,6 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 		s.error(w, 400, "探针数据源无效")
 		return
 	}
-	account, accErr := s.Store.Account(probe.AccountID, false)
 	if probe.LastReportAt > 0 && probe.BillingMonth == month && accErr == nil && account != nil && account.InternetBandwidth > 0 {
 		seconds := max(now.Unix()-probe.LastReportAt, 1)
 		maxDelta := float64(seconds+10)*float64(account.InternetBandwidth)*1e6/8*2 + (1 << 30)
@@ -1053,7 +1056,8 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			seenInst[instKey] = true
-			if member.TrafficBillingMonth == month || member.TrafficBillingMonth == "" {
+			memberCycle := app.BillingCycleKey(now, member.TrafficResetDay)
+			if member.TrafficBillingMonth == memberCycle || member.TrafficBillingMonth == "" {
 				if member.TrafficAPIStatus == "fallback_cdt" {
 					if member.TrafficUsed > poolCDT {
 						poolCDT = member.TrafficUsed
@@ -1068,7 +1072,7 @@ func (s *Server) handleProbeReport(w http.ResponseWriter, r *http.Request) {
 		poolScope := s.Store.PoolKeyForAccount(*account)
 		cdtTTL := max(5*time.Minute, min(30*time.Minute, time.Duration(s.Store.Interval()+60)*time.Second))
 		if poolScope != "" {
-			if cached, ok := s.Store.GetSharedBillingCache(poolScope, "cdt_traffic", month, cdtTTL); ok {
+			if cached, ok := s.Store.GetSharedBillingCache(poolScope, "cdt_traffic", calMonth, cdtTTL); ok {
 				if cdtVal := numberFloat(cached["traffic"]); cdtVal > poolCDT {
 					poolCDT = cdtVal
 				}
@@ -1325,7 +1329,7 @@ func (s *Server) calibrateProbeAction(w http.ResponseWriter, r *http.Request, da
 		s.error(w, http.StatusNotFound, "实例不存在")
 		return
 	}
-	month := app.BillingNow(time.Now()).Format("2006-01")
+	month := app.BillingCycleKey(time.Now(), acc.TrafficResetDay)
 	targetGB := acc.TrafficUsed
 	explicitTarget := false
 	if rawTarget, has := data["targetGb"]; has && rawTarget != nil {

@@ -174,6 +174,15 @@ type Account struct {
 	CustomTags               string
 	CustomNote               string
 	ColorTag                 string
+	PublicIPv6               string `json:"publicIpv6,omitempty"`
+	InternetChargeType       string `json:"internetChargeType,omitempty"`
+	TrafficResetDay          int    `json:"trafficResetDay,omitempty"`
+	BwScheduleEnabled        bool   `json:"bwScheduleEnabled"`
+	BwScheduleLowStart       string `json:"bwScheduleLowStart,omitempty"`
+	BwScheduleLowEnd         string `json:"bwScheduleLowEnd,omitempty"`
+	BwScheduleLowMbps        int    `json:"bwScheduleLowMbps,omitempty"`
+	BwScheduleNormalMbps     int    `json:"bwScheduleNormalMbps,omitempty"`
+	BwScheduleActive         bool   `json:"bwScheduleActive"`
 }
 
 // DisplayName returns the operator's local alias when set, falling back to
@@ -222,7 +231,9 @@ type DNSRecord struct {
 	Note       string `json:"note,omitempty"`
 	Proxied    bool   `json:"proxied"`
 	TTL        int    `json:"ttl"`
+	RecordType string `json:"recordType,omitempty"` // "A" (default/empty), "AAAA", or "BOTH"
 	LastIP     string `json:"lastIp"`
+	LastIPv6   string `json:"lastIpv6,omitempty"`
 	LastStatus string `json:"lastStatus"`
 	LastError  string `json:"lastError,omitempty"`
 	LastAt     int64  `json:"lastAt"`

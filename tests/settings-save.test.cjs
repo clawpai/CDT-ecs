@@ -113,3 +113,33 @@ test('settings save syncs server-clamped fields when syncSettings is provided wi
   assert.equal(config.value.Notification.telegram.confirm_ttl, 30);
   assert.equal(API.buildSettingsSnapshot(config.value), configBaseline.value);
 });
+
+test('account save with accountsOverride does not mutate live config.Accounts before server confirmation', async () => {
+  const liveAcc = { groupKey: 'g1', AccessKeyId: 'AK1', regionId: 'cn-hongkong', billing: { enabled: true, balance: 99.5 } };
+  const config = { value: { Accounts: [liveAcc], traffic_threshold: 95 } };
+  const configBaseline = { value: API.buildSettingsSnapshot(config.value) };
+  let liveDuringSave = null;
+  let postedBody = null;
+  await API.persistConfig({
+    config,
+    configBaseline,
+    accountsOverride: [{ groupKey: 'g1', AccessKeyId: 'AK1', regionId: 'cn-hongkong', remark: 'renamed' }],
+    validateAccounts: (list) => list.length === 1 && list[0].remark === 'renamed',
+    fetchImpl: async (_url, options) => {
+      liveDuringSave = config.value.Accounts[0].billing?.balance;
+      postedBody = JSON.parse(options.body);
+      return { ok: true, json: async () => ({ success: true }) };
+    },
+    fetchConfig: async () => {
+      config.value = { Accounts: [{ ...liveAcc, remark: 'renamed' }], traffic_threshold: 95 };
+    },
+    fetchStatusData: async () => {},
+    fetchAllInstances: async () => {},
+    openAlert: () => {},
+    scope: 'accounts'
+  });
+  assert.equal(liveDuringSave, 99.5, 'live config.Accounts must keep billing fields intact during save');
+  assert.equal(postedBody.Accounts[0].remark, 'renamed');
+  assert.equal(config.value.Accounts[0].remark, 'renamed');
+  assert.equal(config.value.Accounts[0].billing.balance, 99.5);
+});

@@ -431,6 +431,8 @@ func (w *Worker) evaluateCompositeGroup(
 		if hasBudget {
 			if sn, ok := budgetSnaps[id]; ok && sn.available {
 				parts = append(parts, fmt.Sprintf("月费 %.3f/%.2f %s", sn.effective, rg.Plan.TriggerBudgetLimit, targetCurr))
+			} else if sn.currencyIncompatible {
+				parts = append(parts, fmt.Sprintf("月费 币种不兼容 (%s/%s)", sn.currency, targetCurr))
 			} else if sn.exhausted {
 				parts = append(parts, fmt.Sprintf("月费 已达 %.2f %s", rg.Plan.TriggerBudgetLimit, targetCurr))
 			} else {

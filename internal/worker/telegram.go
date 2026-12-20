@@ -133,6 +133,10 @@ func (w *Worker) handleTelegramMessage(ctx context.Context, client *notify.Teleg
 	var body string
 	var keyboard any
 	switch command {
+	case "/status", "状态":
+		body, keyboard = w.telegramStatus(), w.statusKeyboard()
+	case "/fx", "汇率":
+		body, keyboard = w.telegramFX(ctx), fxKeyboard()
 	case "/traffic", "流量":
 		body, keyboard = w.telegramTraffic(ctx), trafficKeyboard()
 	case "/instances", "实例":
@@ -148,7 +152,15 @@ func (w *Worker) handleTelegramMessage(ctx context.Context, client *notify.Teleg
 	default:
 		body, keyboard = w.telegramHome(), w.mainKeyboard()
 	}
-	return client.SendMessage(ctx, chatID, body, keyboard)
+	return w.sendTelegramMessageWithMarkup(ctx, client, chatID, body, keyboard)
+}
+
+func (w *Worker) sendTelegramMessageWithMarkup(ctx context.Context, client *notify.TelegramClient, chatID, text string, markup any) error {
+	return client.SendMessage(ctx, chatID, text, markup)
+}
+
+func (w *Worker) answerCallbackQuery(ctx context.Context, client *notify.TelegramClient, callbackID, text string) error {
+	return client.AnswerCallback(ctx, callbackID, text)
 }
 
 func (w *Worker) handleTelegramCallback(ctx context.Context, client *notify.TelegramClient, callback map[string]any) error {
@@ -157,34 +169,40 @@ func (w *Worker) handleTelegramCallback(ctx context.Context, client *notify.Tele
 	userID := stringValue(messageMap(callback, "from", "id"))
 	callbackID := stringValue(callback["id"])
 	if !w.telegramAllowed(chatID, userID) {
-		return client.AnswerCallback(ctx, callbackID, "没有权限执行该操作")
+		return w.answerCallbackQuery(ctx, client, callbackID, "没有权限执行该操作")
 	}
-	data := strings.Split(stringValue(callback["data"]), ":")
+	rawData := strings.TrimSpace(stringValue(callback["data"]))
+	data := strings.Split(rawData, ":")
+	messageID := strconv.FormatInt(int64(numberValue(message["message_id"])), 10)
+	edit := func(body string, keyboard any) error {
+		if messageID != "" && messageID != "0" {
+			if err := client.EditMessage(ctx, chatID, messageID, body, keyboard); err != nil {
+				if strings.Contains(strings.ToLower(err.Error()), "message is not modified") {
+					return nil
+				}
+				return w.sendTelegramMessageWithMarkup(ctx, client, chatID, body, keyboard)
+			}
+			return nil
+		}
+		return w.sendTelegramMessageWithMarkup(ctx, client, chatID, body, keyboard)
+	}
+	if handled, err := w.handleTelegramInteractiveCallback(ctx, client, chatID, userID, callbackID, rawData, data, edit); handled {
+		return err
+	}
 	if len(data) < 2 || data[0] != "m" {
-		return client.AnswerCallback(ctx, callbackID, "")
+		return w.answerCallbackQuery(ctx, client, callbackID, "")
 	}
 	action := data[1]
-	messageID := strconv.FormatInt(int64(numberValue(message["message_id"])), 10)
 	answer := ""
 	if action == "traffic" || action == "listrefresh" || action == "refreshall" || action == "refresh" || action == "start" || action == "stop" || action == "reboot" || action == "confirm" || action == "rotact" || action == "recover" || action == "billingrefresh" || action == "orphans" || action == "orphanclean" || action == "probecal" || action == "eiprel" || action == "eiprb" || action == "swapeip" {
 		answer = "正在处理..."
 	}
-	_ = client.AnswerCallback(ctx, callbackID, answer)
-
-	edit := func(body string, keyboard any) error {
-		if err := client.EditMessage(ctx, chatID, messageID, body, keyboard); err != nil {
-			if strings.Contains(strings.ToLower(err.Error()), "message is not modified") {
-				return nil
-			}
-			return client.SendMessage(ctx, chatID, body, keyboard)
-		}
-		return nil
-	}
+	_ = w.answerCallbackQuery(ctx, client, callbackID, answer)
 	switch action {
 	case "home":
 		return edit(w.telegramHome(), w.mainKeyboard())
 	case "help":
-		return edit("📘 使用说明\n\n支持命令：\n/traffic · 查看账号流量总览\n/instances · 管理与启停实例（含保留旧 EIP 释放/回退）\n/rotations · 查看编排组与一键换班/预算评估\n/billing · 查看余额、本月消费与账单明细\n/orphans · 扫描云端闲置 EIP/云盘/快照并二次确认清理\n/probe · 查看本地 15s 探针流量与主机 CPU/内存及一键校准\n\n危险操作均需二次确认，保障云端资源安全。", w.mainKeyboard())
+		return edit("📘 使用说明\n\n支持命令：\n/status · 查看实时状态总览与快捷停机/换 EIP 按钮\n/fx · 查询实时 USD/CNY 参考汇率与官方来源\n/traffic · 查看账号流量总览\n/instances · 管理与启停实例（含保留旧 EIP 释放/回退）\n/rotations · 查看编排组与一键换班/预算评估\n/billing · 查看余额、本月消费与账单明细\n/orphans · 扫描云端闲置 EIP/云盘/快照及高费流量陷阱\n/probe · 查看本地 15s 探针流量与主机 CPU/内存及一键校准\n\n危险操作均需二次确认，保障云端资源安全。", w.mainKeyboard())
 	case "orphans":
 		body, kb := w.telegramOrphans(ctx, userID, chatID)
 		return edit(body, kb)
@@ -640,7 +658,6 @@ func (w *Worker) telegramCDTTraffic(ctx context.Context, groups []app.AccountGro
 func (w *Worker) telegramInstanceTraffic(accounts []app.Account, now time.Time) (map[string]float64, map[string]bool) {
 	used := map[string]float64{}
 	available := map[string]bool{}
-	month := app.BillingNow(now).Format("2006-01")
 	for _, account := range accounts {
 		if account.CloudPresence == "missing" {
 			continue
@@ -649,10 +666,11 @@ func (w *Worker) telegramInstanceTraffic(accounts []app.Account, now time.Time) 
 		if key == "" {
 			key = account.AccessKeyID + "|" + account.RegionID
 		}
+		_, cycleKey := accountTrafficCycle(now, account.TrafficResetDay)
 		traffic := account.TrafficUsed
 		isAvailable := account.TrafficAPIStatus != "fallback_cdt"
 		if account.TrafficAPIStatus == "fallback_cdt" && account.InstanceID != "" {
-			if sample, err := w.Store.InstanceTrafficUsage(account.ID, account.InstanceID, month); err == nil && sample.LastSampleMS > 0 {
+			if sample, err := w.Store.InstanceTrafficUsage(account.ID, account.InstanceID, cycleKey); err == nil && sample.LastSampleMS > 0 {
 				traffic = sample.TrafficBytes / (1024 * 1024 * 1024)
 				isAvailable = true
 			} else {
@@ -732,20 +750,28 @@ func (w *Worker) refreshTelegramAccount(ctx context.Context, id int64) error {
 		return err
 	}
 	a.InstanceStatus, a.PublicIP, a.PrivateIP, a.InstanceType, a.UpdatedAt, a.HealthStatus = instance.Status, instance.PublicIP, instance.PrivateIP, instance.InstanceType, time.Now().Unix(), "ok"
+	if instance.PublicIPv6 != "" {
+		a.PublicIPv6 = instance.PublicIPv6
+	}
+	if instance.InternetChargeType != "" {
+		a.InternetChargeType = instance.InternetChargeType
+	} else if instance.Charge != "" {
+		a.InternetChargeType = instance.Charge
+	}
 	if a.PublicIPMode == "eip" && a.EIPAddress != "" && (instance.PublicIP == "" || a.SoftBreakerState == "eip_unbound") {
 		a.PublicIP = a.EIPAddress
 	}
 	now := time.Now()
 	a.LastSeenAt, a.MissingCount, a.MissingSince, a.CloudPresence = now.Unix(), 0, 0, "present"
-	month := app.BillingNow(now).Format("2006-01")
-	if a.TrafficBillingMonth != "" && a.TrafficBillingMonth != month {
+	_, cycleKey := accountTrafficCycle(now, a.TrafficResetDay)
+	if a.TrafficBillingMonth != "" && a.TrafficBillingMonth != cycleKey {
 		a.TrafficUsed = 0
 	}
-	a.TrafficBillingMonth = month
+	a.TrafficBillingMonth = cycleKey
 	traffic, trafficStatus, trafficMessage, trafficErr := w.refreshTraffic(ctx, client, *a, now)
 	stoppedNoData := false
 	if trafficErr != nil && cloud.IsMetricNoDataError(trafficErr) && a.InstanceStatus == "Stopped" {
-		if ledger, lErr := w.Store.InstanceTrafficUsage(a.ID, a.InstanceID, month); lErr == nil {
+		if ledger, lErr := w.Store.InstanceTrafficUsage(a.ID, a.InstanceID, cycleKey); lErr == nil {
 			traffic = ledger.TrafficBytes / (1 << 30)
 			trafficStatus = "ok"
 			trafficMessage = ""
@@ -1483,4 +1509,255 @@ func (w *Worker) instanceKeyboard(id int64, page ...int) map[string]any {
 	}
 	keyboard = append(keyboard, []map[string]string{{"text": "↩️ 实例列表", "callback_data": fmt.Sprintf("m:list:%d", currentPage)}, {"text": "🏠 主菜单", "callback_data": "m:home"}})
 	return map[string]any{"inline_keyboard": keyboard}
+}
+
+func (w *Worker) handleTelegramInteractiveCallback(ctx context.Context, client *notify.TelegramClient, chatID, userID, callbackID, rawData string, data []string, edit func(string, any) error) (bool, error) {
+	switch rawData {
+	case "status:refresh":
+		_ = w.answerCallbackQuery(ctx, client, callbackID, "正在刷新状态...")
+		if err := w.refreshAllTelegramData(ctx); err != nil {
+			w.Store.AddLog("warning", "Telegram 刷新状态失败: "+err.Error())
+		}
+		return true, edit(w.telegramStatus(), w.statusKeyboard())
+	case "fx:now":
+		_ = w.answerCallbackQuery(ctx, client, callbackID, "正在获取实时汇率...")
+		return true, edit(w.telegramFX(ctx), fxKeyboard())
+	}
+
+	if len(data) < 2 || data[0] != "act" {
+		return false, nil
+	}
+	switch data[1] {
+	case "ask":
+		if len(data) < 4 || (data[2] != "stop" && data[2] != "eip") {
+			_ = w.answerCallbackQuery(ctx, client, callbackID, "无效操作")
+			return true, nil
+		}
+		sub := data[2]
+		id := int64AtDefault(data, 3, 0)
+		if id <= 0 {
+			_ = w.answerCallbackQuery(ctx, client, callbackID, "无效实例 ID")
+			return true, w.sendTelegramMessageWithMarkup(ctx, client, chatID, "❌ 无效的实例 ID。", w.statusKeyboard())
+		}
+		acc, err := w.Store.Account(id, false)
+		if err != nil || acc == nil {
+			_ = w.answerCallbackQuery(ctx, client, callbackID, "实例不存在")
+			return true, w.sendTelegramMessageWithMarkup(ctx, client, chatID, "❌ 实例不存在或已被清理。", w.statusKeyboard())
+		}
+		_ = w.answerCallbackQuery(ctx, client, callbackID, "请在确认卡片中二次确认")
+		token := randomActionToken()
+		ttl := w.telegramConfirmTTL()
+		if err := w.Store.CreateTelegramActionToken(token, userID, chatID, "act_"+sub, id, "", ttl); err != nil {
+			return true, err
+		}
+		var body string
+		if sub == "stop" {
+			body = fmt.Sprintf("⚠️ 确认执行省钱停机？\n\n实例：%s (%s)\n区域：%s\n当前状态：%s %s\n\n将优先按 StopCharging 节省停机执行（不支持时自动回退 KeepCharging），并暂停自动保活。请在 %d 秒内确认。",
+				instanceDisplayName(*acc), acc.InstanceID, firstNonEmpty(acc.RegionID, "未知区域"), statusIcon(acc.InstanceStatus), statusLabel(acc.InstanceStatus), int(ttl/time.Second))
+		} else {
+			body = fmt.Sprintf("⚠️ 确认执行无损换 EIP？\n\n实例：%s (%s)\n区域：%s\n当前公网 IP：%s\n\n将申请同规格新 EIP 并切换绑定（保留旧 IP 便于回退或释放），同步更新已绑定 DNS。请在 %d 秒内确认。",
+				instanceDisplayName(*acc), acc.InstanceID, firstNonEmpty(acc.RegionID, "未知区域"), firstNonEmpty(acc.PublicIP, "暂无"), int(ttl/time.Second))
+		}
+		kb := map[string]any{"inline_keyboard": [][]map[string]string{
+			{{"text": "✅ 确认执行", "callback_data": "act:confirm:" + token}, {"text": "❌ 取消", "callback_data": "act:cancel:" + token}},
+			{{"text": "↩️ 返回状态", "callback_data": "status:refresh"}},
+		}}
+		return true, w.sendTelegramMessageWithMarkup(ctx, client, chatID, body, kb)
+
+	case "cancel":
+		_ = w.answerCallbackQuery(ctx, client, callbackID, "已取消")
+		if len(data) >= 3 {
+			_, _ = w.Store.UseTelegramActionToken(data[2], userID, chatID)
+		}
+		return true, edit("❌ 已取消操作。", w.statusKeyboard())
+
+	case "confirm":
+		_ = w.answerCallbackQuery(ctx, client, callbackID, "正在执行...")
+		if len(data) < 3 {
+			return true, edit("⏱️ 操作确认已失效，请重新发起。", w.statusKeyboard())
+		}
+		rec, err := w.Store.UseTelegramActionToken(data[2], userID, chatID)
+		if err != nil {
+			return true, err
+		}
+		if rec == nil {
+			return true, edit("⏱️ 操作确认已过期或已执行，请重新发起。", w.statusKeyboard())
+		}
+		switch rec.Action {
+		case "act_stop":
+			if w.DryRun() {
+				return true, edit("🧪 当前处于模拟演练模式 (Dry-Run)，已拦截省钱停机操作，未对云端实例执行真实停机。", w.statusKeyboard())
+			}
+			actualMode, stopErr := w.controlTelegramStopCharging(ctx, rec.AccountID)
+			if stopErr != nil {
+				return true, edit("❌ 省钱停机失败："+stopErr.Error(), w.statusKeyboard())
+			}
+			return true, edit(fmt.Sprintf("✅ 已提交省钱停机指令（模式：%s）。\n\n%s", actualMode, w.telegramStatus()), w.statusKeyboard())
+		case "act_eip":
+			if w.DryRun() {
+				return true, edit("🧪 当前处于模拟演练模式 (Dry-Run)，已拦截更换 EIP 操作，未对云端资源执行真实变更。", w.statusKeyboard())
+			}
+			prev, pErr := w.PreviewEIPReplacement(ctx, rec.AccountID)
+			if pErr != nil || prev == nil || !prev.CanReplace {
+				reason := ""
+				if pErr != nil {
+					reason = pErr.Error()
+				} else if prev != nil {
+					reason = prev.BlockReason
+				}
+				return true, edit("❌ 换 EIP 预检未通过："+reason, w.statusKeyboard())
+			}
+			if _, sErr := w.StartEIPReplacement(ctx, rec.AccountID, true, prev.ConfirmToken, false); sErr != nil {
+				return true, edit("❌ 发起换 EIP 失败："+sErr.Error(), w.statusKeyboard())
+			}
+			return true, edit("✅ 已发起无损更换新 EIP 任务（已启用保留旧 IP，可在实例详情中随时回退或释放）。", w.statusKeyboard())
+		default:
+			return true, edit("⏱️ 无效的操作确认令牌。", w.statusKeyboard())
+		}
+	default:
+		return false, nil
+	}
+}
+
+func (w *Worker) controlTelegramStopCharging(ctx context.Context, id int64) (string, error) {
+	if w.DryRun() {
+		return "", fmt.Errorf("当前处于模拟演练模式 (Dry-Run)，已禁止实例停机操作")
+	}
+	w.Store.ActionMu.Lock()
+	defer w.Store.ActionMu.Unlock()
+	a, err := w.Store.Account(id, false)
+	if err != nil {
+		return "", fmt.Errorf("实例不存在")
+	}
+	if a.CloudPresence == "missing" {
+		return "", fmt.Errorf("云端实例不存在，正在等待全量对账确认")
+	}
+	if a.InstanceStatus == "Releasing" || w.Store.AccountHasCriticalEIPSwitch(a.ID) {
+		return "", fmt.Errorf("实例正在释放或更换公网 IP，暂不支持此操作")
+	}
+	if a.InstanceStatus != "Running" {
+		return "", fmt.Errorf("当前状态为 %s", statusLabel(a.InstanceStatus))
+	}
+	client := w.clientForAccount(*a)
+	if client == nil {
+		return "", fmt.Errorf("云客户端未配置")
+	}
+	forceStop := w.Store.GetSetting("force_stop", "0") == "1"
+	actualMode, err := w.stopInstancePreferred(ctx, client, a, "StopCharging", forceStop)
+	if err != nil {
+		return "", err
+	}
+	a.InstanceStatus = "Stopping"
+	a.AutoStartBlocked = true
+	a.ScheduleStopActive = false
+	if err := w.Store.SetAutoStartBlocked(a.ID, true); err != nil {
+		return actualMode, err
+	}
+	return actualMode, w.Store.SaveObservation(*a)
+}
+
+func (w *Worker) telegramStatus() string {
+	accounts, _ := w.Store.LoadAccounts(false)
+	running, processing, stopped, other := instanceStatusCounts(accounts)
+	lines := []string{
+		"📊 ECS 实例状态总览",
+		fmt.Sprintf("共 %d 台  ·  🟢 运行 %d  ·  ⏸️ 停止 %d", len(accounts), running, stopped),
+	}
+	if processing+other > 0 {
+		lines = append(lines, fmt.Sprintf("🔄 处理中/待同步 %d", processing+other))
+	}
+	if len(accounts) == 0 {
+		lines = append(lines, "", "暂无受控实例。")
+		return strings.Join(lines, "\n")
+	}
+	limit := minInt(len(accounts), 10)
+	for i := 0; i < limit; i++ {
+		acc := accounts[i]
+		ipLine := firstNonEmpty(acc.PublicIP, "暂无 IPv4")
+		if v6 := accountIPv6(acc); v6 != "" {
+			ipLine += " / " + v6
+		}
+		lines = append(lines, "",
+			fmt.Sprintf("%s %s (%s)", statusIcon(acc.InstanceStatus), instanceDisplayName(acc), firstNonEmpty(acc.RegionID, "未知区域")),
+			fmt.Sprintf("   🌐 %s  ·  ⚡ %d Mbps", ipLine, acc.InternetBandwidth),
+			fmt.Sprintf("   📦 %s  ·  🕒 %s", formatTraffic(acc.TrafficUsed, acc.MaxTraffic), telegramUpdatedAt(acc.UpdatedAt)),
+		)
+	}
+	if len(accounts) > limit {
+		lines = append(lines, "", fmt.Sprintf("… 另有 %d 台实例，发送 /instances 分页查看。", len(accounts)-limit))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (w *Worker) statusKeyboard() map[string]any {
+	keyboard := [][]map[string]string{
+		{{"text": "🔄 刷新状态", "callback_data": "status:refresh"}, {"text": "💱 实时汇率", "callback_data": "fx:now"}},
+	}
+	accounts, _ := w.Store.LoadAccounts(false)
+	added := 0
+	for _, acc := range accounts {
+		if acc.CloudPresence == "missing" || acc.InstanceStatus == "Releasing" {
+			continue
+		}
+		if added >= 6 {
+			break
+		}
+		short := app.TruncateRunes(instanceDisplayName(acc), 12)
+		row := []map[string]string{}
+		if acc.InstanceStatus == "Running" {
+			row = append(row, map[string]string{"text": "⏸ 省钱停机 · " + short, "callback_data": fmt.Sprintf("act:ask:stop:%d", acc.ID)})
+		}
+		if acc.InstanceStatus == "Running" || strings.EqualFold(acc.PublicIPMode, "eip") || acc.EIPAllocationID != "" {
+			row = append(row, map[string]string{"text": "🔀 换 EIP · " + short, "callback_data": fmt.Sprintf("act:ask:eip:%d", acc.ID)})
+		}
+		if len(row) > 0 {
+			keyboard = append(keyboard, row)
+			added++
+		}
+	}
+	keyboard = append(keyboard, []map[string]string{{"text": "🏠 主菜单", "callback_data": "m:home"}})
+	return map[string]any{"inline_keyboard": keyboard}
+}
+
+func (w *Worker) telegramFX(ctx context.Context) string {
+	now := app.BillingNow(time.Now())
+	fxCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	q, err := fetchLiveUSDToCNY(fxCtx, now)
+	cancel()
+	if err == nil && app.ValidUSDRate(q.Rate) {
+		if w.Store != nil && w.autoRateEnabled() {
+			w.Store.ActionMu.Lock()
+			if w.autoRateEnabled() {
+				_ = w.Store.SetSettings(map[string]string{
+					"usd_rate":  fmt.Sprintf("%.4f", q.Rate),
+					"fx_date":   q.Date,
+					"fx_source": q.Source,
+					"fx_try":    strconv.FormatInt(now.Unix(), 10),
+					"fx_fail":   "0",
+				})
+			}
+			w.Store.ActionMu.Unlock()
+		}
+		return fmt.Sprintf("💱 实时汇率 (USD/CNY)\n\n当前汇率：1 USD = %.4f CNY\n官方来源：%s\n报价日期：%s",
+			q.Rate, firstNonEmpty(q.Source, app.DefaultFXSource), firstNonEmpty(q.Date, now.Format("2006-01-02")))
+	}
+	rate := app.DefaultUSDRate
+	source := app.DefaultFXSource
+	date := app.DefaultFXDate
+	if w.Store != nil {
+		if parsed, pErr := strconv.ParseFloat(strings.TrimSpace(w.Store.GetSetting("usd_rate", "")), 64); pErr == nil && app.ValidUSDRate(parsed) {
+			rate = parsed
+		}
+		source = firstNonEmpty(w.Store.GetSetting("fx_source", ""), source)
+		date = firstNonEmpty(w.Store.GetSetting("fx_date", ""), date)
+	}
+	return fmt.Sprintf("💱 参考汇率 (USD/CNY)\n\n当前汇率：1 USD = %.4f CNY\n官方来源：%s\n报价日期：%s\n⚠️ 实时拉取暂不可用，当前展示最近有效缓存值。",
+		rate, source, date)
+}
+
+func fxKeyboard() map[string]any {
+	return map[string]any{"inline_keyboard": [][]map[string]string{
+		{{"text": "🔄 刷新汇率", "callback_data": "fx:now"}, {"text": "📊 状态总览", "callback_data": "status:refresh"}},
+		{{"text": "🏠 主菜单", "callback_data": "m:home"}},
+	}}
 }

@@ -2,6 +2,10 @@ package notify
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -37,5 +41,50 @@ func TestDispatcherFailsClosedOnUnknownTelegramProxyAndMetadataWebhook(t *testin
 	}
 	if strings.Contains(err.Error(), "AAH_dispatcher_secret_token") || strings.Contains(err.Error(), "secret-key-abc") {
 		t.Fatalf("dispatcher leaked secret in error: %s", err.Error())
+	}
+}
+
+func TestWebhookEventFormEscapesNonJSONTemplate(t *testing.T) {
+	app.SetAllowLoopbackForTest(true)
+	t.Cleanup(func() { app.SetAllowLoopbackForTest(false) })
+
+	var gotContentType, gotRawBody string
+	var gotForm url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotContentType = r.Header.Get("Content-Type")
+		b, _ := io.ReadAll(r.Body)
+		gotRawBody = string(b)
+		var err error
+		gotForm, err = url.ParseQuery(gotRawBody)
+		if err != nil {
+			t.Errorf("ParseQuery failed: %v", err)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	trickyTitle := "告警 & 限速 = 85%+10%"
+	trickyText := "第一行\nkey=val&extra=100%+done"
+	cfg := EventConfig{
+		WebhookEnabled: true,
+		WebhookURL:     srv.URL,
+		WebhookMethod:  http.MethodPost,
+		WebhookType:    "FORM",
+		WebhookBody:    "title=#TITLE#&desp=#TEXT#",
+	}
+	if err := WebhookEvent(context.Background(), cfg, Event{Title: trickyTitle, Text: trickyText}); err != nil {
+		t.Fatalf("WebhookEvent(FORM) failed: %v", err)
+	}
+	if gotContentType != "application/x-www-form-urlencoded" {
+		t.Fatalf("Content-Type = %q, want application/x-www-form-urlencoded", gotContentType)
+	}
+	if gotForm.Get("title") != trickyTitle {
+		t.Fatalf("decoded title = %q, want %q (raw=%q)", gotForm.Get("title"), trickyTitle, gotRawBody)
+	}
+	if gotForm.Get("desp") != trickyText {
+		t.Fatalf("decoded desp = %q, want %q (raw=%q)", gotForm.Get("desp"), trickyText, gotRawBody)
+	}
+	if gotForm.Has("extra") {
+		t.Fatalf("unescaped & injected spurious form key 'extra': %v", gotForm)
 	}
 }

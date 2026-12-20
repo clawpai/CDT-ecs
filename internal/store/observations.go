@@ -233,10 +233,19 @@ func (s *Store) ProbePool(a app.Account) (float64, []app.Account, error) {
 		return 0, nil, err
 	}
 	amounts := map[int64]float64{}
-	nowUnix := time.Now().Unix()
-	curMonth := app.BillingNow(time.Now()).Format("2006-01")
+	now := time.Now()
+	nowUnix := now.Unix()
+	accByID := make(map[int64]app.Account, len(all))
+	for _, v := range all {
+		accByID[v.ID] = v
+	}
 	for _, p := range probes {
-		if p.Enabled && p.Online && p.BillingMonth == curMonth && p.LastReportAt > 0 && nowUnix-p.LastReportAt <= 300 && app.BillingNow(time.Unix(p.LastReportAt, 0)).Format("2006-01") == curMonth {
+		resetDay := 1
+		if acc, ok := accByID[p.AccountID]; ok {
+			resetDay = acc.TrafficResetDay
+		}
+		acctCycle := app.BillingCycleKey(now, resetDay)
+		if p.Enabled && p.Online && p.BillingMonth == acctCycle && p.LastReportAt > 0 && nowUnix-p.LastReportAt <= 300 && app.BillingCycleKey(time.Unix(p.LastReportAt, 0), resetDay) == acctCycle {
 			amounts[p.AccountID] = p.EffectiveGB
 		}
 	}

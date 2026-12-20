@@ -128,6 +128,7 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 	eligible := make([]app.Account, 0, len(rg.Members))
 	allMembers := make([]app.Account, 0, len(rg.Members))
 	poolSnapByAcc := make(map[int64]balanceTrafficSnapshot, len(rg.Members))
+	hasUnconfirmedStandby := false
 	for _, m := range rg.Members {
 		if m.Disabled {
 			continue
@@ -179,7 +180,11 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 			}
 			if ok && pool >= a.MaxTraffic*threshold/100 && a.MaxTraffic > 0 {
 				if !sim && !a.ScheduleBlockedByTraffic && a.SoftBreakerState == "" && !w.confirm(ctx, a, w.clientForAccount(a), pool, a.MaxTraffic*threshold/100, source, now) {
-					return "用量待复核，保持原调度", nil
+					if a.ID == rg.ActiveAccountID {
+						return "用量待复核，保持原调度", nil
+					}
+					hasUnconfirmedStandby = true
+					continue
 				}
 				continue
 			}
@@ -248,6 +253,9 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		if len(allMembers) == 0 {
 			return "成员均处于维护或手动停机状态", nil
 		}
+		if hasUnconfirmedStandby {
+			return "用量待复核，保持原调度", nil
+		}
 		for _, a := range allMembers {
 			if a.HealthStatus == "error" || a.ProtectionSuspended {
 				return "", fmt.Errorf("成员状态未确认，保持原解析")
@@ -263,7 +271,10 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 			} else {
 				note += "，已清空共享解析"
 			}
-			if err := w.syncRotationDNS(ctx, rg, ips); err != nil {
+			rgFallback := rg
+			rgFallback.ActiveAccountID = 0
+			rgFallback.Phase = "all_exhausted"
+			if err := w.syncRotationDNS(ctx, rgFallback, ips); err != nil {
 				return "", err
 			}
 		}
@@ -490,8 +501,12 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		limit := rg.Plan.BudgetLimit
 
 		anyAvailable := false
+		anyCurrIncompatible := false
 		allConfirmedExhausted := len(preHealthEligible) > 0
 		for _, a := range preHealthEligible {
+			if budgetSnaps[a.ID].currencyIncompatible {
+				anyCurrIncompatible = true
+			}
 			if !budgetSnaps[a.ID].exhausted {
 				allConfirmedExhausted = false
 			}
@@ -509,6 +524,12 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 
 		if !anyAvailable && !forceNext {
 			// Fail-Safe: never blindly switch or restart exhausted/idle nodes when billing data is unavailable.
+			if anyCurrIncompatible {
+				if currentIdx >= 0 {
+					return "成员账单币种与预算目标币种不兼容（仅支持同币种或 USD/CNY 换算），跳过误判并保留当前值班节点 " + accountLabel(eligible[currentIdx]), nil
+				}
+				return "成员账单币种与预算目标币种不兼容（仅支持同币种或 USD/CNY 换算），暂不自动切换或停机", nil
+			}
 			if allConfirmedExhausted || rg.Phase == "budget_exhausted" {
 				return "账单数据暂不可用且当月成员已达额，保持省钱停机保护", nil
 			}
@@ -762,6 +783,10 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		if inst.PublicIP != "" || target.PublicIPMode != "eip" {
 			target.PublicIP = inst.PublicIP
 		}
+		if inst.PublicIPv6 != "" {
+			target.PublicIPv6 = inst.PublicIPv6
+			_ = w.Store.UpdateAccountNetworkMeta(target.ID, target.PublicIPv6, firstNonEmpty(inst.InternetChargeType, target.InternetChargeType))
+		}
 		target.InstanceStatus = "Running"
 		if err := w.Store.SetInstanceStatus(target.ID, "Running"); err != nil {
 			return "", err
@@ -777,6 +802,26 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		return "", err
 	}
 
+	rgCut := rg
+	rgCut.ActiveAccountID = target.ID
+	var targetIPv6s []string
+	seenV6 := map[string]bool{}
+	addV6 := func(a app.Account) {
+		if v6 := accountIPv6(a); v6 != "" && !seenV6[v6] {
+			seenV6[v6] = true
+			targetIPv6s = append(targetIPv6s, v6)
+		}
+	}
+	addV6(target)
+	if rg.DNSMode == "round_robin" {
+		for _, a := range eligible {
+			ip := effectiveAccountIP(a)
+			if a.ID != target.ID && a.InstanceStatus == "Running" && ip != "" && probeService(ctx, ip, rg.Plan.Port) == nil {
+				addV6(a)
+			}
+		}
+	}
+
 	if strings.TrimSpace(rg.DomainRecord) != "" {
 		if targetIP == "" {
 			return "", fmt.Errorf("目标没有公网 IP，保留原解析")
@@ -790,7 +835,7 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 				}
 			}
 		}
-		if err := w.syncRotationDNS(ctx, rg, ips); err != nil {
+		if err := w.syncRotationDNSWithIPv6(ctx, rgCut, ips, targetIPv6s); err != nil {
 			return "", err
 		}
 	} else if targetIP != "" && w.ddnsCanSyncExplicit() {
@@ -804,7 +849,10 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 				}
 			}
 		}
-		_ = w.SyncBoundDNSForGroup(ctx, rg, ips, target.ID != rg.ActiveAccountID)
+		syncIPs := append(append([]string(nil), ips...), targetIPv6s...)
+		if err := w.SyncBoundDNSForGroup(ctx, rgCut, syncIPs, target.ID != rg.ActiveAccountID); err != nil {
+			return "", err
+		}
 	}
 	_ = w.Store.UpdateRotationRuntimeMeta(rg.ID, nextSwitchAt, nextEvalAt, "normal")
 
@@ -814,8 +862,25 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 	}
 
+	// Persist active node immediately after DNS cutover succeeds and BEFORE stopping
+	// off-duty instances so an off-duty stop failure never desyncs DB ActiveAccountID from live DNS.
+	switched := target.ID != rg.ActiveAccountID || switchReason != ""
+	activeChanged := target.ID != rg.ActiveAccountID
+	if switched {
+		if switchReason == "" {
+			switchReason = "当前值班实例: " + accountLabel(target)
+		}
+		if err := w.Store.UpdateRotationActive(rg.ID, target.ID, switchReason, now); err != nil {
+			return "", err
+		}
+		if activeChanged {
+			w.setDutyStart(rg.ID, target.ID, now.Unix())
+		}
+	}
+
 	// Never stop a standby reserved for an imminent shift.
 	// In balance/budget/composite modes, honor per-member OffAction ("stop" vs "keep").
+	var stopErrs []string
 	if (rg.Mode == "shift" || rg.Mode == "runtime" || rg.Mode == "balance" || rg.Mode == "budget" || rg.Mode == "composite") && rg.DNSMode != "round_robin" {
 		for _, member := range allMembers {
 			if member.ID == warmID || w.passive(member.ID, time.Now()) || member.ID == target.ID || member.InstanceStatus != "Running" {
@@ -831,7 +896,8 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 					effectiveShutdown = "StopCharging"
 				}
 				if _, err := w.stopInstancePreferred(ctx, client, &mCopy, effectiveShutdown, false); err != nil {
-					return "", fmt.Errorf("目标已就绪，旧实例停机失败: %w", err)
+					stopErrs = append(stopErrs, fmt.Sprintf("%s: %v", member.InstanceID, err))
+					w.Store.AddLog("warning", fmt.Sprintf("编排组 [%s] 目标已就绪，下班实例 %s 停机失败: %v", rg.Name, member.InstanceID, err))
 				} else {
 					_ = w.Store.SetInstanceStatus(member.ID, "Stopping")
 					_ = w.Store.SetSetting(quietWindowKey(member.ID), "stop")
@@ -842,16 +908,7 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 	}
 
-	if target.ID != rg.ActiveAccountID || switchReason != "" {
-		if switchReason == "" {
-			switchReason = "当前值班实例: " + accountLabel(target)
-		}
-		if err := w.Store.UpdateRotationActive(rg.ID, target.ID, switchReason, now); err != nil {
-			return "", err
-		}
-		if target.ID != rg.ActiveAccountID {
-			w.setDutyStart(rg.ID, target.ID, now.Unix())
-		}
+	if switched {
 		domainLabel := firstNonEmpty(strings.Join(rg.BoundDomains, ", "), rg.DomainRecord, "未绑定")
 		w.Store.AddLog("info", fmt.Sprintf("编排组 [%s] %s", rg.Name, switchReason))
 		w.dispatchEvent(ctx, notify.Event{
@@ -860,6 +917,11 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 			Text: fmt.Sprintf("【ECS 控制台】编排组切换通知\n编排组: %s (%s)\n当前值班: %s (%s)\n公网 IP: %s\n绑定域名: %s\n说明: %s",
 				rg.Name, rg.Mode, accountLabel(target), target.InstanceID, targetIP, domainLabel, switchReason),
 		})
+	}
+	if len(stopErrs) > 0 {
+		return "", fmt.Errorf("目标已就绪，旧实例停机失败: %s", strings.Join(stopErrs, "; "))
+	}
+	if switched {
 		return switchReason, nil
 	}
 	if noChangeNote != "" {
@@ -869,6 +931,10 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 }
 
 func (w *Worker) syncRotationDNS(ctx context.Context, rg app.RotationGroup, ips []string) error {
+	return w.syncRotationDNSWithIPv6(ctx, rg, ips, nil)
+}
+
+func (w *Worker) syncRotationDNSWithIPv6(ctx context.Context, rg app.RotationGroup, ips, explicitIPv6s []string) error {
 	if !w.ddnsCanSyncExplicit() {
 		return fmt.Errorf("请先在「系统设置 -> 域名解析」中配置根域名与 DNS 服务商凭据")
 	}
@@ -887,18 +953,62 @@ func (w *Worker) syncRotationDNS(ctx context.Context, rg app.RotationGroup, ips 
 		return err
 	}
 	if len(ips) > 0 && len(recs) > 0 && w.ddnsCanSyncExplicit() {
-		now := time.Now().Unix()
+		nowTime := time.Now()
+		now := nowTime.Unix()
 		joined := strings.Join(ips, ",")
+		var ipv6s []string
+		loadedIPv6 := false
+		loadIPv6 := func() []string {
+			if loadedIPv6 {
+				return ipv6s
+			}
+			loadedIPv6 = true
+			if len(explicitIPv6s) > 0 {
+				ipv6s = append([]string(nil), explicitIPv6s...)
+				return ipv6s
+			}
+			if rg.ActiveAccountID > 0 && w.Store != nil {
+				accounts, _ := w.Store.LoadAccounts(false)
+				accMap := make(map[int64]app.Account, len(accounts))
+				for _, item := range accounts {
+					accMap[item.ID] = item
+				}
+				ipv6s = w.groupDesiredDNSIPv6s(rg, accMap, nowTime, 0)
+			} else if fb := validPublicIPv6(rg.FallbackIP); fb != "" && (rg.Phase == "all_exhausted" || rg.Phase == "budget_exhausted" || rg.Phase == "composite_exhausted") {
+				ipv6s = []string{fb}
+			}
+			return ipv6s
+		}
 		for _, r := range recs {
-			if strings.EqualFold(r.Record, rg.DomainRecord) {
-				_ = w.Store.UpdateDNSRecordSync(r.ID, joined, "ok", "", now, r.LastIP != joined || r.LastAt == 0)
+			recType := normalizeDNSRecordType(r.RecordType)
+			if strings.EqualFold(r.Record, rg.DomainRecord) && recType == "A" {
+				_ = w.Store.UpdateDNSRecordSyncDual(r.ID, joined, "", "ok", "", now, r.LastIP != joined || r.LastAt == 0)
 				continue
 			}
-			if err := w.syncDNSWithTTL(ctx, r.Record, ips, r.Proxied, r.TTL); err != nil {
-				_ = w.Store.UpdateDNSRecordSync(r.ID, "", "error", err.Error(), now, true)
-			} else {
-				_ = w.Store.UpdateDNSRecordSync(r.ID, joined, "ok", "", now, r.LastIP != joined || r.LastAt == 0)
+			if strings.EqualFold(r.Record, rg.DomainRecord) && recType == "BOTH" {
+				v6 := loadIPv6()
+				if len(v6) == 0 {
+					_ = w.Store.UpdateDNSRecordSyncDual(r.ID, joined, "", "ok", dnsBothMissingIPv6Note, now, r.LastIP != joined || r.LastAt == 0)
+					continue
+				}
+				joined6 := strings.Join(v6, ",")
+				if err6 := w.syncDNSAAAAWithTTL(ctx, r.Record, v6, r.Proxied, r.TTL); err6 != nil {
+					_ = w.Store.UpdateDNSRecordSyncDual(r.ID, joined, "", "error", "IPv4 已同步，AAAA 同步失败: "+err6.Error(), now, true)
+				} else {
+					_ = w.Store.UpdateDNSRecordSyncDual(r.ID, joined, joined6, "ok", "", now, r.LastIP != joined || r.LastIPv6 != joined6 || r.LastAt == 0)
+				}
+				continue
 			}
+			var v6 []string
+			if recType != "A" {
+				v6 = loadIPv6()
+			}
+			_ = w.syncDNSRecordWithTargets(
+				ctx, r, ips, v6, true, now,
+				"目标暂无可用 IP，保留原解析记录",
+				"目标暂无可用公网 IPv6，保留原解析记录",
+				"目标暂无可用 IP，保留原解析记录",
+			)
 		}
 	}
 	return nil

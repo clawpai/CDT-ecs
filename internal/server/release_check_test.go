@@ -210,3 +210,61 @@ func TestReleaseCheckDualChannelGHCRAndGitHub(t *testing.T) {
 		t.Fatalf("expected local dev status, got %+v", relDev)
 	}
 }
+
+func TestDigestPinnedECSImagePreservedAndMaliciousRejected(t *testing.T) {
+	mkProbe := func(img string) deployEnvProbe {
+		return deployEnvProbe{
+			getenv: func(k string) string {
+				if k == "ECS_IMAGE" {
+					return img
+				}
+				return ""
+			},
+			fileExists: func(p string) bool { return p == "/.dockerenv" },
+			readFile:   func(p string) ([]byte, error) { return nil, os.ErrNotExist },
+			getwd:      func() (string, error) { return "/app", nil },
+		}
+	}
+
+	pinned := "ghcr.io/clawpai/cdt-ecs@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	dep := detectDeploymentWith("/var/lib/ecs-controller", mkProbe(pinned))
+	if dep.Image != pinned {
+		t.Fatalf("digest-pinned ECS_IMAGE fell back to %q, want %q", dep.Image, pinned)
+	}
+	if dep.ContainerPageURL != defaultContainerPageURL {
+		t.Fatalf("unexpected container URL for digest-pinned image: %q", dep.ContainerPageURL)
+	}
+	if len(dep.Commands) == 0 || !strings.Contains(dep.Commands[0].Command, pinned) {
+		t.Fatalf("upgrade command did not preserve digest-pinned image: %+v", dep.Commands)
+	}
+
+	customPinned := "ghcr.io/myorg/myimg:v2@sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+	depCustom := detectDeploymentWith("/var/lib/ecs-controller", mkProbe(customPinned))
+	if depCustom.Image != customPinned {
+		t.Fatalf("tagged+digest ECS_IMAGE fell back to %q, want %q", depCustom.Image, customPinned)
+	}
+	if depCustom.ContainerPageURL != "https://github.com/myorg/pkgs/container/myimg" {
+		t.Fatalf("unexpected custom container URL: %q", depCustom.ContainerPageURL)
+	}
+
+	// Ensure safeShellString (used for probe script embedding) was NOT loosened to allow '@'.
+	if got := safeShellString(pinned); got != "" {
+		t.Fatalf("safeShellString must still reject '@', got %q", got)
+	}
+
+	// Malicious or malformed image refs must still fall back to defaultImageRef.
+	for _, bad := range []string{
+		"ghcr.io/clawpai/cdt-ecs;rm -rf /",
+		"ghcr.io/clawpai/cdt-ecs$(whoami)",
+		"ghcr.io/clawpai/cdt-ecs`id`",
+		"-v/:/host",
+		"ghcr.io/clawpai/cdt-ecs@bad",
+		"ghcr.io/clawpai/cdt-ecs@sha256:short",
+		"ghcr.io/clawpai/cdt-ecs@sha256:0123456789abcdef0123456789abcdef@extra",
+	} {
+		depBad := detectDeploymentWith("/var/lib/ecs-controller", mkProbe(bad))
+		if depBad.Image != defaultImageRef {
+			t.Fatalf("malicious ECS_IMAGE %q was not rejected: got %q", bad, depBad.Image)
+		}
+	}
+}

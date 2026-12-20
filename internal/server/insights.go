@@ -18,7 +18,7 @@ func (s *Server) fx() map[string]any {
 		"usd":    numberFloat(s.Store.GetSetting("usd_rate", defaultUSDRateStr)),
 		"date":   s.Store.GetSetting("fx_date", app.DefaultFXDate),
 		"source": s.Store.GetSetting("fx_source", app.DefaultFXSource),
-		"auto":   s.Store.GetSetting("auto_rate", "1") == "1",
+		"auto":   app.AutoRateEffective(s.Store.GetSetting),
 	}
 }
 
@@ -35,7 +35,9 @@ func (s *Server) refreshFXRate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	q, err := s.fetchFXQuote(r.Context(), now)
+	fetchCtx, cancel := context.WithTimeout(r.Context(), 22*time.Second)
+	defer cancel()
+	q, err := s.fetchFXQuote(fetchCtx, now)
 	if err != nil {
 		s.error(w, http.StatusBadGateway, "暂无法连接官方汇率源，已沿用当前参考汇率")
 		return
@@ -45,9 +47,10 @@ func (s *Server) refreshFXRate(w http.ResponseWriter, r *http.Request) {
 		"fx_date":   q.Date,
 		"fx_source": q.Source,
 		"fx_try":    fmt.Sprint(now.Unix()),
+		"fx_fail":   "0",
 	}
 	s.Store.ActionMu.Lock()
-	if strings.TrimSpace(s.Store.GetSetting("auto_rate", "")) == "" {
+	if app.AutoRateEffective(s.Store.GetSetting) && strings.TrimSpace(s.Store.GetSetting("auto_rate", "")) != "1" {
 		updates["auto_rate"] = "1"
 	}
 	err = s.Store.SetSettings(updates)
@@ -73,7 +76,7 @@ func (s *Server) triggerAsyncFXRefresh() {
 	}
 	go func() {
 		defer s.fxRefreshInFlight.Store(false)
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 22*time.Second)
 		defer cancel()
 		now := time.Now()
 		q, err := s.fetchFXQuote(ctx, now)
@@ -82,15 +85,20 @@ func (s *Server) triggerAsyncFXRefresh() {
 		}
 		s.Store.ActionMu.Lock()
 		defer s.Store.ActionMu.Unlock()
-		if s.Store.GetSetting("auto_rate", "1") != "1" || s.Store.GetSetting("fx_manual", "0") == "1" {
+		if !app.AutoRateEffective(s.Store.GetSetting) {
 			return
 		}
-		_ = s.Store.SetSettings(map[string]string{
+		updates := map[string]string{
 			"usd_rate":  fmt.Sprintf("%.4f", q.Rate),
 			"fx_date":   q.Date,
 			"fx_source": q.Source,
 			"fx_try":    fmt.Sprint(now.Unix()),
-		})
+			"fx_fail":   "0",
+		}
+		if strings.TrimSpace(s.Store.GetSetting("auto_rate", "")) != "1" {
+			updates["auto_rate"] = "1"
+		}
+		_ = s.Store.SetSettings(updates)
 	}()
 }
 
@@ -98,6 +106,7 @@ var preferenceDefaults = map[string]string{
 	"monitor_alerts": "0", "auto_rate": "1", "dry_run": "0", "burst_mbps": "0", "spot_notice": "0", "spot_failover": "0", "cost_history": "0", "cost_alerts": "0", "usd_rate": defaultUSDRateStr, "hour_price": "0", "event_format": "", "tg_extra": "",
 	"route_traffic": "mail,tg,web,bark", "route_ops": "mail,tg,web,bark", "route_cost": "mail,tg,web,bark", "route_spot": "mail,tg,web,bark",
 	"quiet_hours_enabled": "0", "quiet_hours_start": "23:00", "quiet_hours_end": "08:00",
+	"cost_guard_action": "", "cost_guard_daily_usd": "0", "cost_guard_daily_cny": "0",
 }
 
 func (s *Server) saveInsights(w http.ResponseWriter, data map[string]any) {
@@ -109,10 +118,20 @@ func (s *Server) saveInsights(w http.ResponseWriter, data map[string]any) {
 		}
 		v := strings.TrimSpace(fmt.Sprint(val))
 		switch k {
-		case "burst_mbps", "usd_rate", "hour_price":
+		case "burst_mbps", "usd_rate", "hour_price", "cost_guard_daily_usd", "cost_guard_daily_cny":
+			if (k == "cost_guard_daily_usd" || k == "cost_guard_daily_cny") && v == "" {
+				v = "0"
+			}
 			x, err := strconv.ParseFloat(v, 64)
-			if err != nil || !(x >= 0 && x <= 1000000) || k == "usd_rate" && (x < 1 || x > 20) {
+			if err != nil || !(x >= 0 && x <= 1000000) || (k == "usd_rate" && !app.ValidUSDRate(x)) {
 				s.error(w, 400, "请检查速率、汇率或单价")
+				return
+			}
+		case "cost_guard_action":
+			switch v {
+			case "", "notify_only", "throttle_5m", "stop_charging":
+			default:
+				s.error(w, 400, "无效的每日费用保护动作")
 				return
 			}
 		case "event_format":
@@ -172,11 +191,21 @@ func (s *Server) saveInsights(w http.ResponseWriter, data map[string]any) {
 	}
 	triggerFXRefresh := false
 	s.Store.ActionMu.Lock()
+	wasAuto := app.AutoRateEffective(s.Store.GetSetting)
 	if updates["auto_rate"] == "1" {
 		delete(updates, "usd_rate")
 		updates["fx_manual"] = "0"
-		updates["fx_try"] = "0"
-		triggerFXRefresh = true
+		nowUnix := time.Now().Unix()
+		lastTry, _ := strconv.ParseInt(strings.TrimSpace(s.Store.GetSetting("fx_try", "0")), 10, 64)
+		curSource := strings.TrimSpace(s.Store.GetSetting("fx_source", ""))
+		curDate := strings.TrimSpace(s.Store.GetSetting("fx_date", ""))
+		rateIsDefaultOrManual := curSource == "" || curSource == app.DefaultFXSource || curSource == "手动" || curDate == "" || curDate == app.DefaultFXDate
+		rateIsStale := lastTry <= 0 || nowUnix < lastTry || nowUnix-lastTry >= 21600
+		if !wasAuto || rateIsDefaultOrManual || rateIsStale {
+			updates["fx_try"] = "0"
+			updates["fx_fail"] = "0"
+			triggerFXRefresh = true
+		}
 	} else {
 		if updates["auto_rate"] == "0" {
 			updates["fx_manual"] = "1"
@@ -185,6 +214,7 @@ func (s *Server) saveInsights(w http.ResponseWriter, data map[string]any) {
 			updates["fx_date"] = app.BillingNow(time.Now()).Format("2006-01-02")
 			updates["fx_source"] = "手动"
 			updates["fx_manual"] = "1"
+			updates["auto_rate"] = "0"
 		}
 	}
 	err := s.Store.SetSettings(updates)
@@ -289,6 +319,11 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	opts := map[string]string{}
 	for k, d := range preferenceDefaults {
 		opts[k] = s.Store.GetSetting(k, d)
+	}
+	if app.AutoRateEffective(s.Store.GetSetting) {
+		opts["auto_rate"] = "1"
+	} else {
+		opts["auto_rate"] = "0"
 	}
 	var pending, failed int
 	_ = s.Store.DB.QueryRow("SELECT count(*) FROM deliveries WHERE done=0").Scan(&pending)

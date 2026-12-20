@@ -342,3 +342,134 @@ func TestSaveInsightsFXManualAndAsyncRefresh(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestFXRegressionValidationLegacyUpgradeAndNoSpuriousRefresh(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	s := New(st, t.TempDir(), "", "token", nil)
+
+	// 1. Strict usd_rate validation matching validateFXQuote: > 1 && < 20.
+	for _, bad := range []string{"1", "1.0", "20", "20.0", "0", "-5"} {
+		rec := httptest.NewRecorder()
+		s.saveInsights(rec, map[string]any{"usd_rate": bad})
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("usd_rate=%q expected 400, got %d %s", bad, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 2. Saving custom usd_rate without auto_rate="1" must lock BOTH fx_manual="1" and auto_rate="0".
+	rec := httptest.NewRecorder()
+	s.saveInsights(rec, map[string]any{"usd_rate": "7.1234"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("saveInsights custom usd_rate failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if st.GetSetting("fx_manual", "") != "1" || st.GetSetting("auto_rate", "") != "0" {
+		t.Fatalf("expected fx_manual=1 & auto_rate=0, got fx_manual=%q auto_rate=%q", st.GetSetting("fx_manual", ""), st.GetSetting("auto_rate", ""))
+	}
+	if s.fx()["auto"] != false {
+		t.Fatalf("expected fx().auto=false after custom usd_rate, got %v", s.fx()["auto"])
+	}
+
+	// 3. Untouched legacy DB (auto_rate="0" + default metadata, no fx_manual) reports auto=true
+	// in both fx() and insights(), and refreshFXRate promotes auto_rate to "1".
+	if err := st.SetSettings(map[string]string{
+		"auto_rate": "0",
+		"fx_manual": "0",
+		"usd_rate":  defaultUSDRateStr,
+		"fx_date":   app.DefaultFXDate,
+		"fx_source": app.DefaultFXSource,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s.fx()["auto"] != true {
+		t.Fatalf("legacy untouched DB fx().auto = %v, want true", s.fx()["auto"])
+	}
+	insRec := httptest.NewRecorder()
+	s.insights(insRec, httptest.NewRequest(http.MethodGet, "/?days=30", nil))
+	if insRec.Code != http.StatusOK {
+		t.Fatalf("insights failed: %d", insRec.Code)
+	}
+	var insBody struct {
+		Options map[string]string `json:"options"`
+		Rate    map[string]any    `json:"rate"`
+	}
+	if err := json.Unmarshal(insRec.Body.Bytes(), &insBody); err != nil {
+		t.Fatal(err)
+	}
+	if insBody.Options["auto_rate"] != "1" || insBody.Rate["auto"] != true {
+		t.Fatalf("expected legacy untouched DB insights auto_rate=1 & rate.auto=true, got opt=%q rate=%v", insBody.Options["auto_rate"], insBody.Rate["auto"])
+	}
+
+	var fetchCalls atomic.Int32
+	var gotBudget time.Duration
+	s.FXFetcher = func(ctx context.Context, now time.Time) (app.FXQuote, error) {
+		fetchCalls.Add(1)
+		if dl, ok := ctx.Deadline(); ok {
+			gotBudget = time.Until(dl)
+		}
+		return app.FXQuote{Rate: 6.7055, Date: "2026-12-19", Source: app.FXSourceCFETS}, nil
+	}
+	refReq := httptest.NewRequest(http.MethodPost, "/index.php?action=refresh_fx_rate", nil)
+	refReq.RemoteAddr = "203.0.113.88:1234"
+	refRec := httptest.NewRecorder()
+	s.refreshFXRate(refRec, refReq)
+	if refRec.Code != http.StatusOK {
+		t.Fatalf("refreshFXRate failed: %d %s", refRec.Code, refRec.Body.String())
+	}
+	if st.GetSetting("auto_rate", "") != "1" {
+		t.Fatalf("refreshFXRate did not promote legacy auto_rate to 1, got %q", st.GetSetting("auto_rate", ""))
+	}
+	if gotBudget < 19*time.Second {
+		t.Fatalf("refreshFXRate timeout budget = %v, want >= 19s (22s configured)", gotBudget)
+	}
+
+	// 4. Unrelated Insights save when auto_rate is already "1" with a fresh live rate must NOT
+	// reset fx_try or fire an external FX fetch!
+	savedTry := st.GetSetting("fx_try", "")
+	fetchCalls.Store(0)
+	rec = httptest.NewRecorder()
+	s.saveInsights(rec, map[string]any{"auto_rate": "1", "dry_run": "1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unrelated saveInsights failed: %d %s", rec.Code, rec.Body.String())
+	}
+	time.Sleep(50 * time.Millisecond)
+	if fetchCalls.Load() != 0 {
+		t.Fatalf("unrelated saveInsights with fresh live FX triggered %d external fetches, want 0", fetchCalls.Load())
+	}
+	if st.GetSetting("fx_try", "") != savedTry {
+		t.Fatalf("unrelated saveInsights reset fx_try from %q to %q", savedTry, st.GetSetting("fx_try", ""))
+	}
+
+	// 5. Transitioning auto_rate from disabled -> enabled MUST trigger async FX refresh with >=20s timeout.
+	rec = httptest.NewRecorder()
+	s.saveInsights(rec, map[string]any{"auto_rate": "0"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("disable auto_rate failed: %d", rec.Code)
+	}
+	done := make(chan time.Duration, 1)
+	s.FXFetcher = func(ctx context.Context, now time.Time) (app.FXQuote, error) {
+		dl, _ := ctx.Deadline()
+		done <- time.Until(dl)
+		return app.FXQuote{Rate: 6.7099, Date: "2026-12-19", Source: app.FXSourceECB}, nil
+	}
+	rec = httptest.NewRecorder()
+	s.saveInsights(rec, map[string]any{"auto_rate": "1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("re-enable auto_rate failed: %d", rec.Code)
+	}
+	select {
+	case asyncBudget := <-done:
+		if asyncBudget < 19*time.Second {
+			t.Fatalf("triggerAsyncFXRefresh timeout = %v, want >= 19s (22s configured)", asyncBudget)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async FX refresh on disabled->enabled transition")
+	}
+	waitUntil := time.Now().Add(2 * time.Second)
+	for s.fxRefreshInFlight.Load() && time.Now().Before(waitUntil) {
+		time.Sleep(5 * time.Millisecond)
+	}
+}

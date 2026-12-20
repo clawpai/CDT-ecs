@@ -378,7 +378,7 @@ func (w *Worker) pollAwaitingRotationsAt(ctx context.Context, now time.Time) {
 			_ = w.Store.SetSetting(rotAwaitKey(rg.ID), "0")
 			if rg.ActiveAccountID > 0 && w.Store.GetSetting(cutKey(rg.ID), "") == "" {
 				if activeAcc, ok := accMap[rg.ActiveAccountID]; ok && activeAcc.InstanceStatus == "Running" {
-					if ips := groupDesiredDNSIPs(rg, accMap); len(ips) > 0 {
+					if ips := w.groupDesiredDNSIPs(rg, accMap, now, 0); len(ips) > 0 {
 						_ = w.SyncBoundDNSForGroup(ctx, rg, ips, true)
 					}
 				}

@@ -59,7 +59,7 @@ func protectedEIPReason(st *store.Store, resID string) (string, error) {
 }
 
 type OrphanAuditItem struct {
-	Kind              string  `json:"kind"` // idle_eip | unattached_disk | old_snapshot | keep_charging_stopped
+	Kind              string  `json:"kind"` // idle_eip | unattached_disk | old_snapshot | keep_charging_stopped | non_cdt_traffic | pay_by_bandwidth
 	GroupKey          string  `json:"groupKey"`
 	GroupRemark       string  `json:"groupRemark"`
 	RegionID          string  `json:"regionId"`
@@ -90,8 +90,13 @@ type OrphanCleanupRequest struct {
 	AccountID  int64  `json:"accountId"`
 }
 
+type cdtStatusClient interface {
+	GetCDTServiceStatus(ctx context.Context) (*cloud.CDTServiceStatus, error)
+}
+
 // ScanOrphanResources scans all configured accounts for idle EIPs, unattached disks,
-// orphan snapshots, and KeepCharging stopped ECS instances, deduplicating by Owner|RegionID.
+// orphan snapshots, KeepCharging stopped ECS instances, and high-cost traffic traps
+// (non-CDT PayByTraffic and PayByBandwidth >= 5 Mbps), deduplicating by Owner|RegionID.
 func ScanOrphanResources(ctx context.Context, st *store.Store, fixedCloud cloud.Client, factory func(app.AccountGroup) cloud.Client) (*OrphanScanResult, error) {
 	if st == nil {
 		return nil, fmt.Errorf("store is nil")
@@ -128,7 +133,9 @@ func ScanOrphanResources(ctx context.Context, st *store.Store, fixedCloud cloud.
 			}
 			blocked := ""
 			if isSpot {
-				blocked = "抢占式实例不支持阿里云 StopCharging 省钱停机"
+				// Alibaba Cloud VPC Spot instances can support StopCharging, but releasing
+				// compute capacity risks NoStock/price-limit failures on restart, so skip auto-converting.
+				blocked = "抢占式实例节省停机会释放计算库存，再次开机可能因库存不足或价格波动失败，暂不自动改为 StopCharging"
 			}
 			items = append(items, OrphanAuditItem{
 				Kind:              "keep_charging_stopped",
@@ -152,6 +159,8 @@ func ScanOrphanResources(ctx context.Context, st *store.Store, fixedCloud cloud.
 
 	// 2. Scan cloud regions deduplicated by Owner|RegionID (falls back to AK|RegionID).
 	seenScan := map[string]bool{}
+	cdtCheckedOwner := map[string]bool{}
+	cdtByOwner := map[string]*bool{}
 	for _, g := range groups {
 		if ctx.Err() != nil {
 			break
@@ -160,6 +169,10 @@ func ScanOrphanResources(ctx context.Context, st *store.Store, fixedCloud cloud.
 			continue
 		}
 		owner := st.Owner(g.AccessKeyID)
+		ownerKey := owner
+		if ownerKey == "" {
+			ownerKey = g.AccessKeyID
+		}
 		dedupKey := g.AccessKeyID + "|" + g.RegionID
 		if owner != "" {
 			dedupKey = "owner:" + owner + "|" + g.RegionID
@@ -176,6 +189,20 @@ func ScanOrphanResources(ctx context.Context, st *store.Store, fixedCloud cloud.
 			client = fixedCloud
 		} else {
 			client = cloud.NewRPCService(g.AccessKeyID, g.AccessKeySecret, g.RegionID).WithSite(g.SiteType)
+		}
+		// Best-effort CDT activation check once per owner (silently skip if mock
+		// client doesn't implement GetCDTServiceStatus or RAM lacks CDT read perm).
+		if !cdtCheckedOwner[ownerKey] {
+			cdtCheckedOwner[ownerKey] = true
+			if cdtCli, ok := client.(cdtStatusClient); ok && cdtCli != nil {
+				cdtCtx, cdtCancel := context.WithTimeout(ctx, 8*time.Second)
+				stRes, cErr := cdtCli.GetCDTServiceStatus(cdtCtx)
+				cdtCancel()
+				if cErr == nil && stRes != nil {
+					v := stRes.Enabled
+					cdtByOwner[ownerKey] = &v
+				}
+			}
 		}
 		orphanCli, ok := client.(cloud.OrphanResourceClient)
 		if !ok {
@@ -332,6 +359,60 @@ func ScanOrphanResources(ctx context.Context, st *store.Store, fixedCloud cloud.
 		}
 	}
 
+	// 3. Audit running instances for non-CDT PayByTraffic and high-cost PayByBandwidth traps.
+	seenTrapInst := map[string]bool{}
+	for _, a := range accounts {
+		if a.CloudPresence == "missing" || a.InstanceID == "" || !strings.EqualFold(a.InstanceStatus, "Running") {
+			continue
+		}
+		instKey := a.RegionID + "|" + a.InstanceID
+		if seenTrapInst[instKey] {
+			continue
+		}
+		seenTrapInst[instKey] = true
+
+		ownerKey := st.Owner(a.AccessKeyID)
+		if ownerKey == "" {
+			ownerKey = a.AccessKeyID
+		}
+		cdtEnabled := cdtByOwner[ownerKey]
+		ci := cloud.Instance{
+			ID:                 a.InstanceID,
+			Name:               a.DisplayName(),
+			Status:             a.InstanceStatus,
+			PublicIP:           a.PublicIP,
+			Allocation:         a.EIPAllocationID,
+			InternetChargeType: a.InternetChargeType,
+			InternetBandwidth:  a.InternetBandwidth,
+		}
+		findings := cloud.DetectTrafficCostTraps(a.RegionID, []cloud.Instance{ci}, cdtEnabled)
+		if len(findings) == 0 {
+			continue
+		}
+		cur := "CNY"
+		if app.NormalizeSiteType(a.SiteType) == "international" {
+			cur = "USD"
+		}
+		for _, f := range findings {
+			items = append(items, OrphanAuditItem{
+				Kind:              f.Type,
+				GroupKey:          a.GroupKey,
+				GroupRemark:       a.Remark,
+				RegionID:          a.RegionID,
+				SiteType:          a.SiteType,
+				ResourceID:        f.ResourceID,
+				AccountID:         a.ID,
+				Name:              f.Name,
+				Detail:            f.Detail,
+				EstMonthlyWaste:   0,
+				Currency:          cur,
+				CanCleanup:        f.CanDelete,
+				CleanupLabel:      "只读诊断项",
+				CleanupBlockedMsg: f.Warning,
+			})
+		}
+	}
+
 	for k, v := range wasteByCur {
 		wasteByCur[k] = math.Round(v*100) / 100
 	}
@@ -361,6 +442,10 @@ func CleanupOrphanResource(ctx context.Context, st *store.Store, fixedCloud clou
 	st.ActionMu.Lock()
 	defer st.ActionMu.Unlock()
 
+	if kind == "non_cdt_traffic" || kind == "pay_by_bandwidth" {
+		return "", fmt.Errorf("诊断告警 %q 为只读风险提示，不可执行自动清理操作", kind)
+	}
+
 	if kind == "keep_charging_stopped" {
 		if req.AccountID <= 0 {
 			return "", fmt.Errorf("缺少实例账号 ID")
@@ -382,7 +467,9 @@ func CleanupOrphanResource(ctx context.Context, st *store.Store, fixedCloud clou
 			return "", fmt.Errorf("包年包月实例不支持 StopCharging 省钱停机")
 		}
 		if strings.HasPrefix(acc.SpotStrategy, "Spot") {
-			return "", fmt.Errorf("抢占式实例不支持 StopCharging 省钱停机")
+			// Alibaba Cloud VPC Spot instances can support StopCharging, but releasing
+			// compute capacity risks NoStock/price-limit failures on restart, so refuse auto-conversion here.
+			return "", fmt.Errorf("抢占式实例节省停机会释放计算库存，再次开机可能因库存不足或价格波动失败，暂不自动改为 StopCharging")
 		}
 		if err := st.SetPreferredStopMode(acc.ID, "StopCharging"); err != nil {
 			return "", err

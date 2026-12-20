@@ -27,7 +27,9 @@
    const days=new Date(Date.UTC(t.getUTCFullYear(),t.getUTCMonth()+1,0)).getUTCDate();
    if(elapsed<2)return '';
    const projected=pool.used*days/elapsed;
-   return projected>=pool.max?'按本月日均用量，预计月底超出 '+(projected-pool.max).toFixed(1)+' GB':'';
+   const over=projected-pool.max;
+   if(over<0)return '';
+   return over<0.05?'按本月日均用量，预计月底接近额度上限':'按本月日均用量，预计月底超出 '+over.toFixed(1)+' GB';
  }
  const nav=[
    ['dashboard','总览'],['instances','实例'],['accounts','账号与费用'],
@@ -61,10 +63,20 @@
    }
    return sign+'$'+abs.toFixed(2);
  }
+ function fmtCNY(value){
+   const n=Number(value);
+   if(!Number.isFinite(n))return '¥0.00';
+   if(n!==0&&Math.abs(n)<0.005)return n<0?'-<¥0.01':'<¥0.01';
+   const sign=n<0?'-':'';
+   return sign+'¥'+yuan.format(Math.abs(n));
+ }
  function costLabel(value){
-   if(!Number.isFinite(value))return '—';
-   if(value!==0&&Math.abs(value)<0.005)return value<0?'−<¥0.01':'<¥0.01';
-   return '¥'+yuan.format(value);
+   if(value==null||typeof value==='boolean'||(typeof value==='string'&&!value.trim()))return '—';
+   const n=Number(value);
+   if(!Number.isFinite(n))return '—';
+   if(n!==0&&Math.abs(n)<0.005)return n<0?'-<¥0.01':'<¥0.01';
+   const sign=n<0?'-':'';
+   return sign+'¥'+yuan.format(Math.abs(n));
  }
  function monthlySpend(accounts,instances,members=null,liveRate=null){
    // Bill overview is account-wide. Never include it twice when regions repeat.
@@ -90,40 +102,52 @@
      const site=a.siteType||'china';
      const key=identity(a);
      const prev=grouped.get(key);
-     if(prev!=null)continue;
+     if(prev&&prev.status==='ok')continue;
      const raw=a.billing?.monthly_cost;
      const code=String(a.billing?.cost_currency||a.billing?.currency||
        (site==='international'?'USD':'CNY')).trim().toUpperCase();
      const valid=(typeof raw==='number'||(typeof raw==='string'&&raw.trim()!==''))&&Number.isFinite(Number(raw));
      const rate=code==='USD'?rateInfo.usd:code==='CNY'?1:null;
-     grouped.set(key,valid&&rate!=null?{value:Number(raw)*rate,raw:Number(raw),code}:null);
+     if(valid&&rate!=null){
+       grouped.set(key,{status:'ok',value:Number(raw)*rate,raw:Number(raw),code});
+     }else if(valid&&rate==null){
+       if(!prev||prev.status==='missing')grouped.set(key,{status:'unsupported',code});
+     }else if(!prev){
+       grouped.set(key,{status:'missing'});
+     }
    }
    const bills=[...grouped.values()];
-   const missing=bills.filter(b=>!b).length;
-   const validBills=bills.filter(Boolean);
+   const missingData=bills.filter(b=>b.status==='missing').length;
+   const unsupportedList=bills.filter(b=>b.status==='unsupported');
+   const unsupported=unsupportedList.length;
+   const unsupportedCodes=[...new Set(unsupportedList.map(b=>b.code).filter(Boolean))];
+   const missing=missingData+unsupported;
+   const validBills=bills.filter(b=>b.status==='ok');
    const rawUSD=validBills.filter(b=>b.code==='USD').reduce((sum,b)=>sum+b.raw,0);
    const rawCNY=validBills.filter(b=>b.code==='CNY').reduce((sum,b)=>sum+b.raw,0);
    const hasUSD=validBills.some(b=>b.code==='USD');
    const hasCNY=validBills.some(b=>b.code==='CNY');
    const pureUSD=hasUSD&&!hasCNY;
    const converted=hasUSD;
-   const total=missing||!bills.length?null:bills.reduce((sum,b)=>sum+b.value,0);
+   const total=missing||!bills.length?null:validBills.reduce((sum,b)=>sum+b.value,0);
    const average=total==null||!count?null:total/count;
    const avgUSD=pureUSD&&!missing&&bills.length&&count>0?rawUSD/count:null;
    const rawSummary=(missing||!bills.length)?'':
      pureUSD?('原币 '+fmtUSD(rawUSD)+' USD'):
-     (hasUSD&&hasCNY)?('含 '+fmtUSD(rawUSD)+' USD + ¥'+yuan.format(rawCNY)+' CNY'):
+     (hasUSD&&hasCNY)?('含 '+fmtUSD(rawUSD)+' USD + '+fmtCNY(rawCNY)+' CNY'):
      '人民币原币 (CNY)';
-   const avgSubLabel=(missing||!bills.length)?'':
+   const avgSubLabel=(missing||!bills.length||!(count>0))?'':
      (pureUSD&&avgUSD!=null)?('约 '+fmtUSD(avgUSD)+' USD/台 · 1$≈¥'+Number(rateInfo.usd).toFixed(2)):
      converted?('按 1 USD ≈ '+Number(rateInfo.usd).toFixed(2)+' CNY 折算'):
      '人民币/台 (CNY)';
    const rateText='1 USD ≈ '+Number(rateInfo.usd).toFixed(4)+' CNY';
    const rate={usd:rateInfo.usd,date:rateInfo.date,source:rateInfo.source||'参考汇率'};
-   const note=missing?'有 '+missing+' 个账号的消费数据不完整，暂不汇总。':
+   const note=(missingData&&unsupported)?('有 '+missingData+' 个账号的消费数据不完整，另有 '+unsupported+' 个账号为暂不支持折算的币种（'+unsupportedCodes.join('/')+'），暂不汇总。'):
+     unsupported?('有 '+unsupported+' 个账号使用暂不支持折算的币种（'+unsupportedCodes.join('/')+'），暂不汇总人民币总额。'):
+     missingData?('有 '+missingData+' 个账号的消费数据不完整，暂不汇总。'):
      '按关联主账号的完整月账单汇总，按这些账号下全部 '+count+' 台实例均摊（含停机）。'+
      (converted?'美元按 '+rateInfo.date+' '+(rateInfo.source||'参考汇率')+' 1 USD = '+rateInfo.usd+' CNY 折算，仅供参考。':'');
-   return {count,total,average,converted,missing,note,rate,rawUSD,rawCNY,hasUSD,hasCNY,pureUSD,avgUSD,rawSummary,avgSubLabel,rateText};
+   return {count,total,average,converted,missing,missingData,unsupported,unsupportedCodes,note,rate,rawUSD,rawCNY,hasUSD,hasCNY,pureUSD,avgUSD,rawSummary,avgSubLabel,rateText};
  }
  function poolIndexByMember(pools,instances){
    const out=new Map(),counts=new Map();

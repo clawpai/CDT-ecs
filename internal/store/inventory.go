@@ -106,6 +106,16 @@ func (s *Store) PurgeCloudMissing(identity, region, instance string) (bool, erro
 				return false, err
 			}
 		}
+		if _, err = tx.Exec(`DELETE FROM settings WHERE key IN (?,?,?,?,?,?)`,
+			fmt.Sprint("paused_", id),
+			fmt.Sprint("throttle_orig_", id),
+			fmt.Sprint("dns_verify_pending_", id),
+			fmt.Sprint("quiet_window_", id),
+			fmt.Sprint("preview_", id),
+			fmt.Sprint("probe_notified_", id),
+		); err != nil {
+			return false, err
+		}
 		if _, err = tx.Exec(`DELETE FROM jobs WHERE kind IN ('delete_instance','delete_ddns') AND entity_key=?`, strconv.FormatInt(id, 10)); err != nil {
 			return false, err
 		}

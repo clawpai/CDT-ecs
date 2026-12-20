@@ -97,8 +97,8 @@ func (w *Worker) checkTrafficStops(ctx context.Context, now time.Time) {
 				thresholdAction := w.Store.GetSetting("threshold_action", "stop_and_notify")
 				limit := w.Store.PoolLimit(*a)
 				threshold := numberValue(w.Store.GetSetting("traffic_threshold", "95"))
-				month := app.BillingNow(now).Format("2006-01")
-				cmsOK := a.TrafficAPIStatus == "ok" && a.TrafficBillingMonth == month && now.Unix()-w.Store.Observation(id).LastGood <= 120
+				acctCycle := app.BillingCycleKey(now, a.TrafficResetDay)
+				cmsOK := a.TrafficAPIStatus == "ok" && a.TrafficBillingMonth == acctCycle && now.Unix()-w.Store.Observation(id).LastGood <= 120
 				if !a.ScheduleBlockedByTraffic || w.Store.Fixed(id) || thresholdAction != "stop_and_notify" || limit <= 0 {
 					_ = w.Store.ClearTrafficStop(*a)
 					continue

@@ -1,10 +1,8 @@
 <div align="center">
 
-<img src="image/hero-banner.jpg" alt="CDT-ECS Hero Banner" width="100%" />
+# CDT-ECS — Alibaba Cloud ECS · SWAS & CDT スマート通信量ガード＆マルチノード編排コンソール
 
-# CDT-ECS — Alibaba Cloud ECS & CDT スマート通信量ガード＆マルチノード編排コンソール
-
-**3系統遮断（15秒プローブ + 6秒二重確認）· 閾値前自動帯域制限 · 複合条件（OR/AND）＆予算リレー · 一括帯域変更＆ローカル注釈 · SG 一時開放 · Plan A 版検知 · 統一固定トップバー＆12テーマ**
+**4段階公式リアルタイム為替 · デュアルスタック IPv6 & AAAA DDNS · SWAS 統合管理 · CDT 自己診断＆高課金罠監査 · 時間帯別帯域＆日次費用ガード · 対話型 RAM ポリシー生成 · 12テーマ**
 
 <p>
   <a href="README.MD">🇨🇳 简体中文</a> &nbsp;|&nbsp;
@@ -15,12 +13,13 @@
 [![Docker Image](https://img.shields.io/badge/GHCR-ghcr.io%2Fclawpai%2Fcdt--ecs-0ea5e9?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs)
 [![Platform](https://img.shields.io/badge/Arch-linux%2Famd64%20%7C%20linux%2Farm64-10b981?style=for-the-badge&logo=linux&logoColor=white)](https://github.com/clawpai/CDT-ecs/actions)
 [![Stack](https://img.shields.io/badge/Go%201.26%20%2B%20SQLite%20%2B%20Vue%203-f59e0b?style=for-the-badge&logo=go&logoColor=white)](#全機能一覧マトリクス)
-[![Themes](https://img.shields.io/badge/Themes-12%20Studio%20Styles-ec4899?style=for-the-badge)](#5-統一ピクセル固定トップバー12種類のテーマ専用マスク模様グローバルうまるアイコン)
+[![Themes](https://img.shields.io/badge/Themes-12%20Studio%20Styles-ec4899?style=for-the-badge)](#7-統一ピクセル固定トップバー12種類のテーマ専用マスク模様グローバルうまるアイコン)
+[![Prometheus](https://img.shields.io/badge/Prometheus-%2Fmetrics-e6522c?style=for-the-badge&logo=prometheus&logoColor=white)](#4-費用通信量ガード強化telegram-インライン操作一括インポート匿名診断と-prometheus-metrics)
 [![License](https://img.shields.io/badge/License-MIT-8b5cf6?style=for-the-badge)](LICENSE)
 
 <p>
   <a href="#実機スクリーンショット--12テーマスタジオ">実機画面</a> ·
-  <a href="#v3-主要新機能ハイライト">新機能詳細</a> ·
+  <a href="#v4-主要新機能ハイライト">v4 新機能</a> ·
   <a href="#全機能一覧マトリクス">全機能一覧</a> ·
   <a href="#クイックデプロイ--無停止アップグレード">導入手順</a> ·
   <a href="#alibaba-cloud-ram-最小権限ポリシー">RAM 権限</a> ·
@@ -34,38 +33,49 @@
 ---
 
 > ### プロジェクト概要
-> **CDT-ECS** は、Alibaba Cloud（アリババクラウド）の従量課金 / スポット ECS および CDT（Cloud Data Transfer）無料・段階制トラフィック枠向けに開発された、**単一コンテナ・外部依存ゼロのセルフホスト運用コンソール**です。
+> **CDT-ECS** は、Alibaba Cloud（アリババクラウド）の従量課金 / スポット **ECS**、**Simple Application Server（SWAS / 軽量応用サーバー）** および **CDT（Cloud Data Transfer）** 無料・段階制トラフィック枠向けに開発された、**単一コンテナ・外部依存ゼロのセルフホスト運用コンソール**です。
 >
-> **純 Go 1.26（CGO レス静的バイナリ）＋組み込み SQLite ＋ Vue 3 ＋ ECharts** で構築されており、わずか数十 MB のメモリで軽快に動作。**既存の SQLite データボリュームや旧ローテーション設定と 100% 後方互換**を保ちます。**中国本土 20 GB（CNY・端数切捨てなし）**と**非中国本土 / 国際版 200 GB（USD）**の無料 CDT 枠の超過防止から、国際版複数アカウントの月額予算リレー、複数ドメイン DNS 同期、4ステップ無損失 EIP 交換、クラウド隠れ課金の自動監査まで、洗練されたマルチテーマ UI で一元管理できます。
+> **純 Go 1.26（CGO レス静的バイナリ）＋組み込み SQLite ＋ Vue 3 ＋ ECharts** で構築されており、わずか数十 MB のメモリで軽快に動作。**既存の SQLite データボリュームや旧ローテーション設定と 100% 後方互換**を保ちます。**中国本土 20 GB（CNY・端数切捨てなし）**と**非中国本土 / 国際版 200 GB（USD）**の無料 CDT 枠の超過防止から、4段階公式リアルタイム為替換算、デュアルスタック IPv6＆`AAAA`/`BOTH` DDNS 同期、SWAS 月次通信量パック自動停止、ECS ライフサイクル拡張、国際版複数アカウントの月額予算リレー、4ステップ無損失 EIP 交換、隠れ課金＆高単価トラフィック罠監査まで、洗練されたマルチテーマ UI で一元管理できます。
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h4>🛡️ 3系統ガード · 自動帯域制限 &amp; 複合/予算リレー</h4>
-      <b>CDT 台帳 ＋ CMS ハイブリッド窓 ＋ 15秒純 POSIX プローブ ＋ 6秒二重確認</b>を統合。オプトインの<b>閾値到達前自動帯域制限</b>（既定オフ、85% → 50 Mbps）、月額予算リレー（<code>RoundDownDiscount</code>）、<b>複合条件ローテーション（OR / AND）</b>を搭載。
+      <h4>💱 4段階公式為替 · デュアルスタック IPv6 &amp; AAAA DDNS</h4>
+      <b>CFETS（中国外貨取引センター）→ ECB（欧州中央銀行）→ Frankfurter → ExchangeRate-API</b> の4段階フォールバックで全画面に <code>USD</code>/<code>CNY</code> 通貨コード＆リアルタイム換算を表示；ECS 主 ENI の <b>IPv6</b> を自動検出し、4社 DNS の <b><code>A</code> / <code>AAAA</code> / <code>BOTH</code></b> 同期と DoH <code>AAAA</code> 検証に対応。
     </td>
     <td width="50%" valign="top">
-      <h4>✨ 5シナリオウィザード · ローカル注釈＆一括帯域変更</h4>
-      既存設定を一切破壊しない 4 ステップウィザード。<b>ローカル別名・色タグ・複数タグ・運用メモ・アカウント別ワンクリックグループ化</b>（クラウド書込権限不要・同期安全）、<b>一括帯域変更（<code>modify_bandwidth</code>）</b>、<code>ssh root@IP</code> ワンクリックコピーに対応。
+      <h4>🌐 CDT 開通自己診断 · SWAS 統合管理＆高課金罠監査</h4>
+      <b>CDT サービス開通状態の自己診断/ワンクリック有効化</b>・リージョン別通信量内訳に加え、<b>未開通 CDT 課金</b>や <b><code>PayByBandwidth</code> 固定帯域の罠</b>を検出；<b>SWAS 軽量応用サーバー</b>統合サブビューで月次通信量パック自動停止・電源操作・ファイアウォール規則を管理。
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h4>🔍 隠れ課金監査 · 定期プローブ &amp; Plan A 版検知</h4>
-      遊休 EIP・未マウントディスク・孤立スナップショット・<code>KeepCharging</code> 停止を一括検出。<b>TCP / HTTP / HTTPS</b> 自動フェイルオーバーに加え、<b>Plan A 読み取り専用 GHCR 更新検知</b>（<code>docker.sock</code> 不要）で 7 種の配備環境を自動判定し無損失アップグレードコマンドを提示。
+      <h4>🛡️ 3系統ガード · 任意リセット日 · 日次費用＆時間帯帯域</h4>
+      <b>CDT 台帳 ＋ CMS ハイブリッド窓 ＋ 15秒純 POSIX プローブ ＋ 6秒二重確認</b>を統合；<b>カスタム集計リセット日（1〜28日）</b>、<b>日次費用急増時の自動帯域制限（5 Mbps）/ <code>StopCharging</code> 停止</b>、<b>時間帯別帯域スケジュール</b>、複合条件＆予算リレーを搭載。
     </td>
     <td width="50%" valign="top">
-      <h4>🎨 統一固定トップバー · 12テーマ · 専用マスク＆うまる Logo</h4>
-      デフォルトの<b>クラシック暖色（うまる）</b>を筆頭に、コミュニティ PR #2（<a href="https://github.com/AiLi1337">@AiLi1337</a>）提供の第 12 テーマ <b>Shadcn UI</b> を収録。全 12 テーマ × 6 タブで 0px ずれの統一ピクセル固定トップバー、24 明暗モード、11 種専用 SVG マスク＆16 種うまるアバターを搭載。
+      <h4>⚙️ ECS ライフサイクル拡張 · RAM ポリシー生成＆在庫レーダー</h4>
+      従量 ECS の<b>スペック変更</b>・<b>ディスク拡張（オンライン/オフライン）</b>・<b>SSH キーペア</b>（使い切り PEM はログ非保存）・<b>カスタムイメージ/別リージョン複製</b>に対応；<b>対話型 RAM 最小権限 JSON 生成器</b>、180日 AK 監査、<b>Spot / 人気構成の在庫・低価格能動レーダー</b>を内蔵。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h4>🤖 TG インライン操作 · 一括導入 · 匿名診断＆Prometheus</h4>
+      Telegram Bot に <b><code>/status</code>・<code>/fx</code> インラインキーボード</b>を追加（停止・EIP 交換は期限付き使い切りトークンで二段階確認）；<b>複数アカウント CSV / JSON 一括インポート</b>、<b>厳格ホワイトリスト脱敏診断バンドル出力</b>、Bearer 認証＆ラベル匿名化 <b>Prometheus <code>/metrics</code></b> に対応。
+    </td>
+    <td width="50%" valign="top">
+      <h4>🎨 統一固定トップバー · 12テーマ · Plan A 版検知</h4>
+      デフォルトの<b>クラシック暖色（うまる）</b>を筆頭に、コミュニティ PR #2（<a href="https://github.com/AiLi1337">@AiLi1337</a>）提供の第 12 テーマ <b>Shadcn UI</b> を収録。全 12 テーマ × 6 タブで 0px ずれの統一トップバー、11 種専用 SVG マスク、16 種うまるアバター、ゼロ特権 <b>Plan A GHCR 更新検知</b>を搭載。
     </td>
   </tr>
 </table>
 
 > **オープンソース系譜と謝辞（Fork 宣言・著作権表記）**
-> - **初代オープンソース基盤**：**[`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor)**（NodeSeek 初のアリババクラウド CDT 監視＆ECS 自動制御パネル）に由来 — 原作者 **青柠**（NodeSeek `@qning` / GitHub [`@wang4386`](https://github.com/wang4386)）、および貢献者 [`@xiamiyu123`](https://github.com/xiamiyu123)、[`@260yinpan`](https://github.com/260yinpan)、[`@GGBondHere`](https://github.com/GGBondHere)、[`@imengying`](https://github.com/imengying)、[`@kfqkfy`](https://github.com/kfqkfy)。
+> - **初代オープンソース基盤**：**[`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor)**（NodeSeek 初のアリババクラウド CDT 監視＆ECS 自動制御パネル）に由来 — 原作者 **青柠**（NodeSeek `@qning` / GitHub [`@wang4386`](https://github.com/wang4386)）、および貢献者 [`@xiamiyu123`](https://github.com/xiamiyu123)、[`@260yinpan`](https://github.com/260yinpan)、[`@GGBondHere`](https://github.com/GGBondHere)、[`@imengying`](https://github.com/imengying)、[`@kfqkfy`](https://github.com/kfqkfy)。v4 でも同リポジトリの CDT トラフィック保護コンセプトおよび IPv6 ネットワークインターフェース検出の着想を参照しています。
 > - **直接 Fork ブランチ**：本プロジェクトは **[`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller) の `main` ブランチから直接 Fork**（`wang4386/CDT-Monitor` をベースに発展）— 作者 [`@Kori1c`](https://github.com/Kori1c) および貢献者 [`@xixi-zhao`](https://github.com/xixi-zhao)。単一バイナリ Go + SQLite 構成、多系統検証モデル、高精度請求書整合、ワンクリック晶砂プライバシーマスクを継承しています。
 > - **マルチノード編排の統合**：さらに **[`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management) の `main` ブランチ**の中核機能を深く統合 — 原作者 [`@BeacherZ`](https://github.com/BeacherZ) および貢献者 [`@PyGuy2`](https://github.com/PyGuy2)（共有帯域パッケージ自動再加入付き4ステップ無損失 EIP 交換、日次/月次シフト表＆空き時間停止、単機キープアライブ時間帯、明示的マルチドメイン DNS 紐付け、純 POSIX プローブ、独立 Bark 通知）。
 > - **コミュニティテーマ貢献**：PR #2 にて第 12 テーマ **Shadcn UI（Neutral Zinc）** のデザインを提供いただいた [`@AiLi1337`](https://github.com/AiLi1337) に感謝いたします。
+> - **公式 OpenAPI 仕様準拠**：v4 の新規クラウド機能はすべて **[Alibaba Cloud 公式 OpenAPI Explorer](https://next.api.aliyun.com/) および [`alibabacloud-go`](https://github.com/alibabacloud-go) SDK**（`CDT 2021-08-13`、`SWAS-OPEN 2020-06-01`、`Ecs 2014-05-26`、`BssOpenApi 2017-12-14`、`Vpc 2016-04-28`、`Cms 2019-01-01`、`Ram 2015-05-01`、`Alidns 2015-01-09`）の中国版・国際版双方の公式仕様に基づき検証しています。
 > - **統合リファクタリング＆セキュリティ強化**：[`@clawpai`](https://github.com/clawpai)（詳細は末尾の[ソースコード帰属とオープンソース謝辞](#ソースコード帰属とオープンソース謝辞)をご参照ください）。3名の上流原作者（**青柠 `@wang4386`**、**`@Kori1c`**、**`@BeacherZ`**）および全コミュニティ貢献者に心より感謝申し上げます。本プロジェクトは引き続き [MIT License](LICENSE) の下で公開されます。
 
 ---
@@ -124,7 +134,7 @@
     </td>
     <td width="50%" align="center">
       <img src="image/14-orphan-resource-audit.webp" alt="クラウド隠れ課金ヘルスチェック＆安全クリーンアップ" />
-      <br /><sub><b>クラウド隠れ課金ヘルスチェック</b> · 遊休 EIP・未マウントディスク・孤立スナップショット・通常停止課金を一括検出</sub>
+      <br /><sub><b>クラウド隠れ課金ヘルスチェック</b> · 遊休 EIP・未マウントディスク・孤立スナップショット・通常停止課金・未開通 CDT / 固定帯域罠を一括検出</sub>
     </td>
   </tr>
 </table>
@@ -150,7 +160,7 @@
     </td>
     <td width="50%" align="center">
       <img src="image/06-dns-bindings.png" alt="明示的マルチドメイン DNS バインディング" />
-      <br /><sub><b>明示的マルチドメイン DNS</b> · 単機やグループへ複数ドメインを自由に紐付け、停止/切替時も空レコードを書き込まない保護</sub>
+      <br /><sub><b>明示的マルチドメイン DNS</b> · デュアルスタック A / AAAA / BOTH 紐付け＆DoH 検証に対応し、停止/切替時も空書きを防止</sub>
     </td>
   </tr>
 </table>
@@ -162,9 +172,42 @@
 
 ---
 
-## v3 主要新機能ハイライト
+## v4 主要新機能ハイライト
 
-### 1. 複合条件ローテーション（`composite` · OR / AND）・月額予算リレー＆4ステップウィザード
+### 1. 4段階公式リアルタイム為替エンジン ＆ デュアルスタック IPv6 / `AAAA`・`BOTH` DDNS 同期
+- **4段階公式為替フォールバックエンジン**：優先順に **① CFETS（中国外貨取引センター `ccpr.json`） → ② ECB（欧州中央銀行 `eurofxref-daily.xml`） → ③ Frankfurter (ECB) → ④ ExchangeRate-API** から `USD/CNY` 実勢レートを取得（`1 < rate < 20` 妥当性検証・5秒安全タイムアウト内蔵）。未変更の既存 DB を自動有効化し、手動レート固定（`fx_manual`）および画面 / Telegram `/fx` からの**ワンクリック為替更新**に対応。
+- **全画面の通貨コード明示＆リアルタイム人民元/米ドル換算**：ダッシュボード・残高・明細・予算リレー・リアルタイム見積・価格レーダーの全金額に `USD` / `CNY` を明記し、レート出典・日付と双方向換算額を同時表示。
+- **デュアルスタック IPv6 自動検出＆プライバシーマスク保護**：ECS 同期時に `AdditionalAttributes.1=NETWORK_PRIMARY_ENI_IP` を自動付与して主 ENI の `Ipv6Sets` を取得し、一覧・詳細ドロワーへ表示（プライバシーマスク中は IPv6 も自動モザイク＆コピー防止）。
+- **4社 DNS の `A` / `AAAA` / `BOTH` 同期＆DoH `AAAA` 伝播検証**：**Cloudflare・Alibaba Cloud DNS・Tencent Cloud DNSPod・Huawei Cloud DNS** の全社で `A`（IPv4）・`AAAA`（IPv6）・`BOTH`（公衆 IPv4/IPv6 を自動仕分けし `TXT`/`CNAME` 等を保持したまま同時同期）に対応。内蔵の **AliDNS + Cloudflare DoH 伝播検証**も `A`・`AAAA` 両方をサポート。
+
+### 2. CDT サービス自己診断・リージョン別内訳・高課金罠監査 ＆ SWAS 軽量応用サーバー統合管理
+- **CDT 開通状態自己診断＆ワンクリック開通**：公式 `CDT 2021-08-13` の `GetCdtServiceStatus`（およびクロスボーダー `GetCdtCbServiceStatus`）で開通状態を検査・キャッシュ（`cdt_status_cache`）し、未開通アカウントはパネル内から `OpenCdtService` でワンクリック開通可能（Dry-Run モード完全遵守）。
+- **リージョン別 / プロダクト別 CDT 通信量ブレークダウン**：`ListCdtInternetTraffic` の `TrafficDetails`・`ProductTrafficDetails` を GiB 単位でリージョン別（中国本土 / 海外区分付き）に降順表示し、急増リージョンを即座に特定。
+- **未開通 CDT ＆ `PayByBandwidth` 高単価トラフィック罠監査**：「クラウド隠れ課金ヘルスチェック」および Telegram `/orphans` に読み取り専用の罠診断を統合 — **CDT 未開通アカウント上の `PayByTraffic` 稼働インスタンス**（200 GB / 20 GB 無料枠対象外で通常従量高単価課金）および **`PayByBandwidth`（`≥ 5 Mbps`）固定帯域稼働インスタンス**（CDT 無料枠非適用＆高額時間課金）を自動警告。
+- **Alibaba Cloud SWAS（軽量応用サーバー）統合サブビュー**：インスタンス画面に SWAS サブビューを統合し、マルチリージョン自動検出（`ListRegions` / `ListInstances`）、`ListInstancesTrafficPackages` による月次通信量パック監視（使用済/合計/残量/超過/使用率）＆**閾値超過時自動停止ガード**（SWAS 未登録時は追加 API 呼び出しゼロ、同期済インスタンス存在時のみ10分毎巡回・Dry-Run 遵守）、起動/停止/再起動および**ファイアウォール規則管理**（`ListFirewallRules` / `CreateFirewallRule` / `DeleteFirewallRule`）を提供。
+
+### 3. ECS ライフサイクル OpenAPI 拡張・対話型 RAM ポリシー生成器 ＆ 在庫/低価格能動レーダー
+- **ECS ライフサイクル OpenAPI 拡張**：
+  - **従量 ECS スペック変更（`ModifyInstanceSpec`）**：冪等 `ClientToken` 付きでインスタンスタイプおよび送信帯域上限（`0–200 Mbps`）を昇降格。
+  - **オンライン / オフライン ディスク拡張（`ResizeDisk`）**：システム/データディスクを `20–32768 GiB` の範囲でオンラインまたはオフライン拡張。
+  - **SSH キーペア管理**：`DescribeKeyPairs`、`CreateKeyPair`（使い切り PEM `PrivateKeyBody` をダウンロード提供・**ログ非保存**）、`ImportKeyPair`、`AttachKeyPair`、`DetachKeyPair`。
+  - **カスタムイメージ＆別リージョン複製**：`DescribeImages`、`CreateImage`、`CopyImage`（リージョン間コピー）、`DeleteImage`。
+- **対話型 RAM 最小権限 JSON 生成器 ＆ 180日 AK セキュリティ監査**：
+  - **9種の機能モジュール**（`readonly`・`control`・`billing`・`eip`・`create_ops`・`sg`・`swas`・`alidns`・`ram_audit`）をチェックするだけで最小権限 JSON（`"Version": "1"`）を即時生成。任意の **親アカウント UID ＆ リージョン制限** によりリージョン依存サービス（`ecs`/`vpc`/`swas`）を `acs:<service>:<region>:<uid>:*` へ厳格スコープ可能。
+  - `ram:ListAccessKeys`（`Ram 2015-05-01`）による **AccessKey 経過日数監査**を内蔵し、**180日以上未ローテーションの古い AK** を自動警告。
+- **Spot ＆ 人気構成の在庫・低価格能動レーダー購読**：`DescribeAvailableResource`（`WithStock`/`Available` 在庫判定）と `DescribeSpotPriceHistory`（最新最安時間単価）を組み合わせた永続ウォッチ（`stock_watches`）を5分毎に評価し、在庫復活または目標時間単価以下に達した際にクールダウン制御付きで Telegram / Bark / SMTP / Webhook へ能動通知。
+
+### 4. 費用・通信量ガード強化、Telegram インライン操作、一括インポート、匿名診断と Prometheus `/metrics`
+- **費用＆トラフィックガードの3大強化**：
+  - **カスタム通信量リセット日（`1〜28` 日・UTC+8）**：通常の毎月1日（`YYYY-MM`）に加え、任意の課金サイクル開始日 `2〜28` 日（`YYYY-MM-DD`・2月安全対応）での集計切替に対応。
+  - **日次費用急増の自動帯域制限 / `StopCharging` ガード**：通貨別（`USD`/`CNY`）の日次上限または直近7日平均比の異常急増を検知した際、オプトインで **`notify_only`**・**`throttle_5m`（`5 Mbps` へ自動制限し元帯域を復元用保存）**・**`stop_charging`（節約停止＆自動保活一時停止）** を自動実行（同一親アカウント1日最大1回・Dry-Run 遵守）。
+  - **時間帯別帯域スケジュール**：インスタンスごとに低速帯域時間帯（例：夜間 `23:00–07:00` は `10 Mbps` で異常流出防御、日中は `200 Mbps` 復帰；日付跨ぎ対応）を設定可能。共有帯域パッケージは自動スキップし、**稼働中の緊急通信量/費用帯域制限を上書き昇速しない安全設計**。
+- **Telegram インラインキーボード対話制御**：`/status`・`/fx` にクリック可能な更新＆操作ボタンを装備。**節約停止（`StopCharging`）**および**無損失 EIP 交換（旧 IP 保持）**は、操作ユーザーの `userID`・`chatID` に紐づく**期限付き使い切りトークンによる二段階確認**と Dry-Run 保護を強制。
+- **複数アカウント CSV / JSON 一括インポート**：CSV テキストまたは JSON `items` 配列から複数アカウントグループを一括登録（`batch_import_accounts`）。行単位の厳格検証・任意上書き・ダミーシークレット拒否に対応。
+- **厳格脱敏診断バンドル出力**：`ecs-controller-diagnostics.json`（`ecs-controller-diagnostics/v1`）を**厳格ホワイトリストの集計メタデータのみ**（バージョン/配備方式・Go ランタイム・リソース件数・プール集計・為替情報・エンジン設定・ログ分布と脱敏エラーコード）で出力。**AccessKey・Secret・IP・ドメイン・インスタンス ID・メール・トークンは一切含みません**。
+- **Prometheus `/metrics` エンドポイント**：`GET /metrics` が Prometheus テキスト形式（`0.0.4`）を出力。管理者セッションまたは **Bearer API Key（`widget` / `read` / `control` スコープ）** 認証必須（認証失敗連続時は `429` レート制限）で、全ラベルを厳格匿名化（`pool_index`・`overseas`・`index`）。インスタンス稼働数、USD/CNY レート、プール使用量/上限、SWAS 通信量パック、在庫レーダー有効数を Grafana 等へ安全に連携可能。
+
+### 5. 複合条件ローテーション（`composite` · OR / AND）・月額予算リレー＆4ステップウィザード
 Alibaba Cloud 国際版の少額月額コスト管理（`< $0.50 USD` 目安ライン）から、通信量・稼働日数・月額予算を組み合わせた柔軟な多アカウント運用まで対応（ウィザードは 5 種のテンプレートを内蔵）：
 - **既存設定に 100% 無影響**：ウィザードは常に独立した新規グループのみを作成し、すでに構築済みの旧ローテーション・キープアライブ・DNS 設定を一切変更しません。稼働中グループに属するインスタンスは自動ロックされ衝突を防ぎます。
 - **複合条件ローテーション（`composite` · OR / AND）**：**「当月通信量上限（N GB）」**・**「連続稼働時間（日/時間シームレス換算・最大 31 日 / 744 時間）」**・**「月額費用上限」** を自由に組み合わせ、**「いずれか到達で節約停止切替（OR）」** または **「選択条件すべて達成で切替（AND）」** を選択可能。全員が月次上限に達した際のフォールバック（全停止 / 余裕最大ノード維持）も指定できます。
@@ -173,31 +216,15 @@ Alibaba Cloud 国際版の少額月額コスト管理（`< $0.50 USD` 目安ラ�
   - **コスト均等化（`equalize`）**：毎時評価で各アカウントの当月有効請求額を比較し、最小差額を超えた際に最も消費の少ないアカウントへ自動切替します。
 - **高精度請求集計と月末セーフティ**：同一親アカウントの請求を自動重複除外、未計上分の保守的見積もり、小数第4位までの `RoundDownDiscount`・製品別内訳表示、全メンバー上限到達時の挙動選択（全停止 / 最低額1台維持）、翌月1日（UTC+8）の自動リセットを備えます。
 
-### 2. クラウド隠れ課金ヘルスチェック＆ワンクリック安全整理
-インスタンス停止後も続く意図しない課金の原因を、「アカウントと費用 → クラウド隠れ課金ヘルスチェック」で一括診断：
-- **未紐付け遊休 EIP**、**未マウントの独立ディスク（`Available`）**、**イメージ外の期限切れ孤立スナップショット**、**`KeepCharging` 状態で課金継続中の停止 ECS** を検出し、通貨別（USD / CNY）に月額ロスを試算。
-- 実行前に**リージョン整合・削除保護フラグ・EIP 交換保持ロック**を厳格検証し、明示的な二次確認を必須とすることで誤削除を防止します。
+### 6. 隠れ課金ヘルスチェック、定期プローブ ＆ Alibaba Cloud 高度運用マトリクス
+**中国本土（CNY・無料 CDT 枠 20 GB・`$0.50` 端数切捨てなし）**および**非中国本土 / 国際版（USD・無料 CDT 枠 200 GB）**の日常運用とリスク管理を包括カバー：
+- **クラウド隠れ課金ヘルスチェック＆安全整理**：**遊休 EIP・未マウントディスク（`Available`）・孤立スナップショット・`KeepCharging` 停止インスタンス・未開通 CDT / 固定帯域高課金罠**を一括検出し通貨別に月額ロスを試算。実行前にリージョン・削除保護・EIP 保持ロック・二次確認を強制。
+- **定期業務ヘルスプローブ（TCP / HTTP / HTTPS）＆自動フェイルオーバー**：カスタムポート/パス検査、遅延計測、SSRF 防御内蔵で連続失敗時に健全待機ノードへ自動切替＆全関連 DNS 同期。
+- **15秒純 POSIX プローブ ＋ 6秒二重確認 ＆ 閾値前自動帯域制限（オプトイン）**：15秒周期報告＋6秒二重確認（`fast_confirm`）でバースト超過幅を圧縮；既定オフの**閾値前自動帯域制限（85% → 50 Mbps）**は共有帯域＆固定帯域を自動スキップし翌月1日（UTC+8）自動復帰・手動ワンクリック復帰に対応。
+- **Plan A 読み取り専用 GHCR 版検知＆配備別アップグレードガイド**：ゼロ特権単一コンテナ徹底（**`docker.sock` 非マウント・自動更新器なし**）。GHCR OCI ダイジェストを読み取り専用確認し赤ドットから[GHCR パッケージページ](https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs)へ直結、7種配備環境と永続ボリューム状態を判定して無損失更新コマンドを生成（オフライン環境では `ECS_DISABLE_RELEASE_CHECK=1`）。
+- **ローカル注釈・一括帯域変更・SG JIT・クーポン期限＆Cloud Assistant 白リスト**：クラウド書込権限不要のローカル別名・8色タグ・最大8タグ・運用メモ・**アカウント別ワンクリックグループ化・一括帯域変更（`modify_bandwidth`）・`ssh root@IP` コピー**、SG クイック許可＆`1–24h` JIT 自動失効＆5分毎自宅 DDNS、クーポン/リソースパック/PrePaid 期限＆`DescribeInstanceHistoryEvents` 事前警告、`DescribePrice` 見積、`/proc` テレメトリ、**デフォルト無効**の3テンプレート限定 Cloud Assistant を搭載。
 
-### 3. 定期業務ヘルスプローブ（TCP / HTTP / HTTPS）＆自動フェイルオーバー
-- 各編排グループで **TCP**・**HTTP**・**HTTPS** プローブを設定可能（任意ポート / パス、応答遅延記録、プライベート IP・ループバック・メタデータ IP を遮断する SSRF 防御内蔵）。
-- 連続失敗回数がしきい値に達すると即時アラートを送信し、健全な待機ノードへ自動フェイルオーバー＆全関連 DNS を同期します。
-
-### 4. Alibaba Cloud 高度運用マトリクス・リアルタイム超過防御＆Plan A 版検知（v3）
-**中国本土（CNY・無料 CDT 枠 20 GB・`$0.50` 端数切捨てなし）**および**非中国本土 / 国際版（USD・無料 CDT 枠 200 GB）**の公式 OpenAPI に基づき、日常運用とリスク管理を大幅に強化：
-- **15秒純 POSIX プローブ ＋ 6秒二重確認 ＆ 閾値到達前の自動帯域制限（オプトイン）**：
-  - ローカルプローブを **15 秒周期**へ高速化し、閾値超過検知時は **6 秒間隔の二重確認（`fast_confirm`）** を即時実行して高速バースト時の超過幅を圧縮。
-  - **オプトインの閾値到達前自動帯域制限（既定オフ）**：既定では使用率 **85% 到達時に 50 Mbps へ一時制限**（遮断閾値より低く設定、例：1000 Mbps → 50 Mbps で残余バッファ時間を約 20 倍に延長）。**共有帯域パッケージ**および**固定帯域インスタンスは自動スキップ**し、**翌月 1 日（UTC+8）に元の帯域へ自動復帰**（インスタンス詳細からの**ワンクリック手動復帰**にも対応）。
-- **Plan A 読み取り専用 GHCR イメージ更新検知 ＆ 配備環境別アップグレードガイド**：
-  - **ゼロ特権・単一コンテナ**を徹底（**`docker.sock` 非マウント・オンライン自動更新機能なし**）。GHCR OCI Registry v2 マニフェストダイジェストおよび GitHub Actions ビルドを読み取り専用で確認し、新イメージ公開時は「設定 / バージョン情報」に赤ドット通知＋[GHCR パッケージページ](https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs)直結リンクを表示。
-  - **7 種の配備方式**（`docker_compose` / `deploy_script` / `docker_run` / `podman` / `kubernetes` / `systemd` / `source`）と永続ボリュームのマウント状態を自動判定（一時ストレージ時は警告表示）し、環境別の無損失アップグレードコマンドを生成（オフライン環境では `ECS_DISABLE_RELEASE_CHECK=1` で無効化可能）。
-- **インスタンスのローカル改名・色タグ・グループ化＆一括帯域変更**：クラウド書込権限なしでパネル上に別名（日本語/Emoji 対応・同期で上書きされない、任意でクラウド名同期可）・8色カラータグ・最大8個のカスタムタグ・300文字運用メモを保存可能。一覧/カード/編排画面すべてに色分けされた**アカウント識別ピル**を表示し、**アカウント別ワンクリックグループ化**・タグ絞込・**一括タグ/色設定**・**一括帯域変更（`modify_bandwidth`）**・AccessKey 非変更のクイック備考編集・**`ssh root@IP` ワンクリックコピー**・アカウント/DNS/編排グループ用途メモ（マスク時は自動非表示）を備えます。
-- **クーポン / リソースパック / サブスクリプション期限ボード＆システムイベント通知**：キャッシュクーポン（試用クレジット含む）・有効リソースパック・14日以内に満了する PrePaid ECS を一元管理（`14/7/3` 日前および残量 `<10%` 警告）。さらに `DescribeInstanceHistoryEvents` で計画再起動・ハードウェア障害・Spot 回収予兆を先回り通知。
-- **作成前リアルタイム見積（`DescribePrice`）＆マルチゾーン Spot 最安レーダー**：インスタンス作成前に割引後の実支払見込額を照会。直近1時間の `DescribeSpotPriceHistory` を横断取得し、Spot 再構築時は在庫あり最安ゾーンを自動優先。
-- **セキュリティグループ（SG）クイック許可・JIT 自動失効・自宅 DDNS 動的ホワイトリスト**：現在のクライアント IP をワンクリック許可、`1h / 3h / 24h` 後の自動取消（JIT）、自宅 DDNS の5分毎自動同期、`0.0.0.0/0` 高リスクポート警告に対応。
-- **ECS 高頻度運用ボックス＆Cloud Assistant 厳格ホワイトリスト（デフォルト無効）**：リネーム・POST 安全パスワード再設定・削除保護切替・従量自動解放時刻・期限付き一時スナップショット＆ロールバック・CPU アーキテクチャ適合 OS 再インストールをパネル内で完結。オプションの Cloud Assistant は**デフォルト無効**で、有効化後も内蔵3テンプレート（15秒プローブ導入/削除・読み取り専用診断）のみ許可し任意コマンド実行を完全遮断。
-- **軽量ホストテレメトリ＆運用効率化**：詳細ドロワーに CPU / メモリ / ディスク / 負荷を表示（ローカル15秒プローブ `/proc` 優先・CMS `DescribeMetricLast` 補完）；**月額予算リレーのドライラン試算**、**全アカウント一括権限診断**、**AliDNS + Cloudflare DoH 二重伝播検証**、**ドメイン＆解決 IP ワンクリックコピー（プライバシーマスク中は自動保護）**、**`.ecsbkp` 復元前プレビュー＆SHA-256 改ざん検証**、**日次課金急増アラート**、**アラート嵐の緊急優先マージ**、**EIP 交換後のポート疎通検証＆プローブオフライン監視・手動校正**を搭載。
-
-### 5. 統一ピクセル固定トップバー・12種類のテーマ・専用マスク模様・グローバルうまるアイコン
+### 7. 統一ピクセル固定トップバー・12種類のテーマ・専用マスク模様・グローバルうまるアイコン
 全12テーマは**統一ピクセル固定トップバー骨格**を共有し（全12テーマ × 6タブ間の切替でもロゴ・ナビゲーション・ツールボタンの **0px ずれ**を保証）、テーマごとに独自のカラー設計・カード質感・タイポグラフィ・GPU 合成アニメーションを提供しつつ、デフォルトの**クラシック暖色（うまる）**はそのまま保持。非クラシック11テーマには**テーマ別軽量 SVG プライバシーマスク**（計 `< 16 KB`）を備え、全テーマ共通のロゴ＆多解像度 `/favicon.ico`（`9.5 KB`）は標準で第1うまるアイコン（元气小埋）を採用。全12テーマから16種のうまるアバター・カスタム画像・ローカル GIF をグローバル切替可能です：
 
 | # | テーマ名 | スタイル ID | デザインコンセプト |
@@ -221,22 +248,20 @@ Alibaba Cloud 国際版の少額月額コスト管理（`< $0.50 USD` 目安ラ�
 
 | カテゴリ | 主な機能 |
 | :--- | :--- |
-| **3系統トラフィック & POSIX プローブ** | **CDT 公式請求** ＋ **CMS 混合窓（3600s + 60s）** ＋ **15秒純 POSIX プローブ + 6秒二重確認**（`#!/bin/sh`・Bash 不要、Debian/Ubuntu/Alpine/RHEL 対応；**中国本土 20 GB（CNY）**と**非中国本土 / 国際版 200 GB（USD）**の無料 CDT 枠を自動分離；`vnstat` 1分間隔＆UTC+8 自然月自動設定；独立 EIP `tx` 計測と共有帯域 `max(rx, tx)` 切替、月初補正、異常スパイク防御）。 |
-| **多段階遮断・自動帯域制限 & 節約停止** | **停止＋通知**、**無電源断ソフト遮断（EIP 解除 / 専用 SG 送信ブロック＋毎月1日自動復旧）**、**通知のみ**に加え、**オプトイン閾値前自動帯域制限**（既定オフ、既定 85% → 50 Mbps、共有帯域パッケージ＆固定帯域インスタンスは自動スキップ、翌月 1 日 UTC+8 自動復帰またはワンクリック手動復帰）に対応。全体・個別に `StopCharging` / `KeepCharging` 設定可。 |
-| **4ステップ無損失 EIP 交換** | 交換前に **12項目のクラウド属性**（`BGP`/`BGP_PRO`、課金方式、帯域、リソースグループ、削除保護、共有帯域パッケージ）を照合。新 EIP を元の共有帯域パッケージへ自動再加入＆全関連 DNS 更新；旧 IP を一時保持してワンクリック原状復帰も可能。 |
-| **シフト表 & 毎時トラフィック均等化** | **シフト（Shift）**：`00:00–24:00` 日次表、`1–31` 日月次表（日次時間帯と併用可）、固定時間切替、空き時間帯の全停止、起動停滞（3回/180秒）時の自動繰上げ。<br>**均等化（Balance）**：`1/3/6/12/24` 時間毎時判定、即時均等化、メンバー別待機ポリシー（`keep`/`stop`）。 |
-| **単機キープアライブ稼働窓** | インスタンスごとに日次時間帯（`24:00`・日付跨ぎ `20:00–06:00` 対応）と月次日付範囲（`1–31` 日）の積集合で稼働制御；時間外停止では誤報を出さず、編排グループ参加時は自動譲歩。 |
-| **ローカル注釈＆アカウント別分類** | **インスタンスのローカル別名**（クラウド書込権限不要・同期で消えない）、8色タグ・最大8カスタムタグ・運用メモ・**一括タグ/色付与**；全画面で**アカウント識別ピル**＆**アカウント別グループ表示**、**`ssh root@IP` ワンクリックコピー**、アカウント/DNS/編排メモ（マスク時非表示）に対応。 |
-| **複合条件ローテーション（OR / AND）** | **通信量 N GB / 連続稼働 N 日（日・時間換算、≤ 744h） / 月額予算**を自由に組合せ、**OR（いずれか達成で節約停止切替）**・**AND（全条件達成で切替）**を実行。全員到達時の安全停止/継続選択および第 5 ウィザードテンプレートに対応。 |
-| **予算リレー & 4ステップウィザード** | 複数アカウント `budget` モード（`relay` / `equalize`）＆4ステップウィザード、親アカウント請求重複除外、未計上見積もり、4桁 `RoundDownDiscount`、上限到達時アクション、残量＆残日数予測。 |
-| **ヘルスプローブ & 隠れ課金監査** | **TCP/HTTP/HTTPS プローブ**（SSRF 防止・応答時間記録・自動フェイルオーバー）および **隠れ課金一括スキャン＆安全クリーンアップ**。 |
-| **明示的マルチドメイン DNS & DoH 検証** | **Cloudflare / Alibaba Cloud DNS / Tencent DNSPod / Huawei Cloud DNS** 対応（読み取り専用疎通テスト付き）；複数レコードを単機/グループに紐付け、**ドメイン＆IP ワンクリックコピー**（マスク中自動保護）および **AliDNS + Cloudflare DoH 二重検証**に対応。停止や切替中も有効な IP を保持して空書きを防止。 |
-| **SG JIT / ECS 運用 / Cloud Assistant** | **セキュリティグループ**：クライアント IP 即時許可、`1–24h` JIT 自動取消、5分毎の自宅 DDNS 同期、`0.0.0.0/0` 警告。<br>**ECS 運用**：改名・POST パスワード再設定・削除保護・自動解放予約・期限付きスナップショット/復元・アーキテクチャ適合 OS 再インストール；**Cloud Assistant（デフォルト無効・3種内蔵テンプレート限定）**。 |
-| **クーポン・リアルタイム見積・ホスト監視** | **クーポン / リソースパック / 期限管理**＆`DescribeInstanceHistoryEvents` 事前警告；作成前 **`DescribePrice` リアルタイム見積**＆**Spot 価格レーダー**；軽量 **CPU/メモリ/ディスク監視**（ローカルプローブ優先・CMS 補完）、**日次課金急増警告**、**一括アカウント権限診断**。 |
-| **一括操作 & Spot 代替スペック復旧** | 複数選択での **起動 / 節約停止 / 再起動 / 一括帯域変更（`modify_bandwidth`） / 停止モード設定 / メンテ引継ぎ**、`SSH Config` / `CSV` 出力；Spot 再構築テンプレートは**代替スペック（`FallbackInstanceTypes`）＆Spot 価格レーダー連携の最安ゾーン自動フォールバック**に対応。 |
-| **Plan A 読み取り専用 GHCR 版検知** | ゼロ特権単一コンテナ設計（`docker.sock` 不要・オンライン自動更新器なし）；GHCR マニフェストを読み取り専用で確認し赤ドットから GHCR ページへ直行、**7 種の配備方式**（`docker_compose` / `deploy_script` / `docker_run` / `podman` / `kubernetes` / `systemd` / `source`）と永続ボリューム状態を自動判定し、無損失アップグレードコマンドを生成（`ECS_DISABLE_RELEASE_CHECK=1` で無効化可）。 |
-| **費用センター（BSS）& 予算保護** | 中国版（CNY）・国際版（USD）の残高・月額消費・割引/端数切捨て/未払内訳・7/14/30日明細・残高低下警告・日次課金急増警告・**予算リレードライラン試算**。 |
-| **おやすみ通知・Passkey・TG Bot・暗号化バックアップ** | **SMTP**、**双方向 Telegram Bot**（`/rotations`、`/billing`、インライン操作＆プローブ校正）、**独立 Bark**、**Webhook**、**アラート嵐の緊急優先集約**、**夜間おやすみ時間帯**；**複数デバイス Passkey**、権限分離 API Key、**Argon2id + SecretBox** バックアップ（`.ecsbkp` **復元前プレビュー＆SHA-256 検証付き**）。 |
+| **4段階リアルタイム為替＆通貨表示** | **CFETS → ECB → Frankfurter → ExchangeRate-API** 自動フォールバック、全画面 `USD`/`CNY` コード明示＆リアルタイム双方向換算、ワンクリック更新・手動レート固定。 |
+| **3系統トラフィック & 任意リセット日** | **CDT 公式請求** ＋ **CMS 混合窓（3600s + 60s）** ＋ **15秒純 POSIX プローブ + 6秒二重確認**；中国本土 20 GB（CNY）/ 非中国本土 200 GB（USD）自動分離、**カスタム通信量リセット日（1〜28日・UTC+8）**・共有帯域 `max(rx, tx)` 対応。 |
+| **CDT 自己診断・内訳 & 高課金罠監査** | `GetCdtServiceStatus` / `OpenCdtService` 開通診断＆ワンクリック有効化、`ListCdtInternetTraffic` リージョン・製品別 GiB 内訳、**未開通 CDT `PayByTraffic` ＆ `PayByBandwidth`（≥ 5 Mbps）高課金罠**の自動警告。 |
+| **SWAS 軽量応用サーバー統合管理** | インスタンス配下に SWAS サブビューを統合：マルチリージョン検出、月次通信量パック監視（`ListInstancesTrafficPackages`）＆**閾値自動停止ガード**（SWAS 存在時のみ10分巡回）、電源操作・ファイアウォール規則管理。 |
+| **多段階遮断・日次費用＆時間帯別帯域** | **停止＋通知**・**ソフト遮断**・**閾値前自動帯域制限（85% → 50 Mbps）**・**日次費用急増ガード（`notify_only` / `throttle_5m` / `stop_charging`）**・**時間帯別帯域スケジュール**（稼働中の緊急制限を絶対上書きしない安全仕様）。 |
+| **デュアルスタック IPv6 & DNS / DoH** | 主 ENI の **IPv6** 自動取得（`AdditionalAttributes.1=NETWORK_PRIMARY_ENI_IP`・マスク保護）；**Cloudflare / AliDNS / DNSPod / HuaweiDNS** すべてで **`A` / `AAAA` / `BOTH`** 同期＆**AliDNS + Cloudflare DoH（`A`/`AAAA`）検証**に対応。 |
+| **ECS ライフサイクル OpenAPI 運用** | **従量スペック変更（`ModifyInstanceSpec`）**・**ディスクオンライン/オフライン拡張（`ResizeDisk`）**・**SSH キーペア（`CreateKeyPair` 使い切り PEM / `ImportKeyPair` / `AttachKeyPair`）**・**カスタムイメージ＆別リージョン複製（`CreateImage` / `CopyImage`）**・改名・パスワード再設定・スナップショット・OS 再導入・Cloud Assistant（既定オフ）。 |
+| **RAM ポリシー生成器 & 180日 AK 監査** | **9モジュール対話型 RAM 最小権限 JSON 生成器**（親アカウント UID・リージョン指定による ARN 厳格化）および `ram:ListAccessKeys` 180日ローテーション監査。 |
+| **Spot・人気構成在庫/低価格能動レーダー** | `DescribeAvailableResource` ＋ `DescribeSpotPriceHistory` の永続購読を5分毎に自動評価し、在庫復活・目標価格到達を Telegram / Bark / SMTP / Webhook へ能動通知。 |
+| **4ステップ無損失 EIP 交換** | 交換前に **12項目のクラウド属性**（共有帯域パッケージ等）とインスタンス所有権を厳格照合；自動再加入＆全 DNS 更新、旧 IP 一時保持ロールバック対応。 |
+| **シフト・複合 OR/AND・予算リレー** | **Shift**（日次/月次表・空き停止）・**Balance**（毎時均等化）・**Composite**（通信量/稼働時間/月額予算の OR / AND）・**Budget**（リレー/均等化・`RoundDownDiscount`・4ステップ既存無影響ウィザード）・日付跨ぎ**単機キープアライブ**。 |
+| **ヘルスプローブ & 隠れ課金安全整理** | **TCP/HTTP/HTTPS プローブ**（SSRF 防御・自動フェイルオーバー）および遊休 EIP・未マウントディスク・孤立スナップショット・`KeepCharging` 停止・トラフィック罠の一括診断＆安全整理。 |
+| **一括導入・匿名診断 & Prometheus** | **複数アカウント CSV / JSON 一括インポート**、**厳格ホワイトリスト脱敏診断バンドル（`ecs-controller-diagnostics.json`）出力**、セッション / Bearer API Key（`widget`/`read`/`control`）認証＆ラベル匿名化 **Prometheus `/metrics`**。 |
+| **おやすみ通知・TG インライン操作・バックアップ** | **SMTP**・**双方向 Telegram Bot**（`/status`・`/fx` インラインキーボード、期限付き使い切りトークン二段階確認の停止/EIP 交換、`/rotations`・`/billing`・`/orphans`・`/probe`）・**Bark**・**Webhook**・**Passkey**・**Argon2id + SecretBox** 暗号化バックアップ（`.ecsbkp` プレビュー＆SHA-256 検証）。 |
 
 ---
 
@@ -297,10 +322,10 @@ cp .env.example .env
 ./deploy.sh --build
 ```
 
-### 無停止アップグレード・パスワード初期化・完全アンインストール（ボリューム削除）
+### 無停止アップグレード・パスワード初期化・Prometheus 取得・完全アンインストール
 
 ```bash
-# データ完全保持アップグレード（SQLite スキーマを自動マイグレーション）
+# データ完全保持アップグレード（SQLite スキーマを自動マイグレーション、SWAS・レーダー・編排も保持）
 docker compose pull && docker compose up -d
 
 # 管理者パスワードを忘れた場合のリセット（データは保持されます）
@@ -311,21 +336,27 @@ docker compose down -v
 # クローンディレクトリに旧 ./data/data.sqlite が残っている場合は再移行防止のため併せて削除：
 # rm -rf ./data/data.sqlite ./data/.secret_encryption.key
 
-# 死活・稼働準備チェック（Uptime Kuma 等の監視連携に対応）
+# 死活・稼働準備・Prometheus /metrics 取得確認（widget / read スコープの API Key を使用）
 curl -fsS http://127.0.0.1:43211/healthz
 curl -fsS http://127.0.0.1:43211/readyz
+curl -fsS -H "Authorization: Bearer <API_KEY>" http://127.0.0.1:43211/metrics
 ```
 
 ---
 
 ## Alibaba Cloud RAM 最小権限ポリシー
 
-ルートアカウントの AccessKey は絶対に使用せず、[Alibaba Cloud RAM コンソール](https://ram.console.aliyun.com/) で専用の RAM ユーザーを作成し、以下のカスタムポリシーを付与してください。
+ルートアカウントの AccessKey は絶対に使用せず、[Alibaba Cloud RAM コンソール](https://ram.console.aliyun.com/) で専用の RAM ユーザーを作成し、最小権限ポリシーを付与してください。
+
+> **✨ v4 内蔵・対話型 RAM 最小権限ポリシー生成器（推奨）**
+> JSON を手組みする必要はありません！ログイン後 **「アカウントと費用 / セキュリティ監査 → RAM ポリシー生成器」** を開き、必要なモジュール（`readonly`・`control`・`billing`・`eip`・`create_ops`・`sg`・`swas`・`alidns`・`ram_audit`）にチェックを入れるだけで最小権限 JSON を即時生成。任意の **親アカウント UID・リージョン指定** で `ecs`/`vpc`/`swas` のリソース範囲を `acs:<service>:<region>:<uid>:*` に絞り込め、内蔵の `ram:ListAccessKeys` による **180日 AK 経過日数監査**もワンクリックで実行できます。
+
+導入前に手動作成する場合は以下の静的テンプレートをご利用ください：
 
 ### プラン A：全機能対応カスタムポリシー JSON（推奨）
 
 <details open>
-<summary><b>クリックして開閉：プラン A JSON（監視・自動停止・予算リレー・隠れ課金整理・EIP 交換・Spot・BSS 対応）</b></summary>
+<summary><b>クリックして開閉：プラン A JSON（監視・CDT 開通診断・自動停止・予算リレー・隠れ課金整理・EIP 交換・Spot・BSS 対応）</b></summary>
 
 ```json
 {
@@ -388,7 +419,9 @@ curl -fsS http://127.0.0.1:43211/readyz
         "cms:DescribeMetricList",
         "cms:QueryMetricList",
         "cdt:ListCdtInternetTraffic",
-        "cdt:GetCdtService"
+        "cdt:GetCdtService",
+        "cdt:GetCdtServiceStatus",
+        "cdt:GetCdtCbServiceStatus"
       ],
       "Resource": "*"
     },
@@ -454,6 +487,7 @@ curl -fsS http://127.0.0.1:43211/readyz
         "cms:QueryMetricList",
         "cdt:ListCdtInternetTraffic",
         "cdt:GetCdtService",
+        "cdt:GetCdtServiceStatus",
         "bss:DescribeBillOverview",
         "bss:DescribeCashDetail",
         "bssapi:QueryAccountBalance",
@@ -476,17 +510,23 @@ curl -fsS http://127.0.0.1:43211/readyz
 </details>
 
 <details>
-<summary><b>v3 オプション拡張 RAM 権限（最小権限の原則に基づき3層から必要なもののみ追加）</b></summary>
+<summary><b>v3 &amp; v4 オプション拡張 RAM 権限（最小権限の原則に基づき必要な層のみ追加、または内蔵生成器を使用）</b></summary>
 <br />
 
-- **第1層 · 読み取り専用インサイト**（クーポン/リソースパック、リアルタイム見積、Spot 価格レーダー、システム保守イベント、CMS 最新メトリクス）：
+- **第1層 · 読み取り専用インサイト・レーダー＆AK 監査**（クーポン/リソースパック、リアルタイム見積、Spot・在庫レーダー、保守イベント、CMS 最新メトリクス、180日 AK 経過日数監査）：
   - `bssapi:QueryCashCoupons`、`bssopenapi:QueryCashCoupons`、`bssapi:QueryResourcePackageInstances`、`bssopenapi:QueryResourcePackageInstances`
-  - `ecs:DescribePrice`、`ecs:DescribeSpotPriceHistory`、`ecs:DescribeInstanceHistoryEvents`
-  - `cms:DescribeMetricLast`
-- **第2層 · セキュリティグループ JIT＆ECS 運用操作**（SG 取消・改名/パスワード/自動解放・一時スナップショット復元・OS 再インストールを使う場合のみ）：
-  - `ecs:RevokeSecurityGroup`、`ecs:ModifyInstanceAttribute`、`ecs:ModifyInstanceAutoReleaseTime`
-  - `ecs:CreateSnapshot`、`ecs:ResetDisk`、`ecs:ReplaceSystemDisk`
-- **第3層 · Cloud Assistant 独立 Opt-In 権限（高権限注意・デフォルト無効のため通常は付与不要）**：
+  - `ecs:DescribePrice`、`ecs:DescribeSpotPriceHistory`、`ecs:DescribeInstanceHistoryEvents`、`cms:DescribeMetricLast`
+  - `ram:ListAccessKeys`、`ram:GetUser`
+- **第2層 · セキュリティグループ JIT＆ECS ライフサイクル運用**（SG 取消、改名/パスワード/自動解放、スペック変更/ディスク拡張、SSH キーペア、カスタムイメージ/別リージョン複製、スナップショット復元/OS 再導入、CDT ワンクリック開通を使う場合のみ）：
+  - `ecs:DescribeSecurityGroups`、`ecs:RevokeSecurityGroup`、`ecs:ModifyInstanceAttribute`、`ecs:ModifyInstanceAutoReleaseTime`
+  - `ecs:ModifyInstanceSpec`、`ecs:ResizeDisk`、`ecs:CreateSnapshot`、`ecs:ResetDisk`、`ecs:ReplaceSystemDisk`
+  - `ecs:DescribeKeyPairs`、`ecs:CreateKeyPair`、`ecs:ImportKeyPair`、`ecs:AttachKeyPair`、`ecs:DetachKeyPair`
+  - `ecs:CreateImage`、`ecs:CopyImage`、`ecs:DeleteImage`、`cdt:OpenCdtService`
+- **第3層 · SWAS（軽量応用サーバー）モジュール**（SWAS インスタンス監視・流量パック自動停止・ファイアウォール規則を管理する場合のみ）：
+  - `swas-open:ListRegions`、`swas-open:ListInstances`、`swas-open:ListInstancesTrafficPackages`
+  - `swas-open:StartInstance`、`swas-open:StopInstance`、`swas-open:RebootInstance`
+  - `swas-open:ListFirewallRules`、`swas-open:CreateFirewallRule`、`swas-open:CreateFirewallRules`、`swas-open:DeleteFirewallRule`
+- **第4層 · Cloud Assistant 独立 Opt-In 権限（高権限注意・デフォルト無効のため通常は付与不要）**：
   - `ecs:DescribeCloudAssistantStatus`、`ecs:RunCommand`、`ecs:DescribeInvocationResults`
   - ⚠️ **セキュリティ注意**：`ecs:RunCommand` は高権限 API です。システム設定で Cloud Assistant を明示的に有効化する場合のみ付与してください（バックエンドは内蔵3テンプレートのみ許可し、任意のシェル実行は不可）。
 
@@ -496,11 +536,11 @@ curl -fsS http://127.0.0.1:43211/readyz
 
 ## ご利用と判読上の注意事項
 
-- **トラフィックプール独立保護ロジック（中国本土 20 GB vs 非中国本土 / 国際版 200 GB）**
-  - ダッシュボードの合計使用量は俯瞰表示用であり、各プールは独立して `当該プール有効使用量 >= プール上限 × 遮断率` で判定されます（例：非中国本土 `200 GB × 95% = 190 GB`、中国本土 `20 GB × 95% = 19 GB`）。`sts:GetCallerIdentity` による同一親アカウント指紋（ハッシュ化保存のみ）に基づき、**中国本土 20 GB 無料 CDT プール（CNY 課金・`$0.50` 端数切捨てなし）** と **非中国本土 / 国際版 200 GB 無料 CDT プール（USD 課金）** を自動分離します。同一親アカウント配下の複数 RAM キーは同じ共有プール名で合算できますが、別アカウント同士は絶対に統合しないでください。
+- **トラフィックプール独立保護ロジック（中国本土 20 GB vs 非中国本土 / 国際版 200 GB）＆カスタムリセット日**
+  - ダッシュボードの合計使用量は俯瞰表示用であり、各プールは独立して `当該プール有効使用量 >= プール上限 × 遮断率` で判定されます（例：非中国本土 `200 GB × 95% = 190 GB`、中国本土 `20 GB × 95% = 19 GB`）。`sts:GetCallerIdentity` による同一親アカウント指紋（ハッシュ化保存のみ）に基づき、**中国本土 20 GB 無料 CDT プール（CNY 課金・`$0.50` 端数切捨てなし）** と **非中国本土 / 国際版 200 GB 無料 CDT プール（USD 課金）** を自動分離します。既定は毎月1日（UTC+8）リセットですが、設定からカスタムリセット日（`1〜28` 日）も指定可能です。
   - **物理的ゼロ超過非保証の境界に関する免責**：有効使用量は `max(CDT 公式台帳, プール内重複除外 CMS 累計, オンライン 15 秒ローカルプローブ)` を採用し、閾値到達時は **6 秒間隔の二重確認** で一時スパイクを排除します。ただし Alibaba Cloud CDT にはネイティブの強制通信量上限がなくクラウド側計測にも遅延が存在するため、15 秒プローブや自動帯域制限を有効化しても**極端な高帯域バースト下での物理的ゼロ超過は保証できません**。`≤ 200 Mbps` 回線では `90%–95%`、`500–1000 Mbps` 高速回線では `85%–88%` ＋ **15 秒プローブ ＋ 閾値前自動帯域制限** の併用を推奨します。
-- **閾値到達前の自動帯域制限（オプトイン・既定オフ）**
-  - システム設定から任意で有効化できます（既定オフ、既定トリガー **85% → 50 Mbps へ一時制限**、遮断閾値未満である必要があります）。独立パブリック IP / 独立 EIP インスタンスのみ対象で、**共有帯域パッケージおよび固定帯域インスタンスは自動スキップ**されます。**翌月 1 日（UTC+8）の月次リセット時に元の帯域へ自動復帰**するほか、インスタンス詳細からいつでも**ワンクリック手動復帰**できます。
+- **閾値前自動帯域制限・日次費用ガード・時間帯別帯域の優先順位**
+  - **閾値到達前の自動帯域制限**は既定オフ（`85% → 50 Mbps`）、**日次費用急増ガード**は既定 `notify_only`（オプトインで `throttle_5m` → `5 Mbps` または `stop_charging`）です。緊急の通信量・日次費用帯域制限が発動中の場合、**時間帯別帯域スケジュールが帯域を引き上げて上書きすることはありません**。すべての帯域制限は共有帯域パッケージ・固定帯域インスタンスを自動スキップし、翌月リセットまたはワンクリック手動復帰で元帯域に戻ります。
 - **国際版 `$0.50 USD` 端数切捨て非保証に関する免責と予算リレー**
   - **重要な免責事項**：Alibaba Cloud の請求端数切捨て（`RoundDownDiscount`）はクラウド事業者の課金ルールにより動的に決定されます。**本コンソールはいかなるアカウントに対しても `$0.50 USD` やその他金額の端数切捨て適用を保証しません**。また**中国本土（CNY）アカウントには `$0.50` 端数切捨て制度はありません**。本機能の主目的は各アカウントの月額消費を設定上限内に抑えつつ複数アカウントを自動リレーすることにあります。`0.40–0.45 USD` 閾値、未計上分の保守的見積もり、`StopCharging` 節約停止、月末の隠れ課金ヘルスチェックとの併用を推奨します。
 - **15秒純 POSIX ローカルプローブと共有帯域計測モード**
@@ -508,10 +548,11 @@ curl -fsS http://127.0.0.1:43211/readyz
   - 独立 EIP は既定で **送信（`tx`）のみ**、共有帯域パッケージ参加インスタンスは **送受信最大値（`max(rx, tx)`）** へ切替可能で、月途中導入時のクラウド実績値による初期オフセット補正にも対応します。
 - **Plan A 読み取り専用 GHCR 版検知とセキュリティ境界**
   - 本コンソールは単一コンテナ・ゼロ特権を堅持し、**`docker.sock` のマウントやコンテナ内オンライン自動更新は一切行いません**。「設定 → バージョン情報」から GHCR のマニフェストを読み取り専用で確認し、新イメージがある場合は赤ドット通知＋パッケージページ直結リンクを表示、7 種の配備環境と永続ボリューム状態（一時ストレージ時は警告）を自動判定して無損失アップグレードコマンドを案内します。完全オフライン環境では `ECS_DISABLE_RELEASE_CHECK=1` で無効化できます。
-- **4ステップ無損失 EIP 交換とマルチドメイン DNS 保護**
-  - 従量課金（`PostPaid`）の独立 EIP のみワンクリック交換に対応します（固定パブリック IP や PrePaid EIP は安全にブロック）。交換時は **「旧 IP を保持」** を選び、疎通と DNS 反映を確認してから旧 EIP を解放してください（未紐付け EIP 保持中は少額の時間課金が発生するため確認後は速やかに解放してください）。
-- **ワンクリックマスクと暗号化バックアップ**
-  - 右上の「プライバシーマスク」は全 IP・キー先頭・インスタンス ID・ドメイン・アップグレードコマンド・備考をテーマ別 SVG モザイクで遮蔽します（共有時はブラウザの URL バーにもご留意ください）。
+- **4ステップ無損失 EIP 交換とマルチドメイン・デュアルスタック DNS 保護**
+  - 従量課金（`PostPaid`）の独立 EIP のみワンクリック交換に対応し（固定パブリック IP や PrePaid EIP は安全にブロック）、バックエンドでインスタンス所有権を厳格検証します。交換時は **「旧 IP を保持」** を選び、疎通と DNS（`A` / `AAAA` / `BOTH`）反映を確認してから旧 EIP を解放してください（未紐付け EIP 保持中は少額の時間課金が発生するため確認後は速やかに解放してください）。
+- **ワンクリックマスク・匿名診断・Prometheus 匿名化・暗号化バックアップ**
+  - 右上の「プライバシーマスク」は全 IPv4/IPv6・キー先頭・インスタンス ID・ドメイン・アップグレードコマンド・備考をテーマ別 SVG モザイクで遮蔽します（共有時はブラウザの URL バーにもご留意ください）。
+  - 出力される `ecs-controller-diagnostics.json` および Prometheus `/metrics` は**厳格なプライバシー脱敏とラベル匿名化**を徹底し、クラウド認証情報・IP・ドメイン・インスタンス ID を一切含みません。
   - 「設定 → 外観とバックアップ」から Argon2id + SecretBox 暗号化 `.ecsbkp` の出力（復元前プレビュー＆SHA-256 改ざん検証付き）および S3 / WebDAV 定期アップロードが可能で、別サーバーへの復元時は新インスタンスのマスターキーで全機密情報を自動再暗号化します。
 
 ---
@@ -537,14 +578,16 @@ curl -fsS http://127.0.0.1:43211/readyz
 
 ---
 
-## 開発と回帰テスト
+## 開発・セキュリティ強化と回帰テスト
+
+本プロジェクトは全層でセキュリティと安定性の回帰検証を強化しています — **孤立 EIP・ディスク削除前保護と EIP 交換所有権検証**、**ラウンドロビン DDNS の健全性フィルタ**、**日付跨ぎキープアライブ窓の境界修正**、**全操作の Dry-Run 防御**、**公衆 IPv4 SSRF 遮断**、**Telegram 期限付き使い切りトークン二段階確認**、**ホワイトリスト脱敏診断＆ラベル匿名化 Prometheus `/metrics`**、およびマルチビューポートのアクセシビリティ＆プライバシーマスク監査を実施済みです。
 
 ```bash
-# Go 静的解析および全8パッケージ競合検出テスト
+# Go 静的解析および全8パッケージ競合検出テスト（v4 OpenAPI・為替・ストレージ・ワーカー・API セキュリティ含む）
 go vet ./...
 go test -race -count=1 ./...
 
-# フロントエンドロジック・12テーマ契約・グローバルうまるロゴ・プライバシーマスク単体テスト（全129件）
+# フロントエンドロジック・為替/請求表示・12テーマ契約・グローバルうまるロゴ・プライバシーマスク単体テスト
 node --test tests/*.cjs
 
 # マルチビューポート ヘッドレス Chrome プライバシー＆レスポンシブ検証
@@ -555,16 +598,17 @@ node tests/browser/privacy.cjs
 
 ## ソースコード帰属とオープンソース謝辞
 
-本プロジェクトは以下の上流オープンソースプロジェクトのソースコード・設計およびサードパーティ製ライブラリを活用しています。すべての原作者とコミュニティ貢献者に深く感謝いたします：
+本プロジェクトは以下の上流オープンソースプロジェクトのソースコード・設計、公式 OpenAPI 仕様およびサードパーティ製ライブラリを活用しています。すべての原作者・メンテナー・コミュニティ貢献者に深く感謝いたします：
 
-### 1. 上流コアプロジェクト署名
+### 1. 上流コアプロジェクト署名および技術参照
 
-| リポジトリ | 原作者・貢献者 | ライセンス | ソース・機能の由来 |
+| リポジトリ / 公式仕様 | 原作者・貢献者 | ライセンス | ソース・参照の由来 |
 | :--- | :--- | :---: | :--- |
-| [`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor)（`main`） | **青柠**（NodeSeek `@qning` / [`@wang4386`](https://github.com/wang4386)）、[`@xiamiyu123`](https://github.com/xiamiyu123)、[`@260yinpan`](https://github.com/260yinpan)、[`@GGBondHere`](https://github.com/GGBondHere)、[`@imengying`](https://github.com/imengying)、[`@kfqkfy`](https://github.com/kfqkfy) | MIT | NodeSeek 初となる単一 Go + SQLite アリババクラウド CDT 監視＆ECS 自動制御基盤。共有プール重複除外、`KeepCharging`/`StopCharging`、CNY/USD 請求キャッシュ、API キー、WebDAV/S3 暗号化バックアップ、多チャネル通知の礎を構築 |
+| [`wang4386/CDT-Monitor`](https://github.com/wang4386/CDT-Monitor)（`main`） | **青柠**（NodeSeek `@qning` / [`@wang4386`](https://github.com/wang4386)）、[`@xiamiyu123`](https://github.com/xiamiyu123)、[`@260yinpan`](https://github.com/260yinpan)、[`@GGBondHere`](https://github.com/GGBondHere)、[`@imengying`](https://github.com/imengying)、[`@kfqkfy`](https://github.com/kfqkfy) | MIT | NodeSeek 初となる単一 Go + SQLite アリババクラウド CDT 監視＆ECS 自動制御基盤。共有プール重複除外、`KeepCharging`/`StopCharging`、CNY/USD 請求キャッシュ、API キー、WebDAV/S3 暗号化バックアップ、多チャネル通知の礎を構築；**v4 でも CDT トラフィック保護コンセプトおよび IPv6 ネットワークインターフェース検出の着想を参照** |
 | [`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller)（`main`） | [`@Kori1c`](https://github.com/Kori1c)、[`@xixi-zhao`](https://github.com/xixi-zhao) | MIT | `wang4386/CDT-Monitor` を基盤に CMS + CDT 二重検証、ECS 作成ウィザード＆管理 EIP 交換、Passkey ログイン、小数6桁請求精度整合、ログアニメーション、ワンクリック晶砂プライバシーマスクへ発展 |
 | [`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management)（`main`） | [`@BeacherZ`](https://github.com/BeacherZ)、[`@PyGuy2`](https://github.com/PyGuy2) | MIT | 4ステップ無損失 EIP 交換（共有帯域パッケージ再加入・旧 IP ロールバック）、シフト表（`0–24h` / `1–31` 日 / 空き停止 / 起動停滞繰上げ）、毎時トラフィック均等化、単機キープアライブ時間帯、明示的マルチドメイン DNS、`vnStat` 分単位プローブ補正、独立 Bark 通知 |
 | コミュニティ PR #2 テーマ貢献 | [`@AiLi1337`](https://github.com/AiLi1337) | MIT | 第 12 テーマ **Shadcn UI（Neutral Zinc）** の無彩色パレット、1px ボーダー仕様、二重リングフォーカス設計を提供 |
+| [Alibaba Cloud 公式 OpenAPI Explorer](https://next.api.aliyun.com/) & [`alibabacloud-go`](https://github.com/alibabacloud-go) SDK | Alibaba Cloud | Apache-2.0 | 中国版・国際版双方で検証済みの公式 API 仕様・パラメータ契約参照：`CDT 2021-08-13`、`SWAS-OPEN 2020-06-01`、`Ecs 2014-05-26`、`BssOpenApi 2017-12-14`、`Vpc 2016-04-28`、`Cms 2019-01-01`、`Ram 2015-05-01`、`Alidns 2015-01-09` |
 
 ### 2. 内蔵・利用サードパーティ製オープンソースライブラリ
 

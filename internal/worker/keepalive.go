@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/clawpai/CDT-ecs/internal/app"
@@ -22,7 +23,9 @@ func dnsVerifyPendingKey(accountID int64) string {
 func StopInstancePreferredPublic(ctx context.Context, st *store.Store, client cloud.Client, account *app.Account, globalShutdownMode string, forceStop bool) (string, error) {
 	actualMode, fellBack, err := cloud.StopWithPreferredMode(ctx, client, account.RegionID, account.InstanceID, account.PreferredStopMode, globalShutdownMode, forceStop)
 	if err == nil {
-		account.StoppedMode = actualMode
+		if !strings.EqualFold(account.InstanceChargeType, "PrePaid") || actualMode != "StopCharging" {
+			account.StoppedMode = actualMode
+		}
 		if fellBack && st != nil {
 			st.AddLog("warning", fmt.Sprintf("实例 %s 不支持节省停机 (StopCharging)，已自动回退为普通停机 (KeepCharging)", account.InstanceID))
 		}
@@ -33,7 +36,9 @@ func StopInstancePreferredPublic(ctx context.Context, st *store.Store, client cl
 func (w *Worker) stopInstancePreferred(ctx context.Context, client cloud.Client, account *app.Account, globalShutdownMode string, forceStop bool) (string, error) {
 	actualMode, fellBack, err := cloud.StopWithPreferredMode(ctx, client, account.RegionID, account.InstanceID, account.PreferredStopMode, globalShutdownMode, forceStop)
 	if err == nil {
-		account.StoppedMode = actualMode
+		if !strings.EqualFold(account.InstanceChargeType, "PrePaid") || actualMode != "StopCharging" {
+			account.StoppedMode = actualMode
+		}
 		if fellBack && w.Store != nil {
 			w.Store.AddLog("warning", fmt.Sprintf("实例 %s 不支持节省停机 (StopCharging)，已自动回退为普通停机 (KeepCharging)", account.InstanceID))
 		}

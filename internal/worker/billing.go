@@ -162,9 +162,8 @@ func (w *Worker) refreshBillingAccounts(ctx context.Context, accounts []app.Acco
 				// the rotation engine perform graceful DNS + standby handoff rather than
 				// yanking the serving instance offline mid-flight.
 				if rgMeta, inBudgetRot := budgetGroupAccounts[account.ID]; inBudgetRot && rgMeta.Limit > 0 {
-					usdRate := numberValue(w.Store.GetSetting("usd_rate", "6.7088"))
-					convertedLimit := ConvertCurrency(rgMeta.Limit, rgMeta.Currency, snap.costCurrency, usdRate)
-					if convertedLimit <= group.MonthlyBudgetLimit && snap.monthlyCost < group.MonthlyBudgetLimit*1.15 {
+					usdRate := numberValue(w.Store.GetSetting("usd_rate", fmt.Sprintf("%.4f", app.DefaultUSDRate)))
+					if convertedLimit, ok := ConvertCurrencyStrict(rgMeta.Limit, rgMeta.Currency, snap.costCurrency, usdRate); ok && convertedLimit <= group.MonthlyBudgetLimit && snap.monthlyCost < group.MonthlyBudgetLimit*1.15 {
 						continue
 					}
 				}

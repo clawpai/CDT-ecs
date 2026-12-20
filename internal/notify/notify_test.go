@@ -3,9 +3,11 @@ package notify
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/smtp"
 	"net/url"
 	"strings"
 	"sync"
@@ -321,5 +323,107 @@ func TestSMTPStartTLSDowngradeRejection(t *testing.T) {
 	mu.Unlock()
 	if strings.Contains(strings.ToUpper(joined), "AUTH") || strings.Contains(joined, "smtp-super-secret-pw") {
 		t.Fatalf("SMTP client sent credentials over plaintext after STARTTLS strip: %s", joined)
+	}
+}
+
+func TestSMTPAuthLoginFallbackWhenPlainNotAdvertised(t *testing.T) {
+	app.SetAllowLoopbackForTest(true)
+	t.Cleanup(func() { app.SetAllowLoopbackForTest(false) })
+
+	// Direct unit tests for smtpLoginAuth guards.
+	a := &smtpLoginAuth{username: "u@example.com", password: "pw", host: "smtp.example.com", allowUnencrypted: false}
+	if _, _, err := a.Start(&smtp.ServerInfo{Name: "other.example.com", TLS: true}); err == nil {
+		t.Fatal("expected smtpLoginAuth to reject wrong host")
+	}
+	if _, _, err := a.Start(&smtp.ServerInfo{Name: "smtp.example.com", TLS: false}); err == nil {
+		t.Fatal("expected smtpLoginAuth to reject unencrypted connection when allowUnencrypted=false")
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var mu sync.Mutex
+	var gotAuthCmd, gotUser, gotPass string
+	var gotData bool
+
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = conn.Write([]byte("220 smtp.login.test ESMTP ready\r\n"))
+		scanner := bufio.NewScanner(conn)
+		authStage := 0
+		inData := false
+		for scanner.Scan() {
+			line := scanner.Text()
+			if inData {
+				if line == "." {
+					inData = false
+					mu.Lock()
+					gotData = true
+					mu.Unlock()
+					_, _ = conn.Write([]byte("250 Queued\r\n"))
+				}
+				continue
+			}
+			if authStage == 1 {
+				b, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(line))
+				mu.Lock()
+				gotUser = string(b)
+				mu.Unlock()
+				authStage = 2
+				_, _ = conn.Write([]byte("334 " + base64.StdEncoding.EncodeToString([]byte("Password:")) + "\r\n"))
+				continue
+			}
+			if authStage == 2 {
+				b, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(line))
+				mu.Lock()
+				gotPass = string(b)
+				mu.Unlock()
+				authStage = 0
+				_, _ = conn.Write([]byte("235 Authentication successful\r\n"))
+				continue
+			}
+			upper := strings.ToUpper(line)
+			switch {
+			case strings.HasPrefix(upper, "EHLO"):
+				// Advertise ONLY LOGIN (without PLAIN) to exercise AUTH LOGIN fallback.
+				_, _ = conn.Write([]byte("250-smtp.login.test\r\n250 AUTH LOGIN\r\n"))
+			case strings.HasPrefix(upper, "AUTH "):
+				mu.Lock()
+				gotAuthCmd = line
+				mu.Unlock()
+				authStage = 1
+				_, _ = conn.Write([]byte("334 " + base64.StdEncoding.EncodeToString([]byte("Username:")) + "\r\n"))
+			case strings.HasPrefix(upper, "MAIL FROM:") || strings.HasPrefix(upper, "RCPT TO:"):
+				_, _ = conn.Write([]byte("250 OK\r\n"))
+			case upper == "DATA":
+				inData = true
+				_, _ = conn.Write([]byte("354 End data with <CR><LF>.<CR><LF>\r\n"))
+			case strings.HasPrefix(upper, "QUIT"):
+				_, _ = conn.Write([]byte("221 Bye\r\n"))
+				return
+			default:
+				_, _ = conn.Write([]byte("250 OK\r\n"))
+			}
+		}
+	}()
+
+	port := ln.Addr().(*net.TCPAddr).Port
+	if err := Email(context.Background(), "127.0.0.1", port, "login-user@example.com", "login-pass-99", "login-user@example.com", "dest@example.com", "Hello", "Test body", "none"); err != nil {
+		t.Fatalf("Email with AUTH LOGIN server failed: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !strings.EqualFold(strings.TrimSpace(gotAuthCmd), "AUTH LOGIN") {
+		t.Fatalf("expected AUTH LOGIN command, got %q", gotAuthCmd)
+	}
+	if gotUser != "login-user@example.com" || gotPass != "login-pass-99" || !gotData {
+		t.Fatalf("AUTH LOGIN exchange mismatch: user=%q pass=%q data=%v", gotUser, gotPass, gotData)
 	}
 }

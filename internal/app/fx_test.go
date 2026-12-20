@@ -303,3 +303,82 @@ func TestFetchLiveUSDToCNYValidationRejectionsAndHolidayWindow(t *testing.T) {
 		t.Fatalf("unexpected holiday quote: %+v", q)
 	}
 }
+
+func TestAutoRateEffectiveValidUSDRateAndTimeoutBudget(t *testing.T) {
+	if fxHTTPTimeout != 5*time.Second {
+		t.Fatalf("fxHTTPTimeout = %v, want 5s so 4 sequential tiers fit inside 22s parent timeout", fxHTTPTimeout)
+	}
+
+	// ValidUSDRate must match validateFXQuote strictly: (1, 20).
+	for _, bad := range []float64{-1, 0, 1.0, 20.0, 25.5, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if ValidUSDRate(bad) {
+			t.Fatalf("ValidUSDRate(%v) = true, want false", bad)
+		}
+	}
+	for _, good := range []float64{1.0001, DefaultUSDRate, 7.25, 19.9999} {
+		if !ValidUSDRate(good) {
+			t.Fatalf("ValidUSDRate(%v) = false, want true", good)
+		}
+	}
+
+	if AutoRateEffective(nil) {
+		t.Fatal("AutoRateEffective(nil) = true, want false")
+	}
+
+	makeGet := func(m map[string]string) func(string, string) string {
+		return func(k, fallback string) string {
+			if v, ok := m[k]; ok {
+				return v
+			}
+			return fallback
+		}
+	}
+
+	cases := []struct {
+		name string
+		vals map[string]string
+		want bool
+	}{
+		{name: "empty_db_enabled", vals: map[string]string{}, want: true},
+		{name: "auto_1_enabled", vals: map[string]string{"auto_rate": "1"}, want: true},
+		{name: "manual_lock_wins_when_auto_unset", vals: map[string]string{"fx_manual": "1"}, want: false},
+		{name: "manual_lock_wins_even_if_auto_1", vals: map[string]string{"fx_manual": "1", "auto_rate": "1"}, want: false},
+		{
+			name: "untouched_legacy_db_upgrades",
+			vals: map[string]string{
+				"auto_rate": "0",
+				"usd_rate":  "6.7088",
+				"fx_date":   DefaultFXDate,
+				"fx_source": DefaultFXSource,
+			},
+			want: true,
+		},
+		{
+			name: "legacy_db_with_custom_rate_stays_manual",
+			vals: map[string]string{
+				"auto_rate": "0",
+				"usd_rate":  "7.1000",
+				"fx_date":   DefaultFXDate,
+				"fx_source": DefaultFXSource,
+			},
+			want: false,
+		},
+		{
+			name: "legacy_db_with_manual_source_stays_manual",
+			vals: map[string]string{
+				"auto_rate": "0",
+				"fx_source": "手动",
+			},
+			want: false,
+		},
+		{name: "unknown_auto_rate_value", vals: map[string]string{"auto_rate": "invalid"}, want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AutoRateEffective(makeGet(tc.vals)); got != tc.want {
+				t.Fatalf("AutoRateEffective(%v) = %v, want %v", tc.vals, got, tc.want)
+			}
+		})
+	}
+}

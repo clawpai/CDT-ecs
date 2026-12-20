@@ -44,12 +44,32 @@ func NormalizeDNSRecordName(raw, rootDomain string) (string, error) {
 	return rec, nil
 }
 
+// NormalizeDNSRecordType canonicalizes a DNS record type to "A", "AAAA", or "BOTH".
+func NormalizeDNSRecordType(raw string) (string, error) {
+	switch strings.ToUpper(strings.TrimSpace(raw)) {
+	case "", "A":
+		return "A", nil
+	case "AAAA":
+		return "AAAA", nil
+	case "BOTH":
+		return "BOTH", nil
+	default:
+		return "", fmt.Errorf("无效的解析记录类型: %s（仅支持 A、AAAA 或 BOTH）", strings.TrimSpace(raw))
+	}
+}
+
 func (s *Store) SaveDNSRecord(rec app.DNSRecord) (*app.DNSRecord, error) {
 	normalized, err := NormalizeDNSRecordName(rec.Record, s.GetSetting("ddns_domain", ""))
 	if err != nil {
 		return nil, err
 	}
 	rec.Record = normalized
+	recordType, err := NormalizeDNSRecordType(rec.RecordType)
+	if err != nil {
+		return nil, err
+	}
+	rec.RecordType = recordType
+	rec.LastIPv6 = strings.TrimSpace(rec.LastIPv6)
 	rec.Note = app.TruncateRunes(rec.Note, 120)
 	rec.TargetKind = strings.TrimSpace(rec.TargetKind)
 	switch rec.TargetKind {
@@ -86,16 +106,16 @@ func (s *Store) SaveDNSRecord(rec app.DNSRecord) (*app.DNSRecord, error) {
 	}
 	now := time.Now().Unix()
 	if rec.ID > 0 {
-		_, err = s.DB.Exec(`UPDATE dns_records SET record=?,target_kind=?,target_id=?,note=?,proxied=?,ttl=?,updated_at=? WHERE id=?`,
-			rec.Record, rec.TargetKind, rec.TargetID, rec.Note, boolInt(rec.Proxied), rec.TTL, now, rec.ID)
+		_, err = s.DB.Exec(`UPDATE dns_records SET record=?,target_kind=?,target_id=?,note=?,proxied=?,ttl=?,record_type=?,updated_at=? WHERE id=?`,
+			rec.Record, rec.TargetKind, rec.TargetID, rec.Note, boolInt(rec.Proxied), rec.TTL, rec.RecordType, now, rec.ID)
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		var maxSort int
 		_ = s.DB.QueryRow(`SELECT COALESCE(MAX(sort_order),0) FROM dns_records`).Scan(&maxSort)
-		res, insErr := s.DB.Exec(`INSERT INTO dns_records(record,target_kind,target_id,note,proxied,ttl,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-			rec.Record, rec.TargetKind, rec.TargetID, rec.Note, boolInt(rec.Proxied), rec.TTL, maxSort+1, now, now)
+		res, insErr := s.DB.Exec(`INSERT INTO dns_records(record,target_kind,target_id,note,proxied,ttl,record_type,last_ipv6,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			rec.Record, rec.TargetKind, rec.TargetID, rec.Note, boolInt(rec.Proxied), rec.TTL, rec.RecordType, rec.LastIPv6, maxSort+1, now, now)
 		if insErr != nil {
 			return nil, insErr
 		}
@@ -133,7 +153,7 @@ func (s *Store) GetDNSRecord(id int64) (*app.DNSRecord, error) {
 }
 
 func (s *Store) ListDNSRecords() ([]app.DNSRecord, error) {
-	rows, err := s.DB.Query(`SELECT id,record,COALESCE(target_kind,''),COALESCE(target_id,0),COALESCE(note,''),COALESCE(proxied,0),COALESCE(ttl,120),COALESCE(last_ip,''),COALESCE(last_status,''),COALESCE(last_error,''),COALESCE(last_at,0),COALESCE(sort_order,0),COALESCE(created_at,0),COALESCE(updated_at,0) FROM dns_records ORDER BY CASE WHEN COALESCE(sort_order,0)>0 THEN 0 ELSE 1 END,COALESCE(sort_order,0),id`)
+	rows, err := s.DB.Query(`SELECT id,record,COALESCE(target_kind,''),COALESCE(target_id,0),COALESCE(note,''),COALESCE(proxied,0),COALESCE(ttl,120),COALESCE(record_type,'A'),COALESCE(last_ip,''),COALESCE(last_ipv6,''),COALESCE(last_status,''),COALESCE(last_error,''),COALESCE(last_at,0),COALESCE(sort_order,0),COALESCE(created_at,0),COALESCE(updated_at,0) FROM dns_records ORDER BY CASE WHEN COALESCE(sort_order,0)>0 THEN 0 ELSE 1 END,COALESCE(sort_order,0),id`)
 	if err != nil {
 		return nil, err
 	}
@@ -142,10 +162,13 @@ func (s *Store) ListDNSRecords() ([]app.DNSRecord, error) {
 	for rows.Next() {
 		var r app.DNSRecord
 		var proxied int
-		if err := rows.Scan(&r.ID, &r.Record, &r.TargetKind, &r.TargetID, &r.Note, &proxied, &r.TTL, &r.LastIP, &r.LastStatus, &r.LastError, &r.LastAt, &r.SortOrder, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.Record, &r.TargetKind, &r.TargetID, &r.Note, &proxied, &r.TTL, &r.RecordType, &r.LastIP, &r.LastIPv6, &r.LastStatus, &r.LastError, &r.LastAt, &r.SortOrder, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		r.Proxied = proxied != 0
+		if strings.TrimSpace(r.RecordType) == "" {
+			r.RecordType = "A"
+		}
 		out = append(out, r)
 	}
 	if err := rows.Err(); err != nil {
@@ -220,12 +243,21 @@ func (s *Store) ReorderDNSRecords(orderedIDs []int64) error {
 }
 
 func (s *Store) UpdateDNSRecordSync(id int64, lastIP, status, errMsg string, at int64, touchTime bool) error {
+	return s.UpdateDNSRecordSyncDual(id, lastIP, "", status, errMsg, at, touchTime)
+}
+
+func (s *Store) UpdateDNSRecordSyncDual(id int64, lastIP, lastIPv6, status, errMsg string, at int64, touchTime bool) error {
 	if touchTime {
-		_, err := s.DB.Exec(`UPDATE dns_records SET last_ip=CASE WHEN ?<>'' THEN ? ELSE last_ip END,last_status=?,last_error=?,last_at=?,updated_at=? WHERE id=?`,
-			lastIP, lastIP, status, errMsg, at, at, id)
+		_, err := s.DB.Exec(`UPDATE dns_records SET last_ip=CASE WHEN ?<>'' THEN ? ELSE last_ip END,last_ipv6=CASE WHEN ?<>'' THEN ? ELSE last_ipv6 END,last_status=?,last_error=?,last_at=?,updated_at=? WHERE id=?`,
+			lastIP, lastIP, lastIPv6, lastIPv6, status, errMsg, at, at, id)
 		return err
 	}
-	_, err := s.DB.Exec(`UPDATE dns_records SET last_ip=CASE WHEN ?<>'' THEN ? ELSE last_ip END,last_status=?,last_error=?,last_at=CASE WHEN last_at=0 THEN ? ELSE last_at END WHERE id=?`,
-		lastIP, lastIP, status, errMsg, at, id)
+	_, err := s.DB.Exec(`UPDATE dns_records SET last_ip=CASE WHEN ?<>'' THEN ? ELSE last_ip END,last_ipv6=CASE WHEN ?<>'' THEN ? ELSE last_ipv6 END,last_status=?,last_error=?,last_at=CASE WHEN last_at=0 THEN ? ELSE last_at END WHERE id=?`,
+		lastIP, lastIP, lastIPv6, lastIPv6, status, errMsg, at, id)
+	return err
+}
+
+func (s *Store) UpdateDNSRecordLastIPv6(id int64, lastIPv6 string) error {
+	_, err := s.DB.Exec(`UPDATE dns_records SET last_ipv6=?,updated_at=? WHERE id=?`, strings.TrimSpace(lastIPv6), time.Now().Unix(), id)
 	return err
 }

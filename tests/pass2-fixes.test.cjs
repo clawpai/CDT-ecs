@@ -239,9 +239,9 @@ test('Currency clarity, live FX refresh, RMB/USD conversion helpers & responsive
   const fxMatch = appJs.match(/const refreshFxRateNow = async[\s\S]*?^\s{6}\};/m);
   assert.ok(fxMatch, 'refreshFxRateNow must exist');
   assert.ok(fxMatch[0].includes("API.postJSON('refresh_fx_rate', {})"), 'refreshFxRateNow must call refresh_fx_rate');
-  assert.ok(fxMatch[0].includes('extra.insights.rate = nextRate'), 'refreshFxRateNow must update extra.insights.rate');
-  assert.ok(fxMatch[0].includes('extra.preferences.value.usd_rate = String(nextRate.usd)'), 'refreshFxRateNow must sync preferences.usd_rate');
-  assert.ok(fxMatch[0].includes('acc.rate = { ...nextRate }'), 'refreshFxRateNow must update config.Accounts rate copies');
+  assert.ok(fxMatch[0].includes('nextRate.usd.toFixed(4)'), 'refreshFxRateNow must format usd_rate to 4 decimals');
+  assert.ok(fxMatch[0].includes('extra.syncRate(syncedRate)'), 'refreshFxRateNow must update insights via extra.syncRate');
+  assert.ok(fxMatch[0].includes('acc.rate = { ...syncedRate }'), 'refreshFxRateNow must update config.Accounts rate copies');
 
   // 4. insights.js initializes auto_rate default '1' cleanly and preserves backend override
   assert.ok(insightsJs.includes("const preferences=ref({auto_rate:'1'})"), 'insights.js must initialize default auto_rate cleanly');

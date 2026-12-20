@@ -82,15 +82,23 @@ func (w *Worker) recheckHighSample(ctx context.Context, now time.Time, e thresho
 		return
 	}
 	c := w.clientForAccount(*a)
-	m, ok := c.(measuredMonth)
-	if !ok {
+	mByRegion, hasRegion := c.(measuredMonthByRegion)
+	mDefault, hasDefault := c.(measuredMonth)
+	if !hasRegion && !hasDefault {
 		return
 	}
 	read, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	bj := app.BillingNow(now)
-	start := time.Date(bj.Year(), bj.Month(), 1, 0, 0, 0, 0, bj.Location()).UnixMilli()
-	raw, at, points, err := m.CurrentMonthTraffic(read, a.InstanceID, a.PublicIP, start, now.UnixMilli())
+	cycleStart, _ := accountTrafficCycle(now, a.TrafficResetDay)
+	start := cycleStart.UnixMilli()
+	var raw float64
+	var at int64
+	var points int
+	if hasRegion {
+		raw, at, points, err = mByRegion.CurrentMonthTrafficForRegion(read, a.RegionID, a.InstanceID, a.PublicIP, start, now.UnixMilli())
+	} else {
+		raw, at, points, err = mDefault.CurrentMonthTraffic(read, a.InstanceID, a.PublicIP, start, now.UnixMilli())
+	}
 	gb := raw / (1 << 30)
 	if err != nil || points <= 0 || at/1000 <= e.SampleAt || at > now.UnixMilli() || !validTraffic(gb) || gb < e.Line {
 		return

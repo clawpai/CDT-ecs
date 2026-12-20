@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -28,6 +28,7 @@ type DoHResolverReport struct {
 
 type DoHVerifyResult struct {
 	Record      string              `json:"record"`
+	RecordType  string              `json:"recordType,omitempty"`
 	ExpectedIPs []string            `json:"expectedIps"`
 	Proxied     bool                `json:"proxied"`
 	Propagated  bool                `json:"propagated"`
@@ -41,30 +42,126 @@ type dohEndpoint struct {
 	URL  string
 }
 
-var defaultDoHEndpoints = []dohEndpoint{
-	{Name: "AliDNS (223.5.5.5)", URL: "https://dns.alidns.com/resolve"},
-	{Name: "Cloudflare (1.1.1.1)", URL: "https://cloudflare-dns.com/dns-query"},
+var (
+	dohConfigMu         sync.RWMutex
+	defaultDoHEndpoints = []dohEndpoint{
+		{Name: "AliDNS (223.5.5.5)", URL: "https://dns.alidns.com/resolve"},
+		{Name: "Cloudflare (1.1.1.1)", URL: "https://cloudflare-dns.com/dns-query"},
+		{Name: "Google (8.8.8.8)", URL: "https://dns.google/resolve"},
+	}
+	defaultDoHHTTPClient *http.Client
+)
+
+func getDefaultDoHConfig() (*http.Client, []dohEndpoint) {
+	dohConfigMu.RLock()
+	defer dohConfigMu.RUnlock()
+	eps := make([]dohEndpoint, len(defaultDoHEndpoints))
+	copy(eps, defaultDoHEndpoints)
+	return defaultDoHHTTPClient, eps
 }
 
-// VerifyDNSOverDoH queries trusted public HTTPS DoH resolvers (AliDNS + Cloudflare)
+// VerifyDNSOverDoH queries trusted public HTTPS DoH resolvers (AliDNS + Cloudflare + Google)
 // to verify whether the live public A records match expectedIPs.
 func VerifyDNSOverDoH(ctx context.Context, record string, expectedIPs []string, proxied bool) (*DoHVerifyResult, error) {
-	return verifyDNSOverDoHWithEndpoints(ctx, nil, defaultDoHEndpoints, record, expectedIPs, proxied)
+	return VerifyDNSOverDoHWithType(ctx, record, "A", expectedIPs, proxied)
+}
+
+// VerifyDNSOverDoHWithType queries trusted public HTTPS DoH resolvers (AliDNS + Cloudflare + Google)
+// to verify whether live public A or AAAA records match expectedIPs.
+func VerifyDNSOverDoHWithType(ctx context.Context, record, recordType string, expectedIPs []string, proxied bool) (*DoHVerifyResult, error) {
+	cli, eps := getDefaultDoHConfig()
+	return verifyDNSOverDoHWithEndpointsAndType(ctx, cli, eps, record, recordType, expectedIPs, proxied)
+}
+
+// VerifyDNSPropagation queries public DoH resolvers for A record propagation.
+func VerifyDNSPropagation(ctx context.Context, fqdn string, expectedIPs []string) *DoHVerifyResult {
+	return VerifyDNSPropagationWithType(ctx, fqdn, "A", expectedIPs)
+}
+
+// VerifyDNSPropagationWithType queries public DoH resolvers for A or AAAA record propagation
+// and compares answers using canonical IP formatting (net/netip.ParseAddr).
+func VerifyDNSPropagationWithType(ctx context.Context, fqdn, recordType string, expectedIPs []string) *DoHVerifyResult {
+	res, err := VerifyDNSOverDoHWithType(ctx, fqdn, recordType, expectedIPs, false)
+	if err != nil {
+		rt := strings.ToUpper(strings.TrimSpace(recordType))
+		if rt == "" {
+			rt = "A"
+		}
+		return &DoHVerifyResult{
+			Record:      strings.TrimSuffix(strings.ToLower(strings.TrimSpace(fqdn)), "."),
+			RecordType:  rt,
+			ExpectedIPs: []string{},
+			Propagated:  false,
+			Summary:     err.Error(),
+			CheckedAt:   time.Now().Unix(),
+			Resolvers:   []DoHResolverReport{},
+		}
+	}
+	return res
+}
+
+func normalizeDoHRecordType(recordType string) (string, int, error) {
+	rt := strings.ToUpper(strings.TrimSpace(recordType))
+	switch rt {
+	case "", "A":
+		return "A", 1, nil
+	case "AAAA":
+		return "AAAA", 28, nil
+	default:
+		return "", 0, fmt.Errorf("不支持的 DoH 记录类型 %q（仅支持 A 或 AAAA）", recordType)
+	}
+}
+
+func parseCanonicalDoHIP(recordType, raw string) (string, bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil || addr.Zone() != "" {
+		return "", false
+	}
+	switch recordType {
+	case "A":
+		if !addr.Is4() {
+			return "", false
+		}
+		return addr.String(), true
+	case "AAAA":
+		if !addr.Is6() || addr.Is4In6() {
+			return "", false
+		}
+		return addr.String(), true
+	default:
+		return "", false
+	}
 }
 
 func verifyDNSOverDoHWithEndpoints(ctx context.Context, httpClient *http.Client, endpoints []dohEndpoint, record string, expectedIPs []string, proxied bool) (*DoHVerifyResult, error) {
+	return verifyDNSOverDoHWithEndpointsAndType(ctx, httpClient, endpoints, record, "A", expectedIPs, proxied)
+}
+
+func verifyDNSOverDoHWithEndpointsAndType(ctx context.Context, httpClient *http.Client, endpoints []dohEndpoint, record, recordType string, expectedIPs []string, proxied bool) (*DoHVerifyResult, error) {
 	fqdn := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(record)), ".")
 	if fqdn == "" || !strings.Contains(fqdn, ".") || strings.ContainsAny(fqdn, " /\\@:?#") {
 		return nil, fmt.Errorf("无效的域名 %q", record)
 	}
+	normType, wantDNSType, err := normalizeDoHRecordType(recordType)
+	if err != nil {
+		return nil, err
+	}
 	want := make([]string, 0, len(expectedIPs))
+	hasExpected := false
+	invalidExpected := false
 	for _, raw := range expectedIPs {
-		ip := net.ParseIP(strings.TrimSpace(raw))
-		if ip != nil && ip.To4() != nil {
-			s := ip.To4().String()
-			if !slices.Contains(want, s) {
-				want = append(want, s)
-			}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		hasExpected = true
+		canon, ok := parseCanonicalDoHIP(normType, trimmed)
+		if !ok {
+			invalidExpected = true
+			continue
+		}
+		if !slices.Contains(want, canon) {
+			want = append(want, canon)
 		}
 	}
 	slices.Sort(want)
@@ -80,7 +177,7 @@ func verifyDNSOverDoHWithEndpoints(ctx context.Context, httpClient *http.Client,
 		wg.Add(1)
 		go func(idx int, target dohEndpoint) {
 			defer wg.Done()
-			reports[idx] = querySingleDoH(ctx, cli, target, fqdn, want, proxied)
+			reports[idx] = querySingleDoH(ctx, cli, target, fqdn, normType, wantDNSType, want, hasExpected, invalidExpected, proxied)
 		}(i, ep)
 	}
 	wg.Wait()
@@ -94,7 +191,7 @@ func verifyDNSOverDoHWithEndpoints(ctx context.Context, httpClient *http.Client,
 			matchedCount++
 		}
 	}
-	propagated := matchedCount > 0 && (matchedCount == successCount || (successCount == 0 && false))
+	propagated := matchedCount > 0 && matchedCount == successCount
 	summary := ""
 	switch {
 	case successCount == 0:
@@ -110,6 +207,7 @@ func verifyDNSOverDoHWithEndpoints(ctx context.Context, httpClient *http.Client,
 	}
 	return &DoHVerifyResult{
 		Record:      fqdn,
+		RecordType:  normType,
 		ExpectedIPs: want,
 		Proxied:     proxied,
 		Propagated:  propagated,
@@ -119,7 +217,7 @@ func verifyDNSOverDoHWithEndpoints(ctx context.Context, httpClient *http.Client,
 	}, nil
 }
 
-func querySingleDoH(ctx context.Context, cli *http.Client, ep dohEndpoint, fqdn string, want []string, proxied bool) DoHResolverReport {
+func querySingleDoH(ctx context.Context, cli *http.Client, ep dohEndpoint, fqdn, recordType string, wantDNSType int, want []string, hasExpected, invalidExpected, proxied bool) DoHResolverReport {
 	rep := DoHResolverReport{Name: ep.Name, ResolvedIPs: []string{}}
 	start := time.Now()
 	qCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -132,7 +230,7 @@ func querySingleDoH(ctx context.Context, cli *http.Client, ep dohEndpoint, fqdn 
 	}
 	q := u.Query()
 	q.Set("name", fqdn)
-	q.Set("type", "A")
+	q.Set("type", recordType)
 	u.RawQuery = q.Encode()
 
 	req, err := http.NewRequestWithContext(qCtx, http.MethodGet, u.String(), nil)
@@ -148,7 +246,7 @@ func querySingleDoH(ctx context.Context, cli *http.Client, ep dohEndpoint, fqdn 
 		return rep
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		rep.Error = fmt.Sprintf("HTTP %d", resp.StatusCode)
 		return rep
 	}
@@ -172,13 +270,12 @@ func querySingleDoH(ctx context.Context, cli *http.Client, ep dohEndpoint, fqdn 
 	rep.Status = payload.Status
 	minTTL := 0
 	for _, ans := range payload.Answer {
-		if ans.Type != 1 { // A record only
+		if ans.Type != wantDNSType {
 			continue
 		}
-		if ip := net.ParseIP(strings.TrimSpace(ans.Data)); ip != nil && ip.To4() != nil {
-			s := ip.To4().String()
-			if !slices.Contains(rep.ResolvedIPs, s) {
-				rep.ResolvedIPs = append(rep.ResolvedIPs, s)
+		if canon, ok := parseCanonicalDoHIP(recordType, ans.Data); ok {
+			if !slices.Contains(rep.ResolvedIPs, canon) {
+				rep.ResolvedIPs = append(rep.ResolvedIPs, canon)
 			}
 			if ans.TTL > 0 && (minTTL == 0 || ans.TTL < minTTL) {
 				minTTL = ans.TTL
@@ -189,7 +286,9 @@ func querySingleDoH(ctx context.Context, cli *http.Client, ep dohEndpoint, fqdn 
 	rep.MinTTL = minTTL
 	if proxied {
 		rep.Matched = payload.Status == 0 && len(rep.ResolvedIPs) > 0
-	} else if len(want) > 0 {
+	} else if invalidExpected {
+		rep.Matched = false
+	} else if hasExpected {
 		rep.Matched = payload.Status == 0 && slices.Equal(rep.ResolvedIPs, want)
 	} else {
 		rep.Matched = payload.Status == 0 && len(rep.ResolvedIPs) > 0

@@ -34,21 +34,22 @@ type billObservation struct {
 }
 
 type budgetSnapshot struct {
-	identity    string
-	scopeKey    string
-	available   bool
-	shared      bool
-	currency    string
-	targetCurr  string
-	postedCost  float64 // in targetCurr
-	unpostedEst float64 // in targetCurr
-	effective   float64 // postedCost + unpostedEst in targetCurr
-	nativeSpent float64 // in native currency
-	roundDown   float64 // in native currency
-	outstanding float64 // in native currency
-	dailyBurn   float64 // in native currency (<=0 if unknown)
-	fetchedAt   int64
-	exhausted   bool
+	identity             string
+	scopeKey             string
+	available            bool
+	currencyIncompatible bool
+	shared               bool
+	currency             string
+	targetCurr           string
+	postedCost           float64 // in targetCurr
+	unpostedEst          float64 // in targetCurr
+	effective            float64 // postedCost + unpostedEst in targetCurr
+	nativeSpent          float64 // in native currency
+	roundDown            float64 // in native currency
+	outstanding          float64 // in native currency
+	dailyBurn            float64 // in native currency (<=0 if unknown)
+	fetchedAt            int64
+	exhausted            bool
 }
 
 func fetchBillOverviewSummary(ctx context.Context, client cloud.Client, siteType, cycle string) (*cloud.BillOverviewSummary, error) {
@@ -391,20 +392,39 @@ func (w *Worker) saveBudgetExhausted(groupID int64, st budgetExhaustedState) {
 	}
 }
 
+// ConvertCurrencyStrict converts amount from fromCurr to toCurr using usdRate.
+// It returns (converted, true) only when the conversion is explicitly supported
+// (identical currencies or USD <-> CNY), and (0, false) for unsupported pairs
+// such as JPY -> USD so callers never silently convert foreign currencies 1:1.
+func ConvertCurrencyStrict(amount float64, fromCurr, toCurr string, usdRate float64) (float64, bool) {
+	fromCurr = strings.ToUpper(strings.TrimSpace(fromCurr))
+	toCurr = strings.ToUpper(strings.TrimSpace(toCurr))
+	if fromCurr == "" || toCurr == "" {
+		return 0, false
+	}
+	if fromCurr == toCurr {
+		return amount, true
+	}
+	if !app.ValidUSDRate(usdRate) {
+		usdRate = app.DefaultUSDRate
+	}
+	if fromCurr == "USD" && toCurr == "CNY" {
+		return amount * usdRate, true
+	}
+	if fromCurr == "CNY" && toCurr == "USD" {
+		return amount / usdRate, true
+	}
+	return 0, false
+}
+
 func ConvertCurrency(amount float64, fromCurr, toCurr string, usdRate float64) float64 {
 	fromCurr = strings.ToUpper(strings.TrimSpace(fromCurr))
 	toCurr = strings.ToUpper(strings.TrimSpace(toCurr))
 	if fromCurr == "" || toCurr == "" || fromCurr == toCurr {
 		return amount
 	}
-	if usdRate < 1 || usdRate > 20 {
-		usdRate = 7.0
-	}
-	if fromCurr == "USD" && toCurr == "CNY" {
-		return amount * usdRate
-	}
-	if fromCurr == "CNY" && toCurr == "USD" {
-		return amount / usdRate
+	if v, ok := ConvertCurrencyStrict(amount, fromCurr, toCurr, usdRate); ok {
+		return v
 	}
 	return amount
 }
@@ -476,9 +496,9 @@ func (w *Worker) budgetTargetCurrency(rg app.RotationGroup, members []app.Accoun
 func (w *Worker) collectBudgetSnapshots(ctx context.Context, rg app.RotationGroup, members []app.Account, allMembers []app.Account, now time.Time, forceRefresh bool) map[int64]budgetSnapshot {
 	bj := app.BillingNow(now)
 	cycle := bj.Format("2006-01")
-	usdRate := numberValue(w.Store.GetSetting("usd_rate", "6.7088"))
-	if usdRate < 1 || usdRate > 20 {
-		usdRate = 7.0
+	usdRate := numberValue(w.Store.GetSetting("usd_rate", fmt.Sprintf("%.4f", app.DefaultUSDRate)))
+	if !app.ValidUSDRate(usdRate) {
+		usdRate = app.DefaultUSDRate
 	}
 	currSource := allMembers
 	if len(currSource) == 0 {
@@ -537,7 +557,7 @@ func (w *Worker) collectBudgetSnapshots(ctx context.Context, rg app.RotationGrou
 					if basis == "outstanding" && prev["outstanding_amount"] != nil {
 						prevVal = prevSum.OutstandingAmount
 					}
-					if ConvertCurrency(prevVal, prevSum.Currency, targetCurr, usdRate) >= rg.Plan.BudgetLimit*0.85 {
+					if conv, ok := ConvertCurrencyStrict(prevVal, prevSum.Currency, targetCurr, usdRate); ok && conv >= rg.Plan.BudgetLimit*0.85 {
 						ttl = 5 * time.Minute
 					}
 				}
@@ -604,8 +624,25 @@ func (w *Worker) collectBudgetSnapshots(ctx context.Context, rg app.RotationGrou
 			if includeUnposted {
 				nativeUnposted = EstimateUnpostedCost(w.Store, scopeKey, cycle, dailyBurn, idRunning[identity], now)
 			}
-			postedInTarget := ConvertCurrency(nativeCost, nativeCurr, targetCurr, usdRate)
-			unpostedInTarget := ConvertCurrency(nativeUnposted, nativeCurr, targetCurr, usdRate)
+			postedInTarget, okPosted := ConvertCurrencyStrict(nativeCost, nativeCurr, targetCurr, usdRate)
+			unpostedInTarget, okUnposted := ConvertCurrencyStrict(nativeUnposted, nativeCurr, targetCurr, usdRate)
+			if !okPosted || !okUnposted {
+				snap.available = false
+				snap.currencyIncompatible = true
+				snap.exhausted = false
+				snap.currency = nativeCurr
+				snap.nativeSpent = summary.PretaxAmount
+				snap.roundDown = summary.RoundDownDiscount
+				snap.outstanding = summary.OutstandingAmount
+				snap.dailyBurn = dailyBurn
+				snap.fetchedAt = fetchedAt
+				if w.Store.AlertOnce(fmt.Sprintf("budget_curr_mismatch_%d_%s_%s", rg.ID, identity, nativeCurr), 12*3600, now) {
+					w.Store.AddLog("warning", fmt.Sprintf("编排组 [%s] 成员 %s 账单币种 (%s) 与预算目标币种 (%s) 不兼容（仅支持同币种或 USD/CNY 换算），跳过预算评估以避免误触发", rg.Name, accountLabel(a), nativeCurr, targetCurr))
+				}
+				byIdentity[identity] = snap
+				out[a.ID] = snap
+				continue
+			}
 			effective := postedInTarget + unpostedInTarget
 
 			snap.available = true

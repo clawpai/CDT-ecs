@@ -42,10 +42,12 @@ func (s *Store) EnsureProbe(accountID int64, instanceID string, rotate bool) (*a
 }
 
 func (s *Store) EnsureProbeWithMode(accountID int64, instanceID string, rotate bool, netMode string) (*app.TrafficProbe, error) {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
 	existing, _ := s.GetProbeByAccount(accountID)
 	if !rotate && existing != nil {
 		if netMode != "" && normalizeProbeNetMode(netMode) != existing.NetMode {
-			return s.SetProbeNetMode(accountID, netMode)
+			return s.setProbeNetModeLocked(accountID, netMode)
 		}
 		return existing, nil
 	}
@@ -63,20 +65,44 @@ func (s *Store) EnsureProbeWithMode(accountID int64, instanceID string, rotate b
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().Unix()
-	month := app.BillingNow(time.Now()).Format("2006-01")
-	_, err = s.DB.Exec(`INSERT INTO traffic_probes(account_id,instance_id,token_hash,token_encrypted,enabled,net_mode,billing_month,created_at,updated_at)
-		VALUES(?,?,?,?,1,?,?,?,?)
-		ON CONFLICT(account_id) DO UPDATE SET instance_id=excluded.instance_id,token_hash=excluded.token_hash,token_encrypted=excluded.token_encrypted,enabled=1,net_mode=excluded.net_mode,updated_at=excluded.updated_at`,
-		accountID, instanceID, hashToken(token), sealed, mode, month, now, now)
+	now := time.Now()
+	nowUnix := now.Unix()
+	tx, err := s.DB.Begin()
 	if err != nil {
 		return nil, err
 	}
-	return s.GetProbeByAccount(accountID)
+	defer tx.Rollback()
+	month := app.BillingCycleKey(now, s.accountResetDayTx(tx, accountID))
+	_, err = tx.Exec(`INSERT INTO traffic_probes(account_id,instance_id,token_hash,token_encrypted,enabled,net_mode,billing_month,created_at,updated_at)
+		VALUES(?,?,?,?,1,?,?,?,?)
+		ON CONFLICT(account_id) DO UPDATE SET instance_id=excluded.instance_id,token_hash=excluded.token_hash,token_encrypted=excluded.token_encrypted,enabled=1,net_mode=excluded.net_mode,updated_at=excluded.updated_at`,
+		accountID, instanceID, hashToken(token), sealed, mode, month, nowUnix, nowUnix)
+	if err != nil {
+		return nil, err
+	}
+	updated, err := s.getProbeByAccountTx(tx, accountID, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
 
 func (s *Store) SetProbeNetMode(accountID int64, netMode string) (*app.TrafficProbe, error) {
-	existing, err := s.GetProbeByAccount(accountID)
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	return s.setProbeNetModeLocked(accountID, netMode)
+}
+
+func (s *Store) setProbeNetModeLocked(accountID int64, netMode string) (*app.TrafficProbe, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	existing, err := s.getProbeByAccountTx(tx, accountID, false)
 	if err != nil || existing == nil {
 		return nil, fmt.Errorf("探针不存在")
 	}
@@ -85,19 +111,37 @@ func (s *Store) SetProbeNetMode(accountID int64, netMode string) (*app.TrafficPr
 	if mode == "shared_bw" && existing.RxBytes > monthly {
 		monthly = existing.RxBytes
 	}
+	offset := existing.CalibrationOffsetBytes
+	if monthly+offset < 0 {
+		offset = -monthly
+	}
+	effective := monthly + offset
+	if effective < 0 {
+		effective = 0
+	}
 	peak := existing.PeakBytes
+	if peak < 0 {
+		peak = 0
+	}
 	if mode == "eip" && existing.NetMode == "shared_bw" {
 		// Switching from max(rx,tx) to outbound-only: drop inbound peak contribution.
-		peak = monthly + existing.CalibrationOffsetBytes
-	} else if monthly+existing.CalibrationOffsetBytes > peak {
-		peak = monthly + existing.CalibrationOffsetBytes
+		peak = effective
+	} else if effective > peak {
+		peak = effective
 	}
-	_, err = s.DB.Exec(`UPDATE traffic_probes SET net_mode=?,monthly_bytes=?,peak_bytes=?,updated_at=? WHERE account_id=?`,
-		mode, monthly, peak, time.Now().Unix(), accountID)
+	_, err = tx.Exec(`UPDATE traffic_probes SET net_mode=?,monthly_bytes=?,peak_bytes=?,calibration_offset_bytes=?,updated_at=? WHERE account_id=?`,
+		mode, monthly, peak, offset, time.Now().Unix(), accountID)
 	if err != nil {
 		return nil, err
 	}
-	return s.GetProbeByAccount(accountID)
+	updated, err := s.getProbeByAccountTx(tx, accountID, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
 
 func sanitizeProbeIface(iface string) string {
@@ -149,18 +193,15 @@ func normalizeProbeSource(source string) string {
 }
 
 func validBillingMonth(month string) bool {
-	if len(month) != 7 || month[4] != '-' {
-		return false
+	return app.ValidBillingCycleKey(month)
+}
+
+func (s *Store) accountResetDayTx(tx *sql.Tx, accountID int64) int {
+	var rd int
+	if err := tx.QueryRow(`SELECT COALESCE(traffic_reset_day,1) FROM accounts WHERE id=? LIMIT 1`, accountID).Scan(&rd); err != nil {
+		return 1
 	}
-	for i := 0; i < 7; i++ {
-		if i == 4 {
-			continue
-		}
-		if month[i] < '0' || month[i] > '9' {
-			return false
-		}
-	}
-	return true
+	return rd
 }
 
 func (s *Store) SetProbeCalibrationOffset(accountID int64, offsetBytes float64) (*app.TrafficProbe, error) {
@@ -170,11 +211,18 @@ func (s *Store) SetProbeCalibrationOffset(accountID int64, offsetBytes float64) 
 	if offsetBytes < 0 {
 		offsetBytes = 0
 	}
-	existing, err := s.GetProbeByAccount(accountID)
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	existing, err := s.getProbeByAccountTx(tx, accountID, false)
 	if err != nil || existing == nil {
 		return nil, fmt.Errorf("探针不存在")
 	}
-	month := app.BillingNow(time.Now()).Format("2006-01")
+	month := app.BillingCycleKey(time.Now(), s.accountResetDayTx(tx, accountID))
 	monthly := existing.MonthlyBytes
 	if existing.BillingMonth != month {
 		monthly = 0
@@ -183,15 +231,34 @@ func (s *Store) SetProbeCalibrationOffset(accountID int64, offsetBytes float64) 
 	if math.IsNaN(peak) || math.IsInf(peak, 0) {
 		return nil, fmt.Errorf("探针数值无效")
 	}
-	_, err = s.DB.Exec(`UPDATE traffic_probes SET billing_month=?,monthly_bytes=?,calibration_offset_bytes=?,peak_bytes=?,updated_at=? WHERE account_id=?`,
+	if peak < 0 {
+		peak = 0
+	}
+	_, err = tx.Exec(`UPDATE traffic_probes SET billing_month=?,monthly_bytes=?,calibration_offset_bytes=?,peak_bytes=?,updated_at=? WHERE account_id=?`,
 		month, monthly, offsetBytes, peak, time.Now().Unix(), accountID)
 	if err != nil {
 		return nil, err
 	}
-	return s.GetProbeByAccount(accountID)
+	updated, err := s.getProbeByAccountTx(tx, accountID, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
 
 const probeSelectCols = `id,account_id,COALESCE(instance_id,''),token_hash,token_encrypted,COALESCE(enabled,1),COALESCE(net_mode,'eip'),COALESCE(iface,''),COALESCE(billing_month,''),COALESCE(tx_bytes,0),COALESCE(rx_bytes,0),COALESCE(monthly_bytes,0),COALESCE(peak_bytes,0),COALESCE(calibration_offset_bytes,0),COALESCE(last_rate_bps,0),COALESCE(hostname,''),COALESCE(source,''),COALESCE(last_report_at,0),COALESCE(offline_alerted_at,0),COALESCE(cpu_pct,-1),COALESCE(mem_pct,-1),COALESCE(disk_pct,-1),COALESCE(load1,-1),COALESCE(uptime_sec,0),created_at,updated_at`
+
+func (s *Store) getProbeByAccountTx(tx *sql.Tx, accountID int64, includeToken bool) (*app.TrafficProbe, error) {
+	row := tx.QueryRow(`SELECT `+probeSelectCols+` FROM traffic_probes WHERE account_id=? LIMIT 1`, accountID)
+	p, err := s.scanProbe(row, includeToken)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return p, err
+}
 
 func (s *Store) GetProbeByAccount(accountID int64) (*app.TrafficProbe, error) {
 	row := s.DB.QueryRow(`SELECT `+probeSelectCols+` FROM traffic_probes WHERE account_id=? LIMIT 1`, accountID)
@@ -232,6 +299,8 @@ func (s *Store) ListProbes() ([]app.TrafficProbe, error) {
 }
 
 func (s *Store) DeleteProbe(accountID int64) error {
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
 	_, err := s.DB.Exec(`DELETE FROM traffic_probes WHERE account_id=?`, accountID)
 	return err
 }
@@ -243,9 +312,7 @@ func (s *Store) RecordProbeReport(accountID int64, month, iface, hostname, sourc
 		}
 	}
 	month = strings.TrimSpace(month)
-	if month == "" {
-		month = app.BillingNow(now).Format("2006-01")
-	} else if !validBillingMonth(month) {
+	if month != "" && !validBillingMonth(month) {
 		return nil, fmt.Errorf("探针数值无效")
 	}
 	iface = sanitizeProbeIface(iface)
@@ -260,7 +327,17 @@ func (s *Store) RecordProbeReport(accountID int64, month, iface, hostname, sourc
 	if rateBps < 0 {
 		rateBps = 0
 	}
-	existing, err := s.GetProbeByAccount(accountID)
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if month == "" {
+		month = app.BillingCycleKey(now, s.accountResetDayTx(tx, accountID))
+	}
+	existing, err := s.getProbeByAccountTx(tx, accountID, false)
 	if err != nil || existing == nil {
 		return nil, fmt.Errorf("探针不存在")
 	}
@@ -271,6 +348,9 @@ func (s *Store) RecordProbeReport(accountID int64, month, iface, hostname, sourc
 	}
 	offset := existing.CalibrationOffsetBytes
 	peak := existing.PeakBytes
+	if peak < 0 {
+		peak = 0
+	}
 	if existing.BillingMonth != month {
 		offset = 0
 		peak = monthlyBytes
@@ -282,18 +362,33 @@ func (s *Store) RecordProbeReport(accountID int64, month, iface, hostname, sourc
 		// Agent counter reset (e.g. VM reboot or vnstat reset): preserve prior bytes as offset.
 		offset += existing.MonthlyBytes - monthlyBytes
 	}
-	if math.IsNaN(monthlyBytes+offset) || math.IsInf(monthlyBytes+offset, 0) {
+	effectiveBytes := monthlyBytes + offset
+	if math.IsNaN(effectiveBytes) || math.IsInf(effectiveBytes, 0) {
 		return nil, fmt.Errorf("探针数值无效")
 	}
-	if monthlyBytes+offset > peak {
-		peak = monthlyBytes + offset
+	if effectiveBytes < 0 {
+		offset = -monthlyBytes
+		effectiveBytes = 0
 	}
-	_, err = s.DB.Exec(`UPDATE traffic_probes SET iface=?,billing_month=?,tx_bytes=?,rx_bytes=?,monthly_bytes=?,peak_bytes=?,calibration_offset_bytes=?,last_rate_bps=?,hostname=?,source=?,last_report_at=?,updated_at=? WHERE account_id=?`,
+	if effectiveBytes > peak {
+		peak = effectiveBytes
+	}
+	if peak < 0 {
+		peak = 0
+	}
+	_, err = tx.Exec(`UPDATE traffic_probes SET iface=?,billing_month=?,tx_bytes=?,rx_bytes=?,monthly_bytes=?,peak_bytes=?,calibration_offset_bytes=?,last_rate_bps=?,hostname=?,source=?,last_report_at=?,updated_at=? WHERE account_id=?`,
 		iface, month, txBytes, rxBytes, monthlyBytes, peak, offset, rateBps, hostname, source, now.Unix(), now.Unix(), accountID)
 	if err != nil {
 		return nil, err
 	}
-	return s.GetProbeByAccount(accountID)
+	updated, err := s.getProbeByAccountTx(tx, accountID, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return updated, nil
 }
 
 // CalibrateProbe raises calibration_offset_bytes if official cloud CDT/CMS
@@ -302,21 +397,37 @@ func (s *Store) CalibrateProbe(accountID int64, month string, cloudBytes float64
 	if math.IsNaN(cloudBytes) || math.IsInf(cloudBytes, 0) {
 		return fmt.Errorf("探针数值无效")
 	}
-	p, err := s.GetProbeByAccount(accountID)
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	p, err := s.getProbeByAccountTx(tx, accountID, false)
 	if err != nil || p == nil || !p.Enabled || p.BillingMonth != month || p.LastReportAt <= 0 {
 		return err
 	}
-	if app.BillingNow(time.Unix(p.LastReportAt, 0)).Format("2006-01") != month {
+	resetDay := s.accountResetDayTx(tx, accountID)
+	if app.BillingCycleKey(time.Unix(p.LastReportAt, 0), resetDay) != month {
 		return nil
 	}
 	currentEffective := max(p.MonthlyBytes+p.CalibrationOffsetBytes, p.PeakBytes)
+	if currentEffective < 0 {
+		currentEffective = 0
+	}
 	if cloudBytes <= currentEffective {
 		return nil
 	}
 	newOffset := cloudBytes - p.MonthlyBytes
 	peak := max(p.PeakBytes, cloudBytes)
-	_, err = s.DB.Exec(`UPDATE traffic_probes SET calibration_offset_bytes=?,peak_bytes=?,updated_at=? WHERE account_id=?`, newOffset, peak, time.Now().Unix(), accountID)
-	return err
+	if peak < 0 {
+		peak = 0
+	}
+	if _, err = tx.Exec(`UPDATE traffic_probes SET calibration_offset_bytes=?,peak_bytes=?,updated_at=? WHERE account_id=?`, newOffset, peak, time.Now().Unix(), accountID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ManualCalibrateProbe applies an explicit operator-triggered calibration.
@@ -327,17 +438,28 @@ func (s *Store) ManualCalibrateProbe(accountID int64, month string, targetBytes 
 	if math.IsNaN(targetBytes) || math.IsInf(targetBytes, 0) || targetBytes < 0 {
 		return false, 0, fmt.Errorf("探针数值无效")
 	}
-	p, err := s.GetProbeByAccount(accountID)
+	s.probeMu.Lock()
+	defer s.probeMu.Unlock()
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, 0, err
+	}
+	defer tx.Rollback()
+	p, err := s.getProbeByAccountTx(tx, accountID, false)
 	if err != nil {
 		return false, 0, err
 	}
 	if p == nil || !p.Enabled {
 		return false, 0, fmt.Errorf("该实例尚未启用本地流量探针")
 	}
-	if p.LastReportAt <= 0 || p.BillingMonth != month || app.BillingNow(time.Unix(p.LastReportAt, 0)).Format("2006-01") != month {
+	resetDay := s.accountResetDayTx(tx, accountID)
+	if p.LastReportAt <= 0 || p.BillingMonth != month || app.BillingCycleKey(time.Unix(p.LastReportAt, 0), resetDay) != month {
 		return false, 0, fmt.Errorf("探针本月尚无上报记录，请先安装并等待首次上报后再校准")
 	}
 	currentEffective := max(p.MonthlyBytes+p.CalibrationOffsetBytes, p.PeakBytes)
+	if currentEffective < 0 {
+		currentEffective = 0
+	}
 	if !allowLower && targetBytes <= currentEffective {
 		return false, currentEffective / (1 << 30), nil
 	}
@@ -346,7 +468,13 @@ func (s *Store) ManualCalibrateProbe(accountID int64, month string, targetBytes 
 	if !allowLower {
 		newPeak = max(p.PeakBytes, targetBytes)
 	}
-	if _, err := s.DB.Exec(`UPDATE traffic_probes SET calibration_offset_bytes=?,peak_bytes=?,updated_at=? WHERE account_id=?`, newOffset, newPeak, time.Now().Unix(), accountID); err != nil {
+	if newPeak < 0 {
+		newPeak = 0
+	}
+	if _, err := tx.Exec(`UPDATE traffic_probes SET calibration_offset_bytes=?,peak_bytes=?,updated_at=? WHERE account_id=?`, newOffset, newPeak, time.Now().Unix(), accountID); err != nil {
+		return false, 0, err
+	}
+	if err := tx.Commit(); err != nil {
 		return false, 0, err
 	}
 	return true, targetBytes / (1 << 30), nil
@@ -388,9 +516,15 @@ func (s *Store) scanProbe(scanner interface{ Scan(...any) error }, includeToken 
 			p.PeakBytes = p.TxBytes
 		}
 	}
+	if p.PeakBytes < 0 {
+		p.PeakBytes = 0
+	}
 	effectiveBytes := p.MonthlyBytes + p.CalibrationOffsetBytes
 	if p.PeakBytes > effectiveBytes {
 		effectiveBytes = p.PeakBytes
+	}
+	if effectiveBytes < 0 {
+		effectiveBytes = 0
 	}
 	p.EffectiveGB = effectiveBytes / (1024 * 1024 * 1024)
 	// 5-minute online window before falling back to cloud API.

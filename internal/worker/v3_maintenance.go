@@ -36,6 +36,9 @@ func (w *Worker) runV3Maintenance(ctx context.Context, accounts []app.Account, n
 	}
 	w.checkInstanceHistoryEvents(ctx, accounts, bjNow)
 	w.runScheduledOrphanAudit(ctx, bjNow)
+	w.reconcileBandwidthSchedules(ctx, accounts, now)
+	w.runSWASMonitor(ctx, now)
+	w.runStockWatches(ctx, now)
 }
 
 func (w *Worker) reconcileSGTempRules(ctx context.Context, accounts []app.Account, now time.Time) {
@@ -608,9 +611,9 @@ func (w *Worker) SimulateBudgetRotation(ctx context.Context, rg app.RotationGrou
 	// Deduplicate by parent account identity so shared accounts aren't double counted.
 	var totalRem float64
 	seenOwner := map[string]bool{}
-	usdRate := numberValue(w.Store.GetSetting("usd_rate", "6.7088"))
-	if usdRate < 1 || usdRate > 20 {
-		usdRate = 7.0
+	usdRate := numberValue(w.Store.GetSetting("usd_rate", fmt.Sprintf("%.4f", app.DefaultUSDRate)))
+	if !app.ValidUSDRate(usdRate) {
+		usdRate = app.DefaultUSDRate
 	}
 	type leg struct {
 		acc       app.Account
@@ -633,7 +636,9 @@ func (w *Worker) SimulateBudgetRotation(ctx context.Context, rg app.RotationGrou
 			totalRem += rem
 			acctBurn := 0.0
 			if sn.dailyBurn > 0 {
-				acctBurn = ConvertCurrency(sn.dailyBurn, sn.currency, currency, usdRate)
+				if conv, ok := ConvertCurrencyStrict(sn.dailyBurn, sn.currency, currency, usdRate); ok {
+					acctBurn = conv
+				}
 			} else if curCost > 0 {
 				acctBurn = curCost / float64(daysElapsed)
 			}

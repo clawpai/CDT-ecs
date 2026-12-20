@@ -30,9 +30,37 @@ const (
 
 var (
 	safeVolumeNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	safeImageRefRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$`)
 	ghcrRepoRe       = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)+$`)
 	ociTagRe         = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$`)
 )
+
+func safeImageRef(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || !safeImageRefRe.MatchString(s) || strings.Contains(s, "..") || strings.Count(s, "@") > 1 {
+		return ""
+	}
+	if at := strings.IndexByte(s, '@'); at >= 0 {
+		digest := s[at+1:]
+		algo, hexPart, ok := strings.Cut(digest, ":")
+		if !ok || algo == "" || len(hexPart) < 32 {
+			return ""
+		}
+		for i := 0; i < len(algo); i++ {
+			c := algo[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+				return ""
+			}
+		}
+		for i := 0; i < len(hexPart); i++ {
+			c := hexPart[i]
+			if !((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || (c >= '0' && c <= '9')) {
+				return ""
+			}
+		}
+	}
+	return s
+}
 
 func unescapeMountInfoPath(s string) string {
 	if !strings.ContainsRune(s, '\\') {
@@ -172,7 +200,7 @@ func detectDeploymentWith(dataDir string, p deployEnvProbe) DeploymentInfo {
 	if cleanDataDir == "" || cleanDataDir == "." {
 		cleanDataDir = "/var/lib/ecs-controller"
 	}
-	image := safeShellString(strings.TrimSpace(p.getenv("ECS_IMAGE")))
+	image := safeImageRef(strings.TrimSpace(p.getenv("ECS_IMAGE")))
 	if image == "" {
 		image = defaultImageRef
 	}
@@ -476,7 +504,7 @@ func (s *Server) getReleaseStatus(ctx context.Context, fetchNow, force bool) Rel
 	curVer := fallback(app.Version, "dev")
 	curCommit := fallback(app.Commit, "dev")
 	curTag, curShort, localDev := normalizeCurrentImageTag(curVer, curCommit)
-	image := safeShellString(strings.TrimSpace(os.Getenv("ECS_IMAGE")))
+	image := safeImageRef(strings.TrimSpace(os.Getenv("ECS_IMAGE")))
 	if image == "" {
 		image = defaultImageRef
 	}

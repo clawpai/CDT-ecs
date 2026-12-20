@@ -481,9 +481,10 @@ func (s *Server) enrichRotationGroups(list []app.RotationGroup) {
 					m.Remark = g.Remark
 				}
 			}
+			acctCycle := app.BillingCycleKey(now, a.TrafficResetDay)
 			instUsed := a.TrafficUsed
-			if p, hasP := probeByAcc[a.ID]; hasP && p.Enabled && p.Online && p.BillingMonth == curMonth && p.LastReportAt > 0 && now.Unix()-p.LastReportAt <= 300 && app.BillingNow(time.Unix(p.LastReportAt, 0)).Format("2006-01") == curMonth {
-				apiAvail := a.TrafficAPIStatus == "ok" && (a.TrafficBillingMonth == curMonth || a.TrafficBillingMonth == "")
+			if p, hasP := probeByAcc[a.ID]; hasP && p.Enabled && p.Online && p.BillingMonth == acctCycle && p.LastReportAt > 0 && now.Unix()-p.LastReportAt <= 300 && app.BillingCycleKey(time.Unix(p.LastReportAt, 0), a.TrafficResetDay) == acctCycle {
+				apiAvail := a.TrafficAPIStatus == "ok" && (a.TrafficBillingMonth == acctCycle || a.TrafficBillingMonth == "")
 				if worker.ProbeGuardValid(p.EffectiveGB, a.TrafficUsed, s.Store.PoolLimit(a), apiAvail) && p.EffectiveGB > instUsed {
 					instUsed = p.EffectiveGB
 				}

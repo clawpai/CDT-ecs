@@ -70,6 +70,9 @@ func (w *Worker) ApplyAutoThrottle(ctx context.Context, client cloud.Client, acc
 	if trigPct <= 0 || trigPct >= threshold || usagePercent < trigPct || usagePercent >= threshold {
 		return false, nil
 	}
+	if source == "CDT" && isEarlyMonthRollover(now) && !w.corroboratedDay1Usage(*account, now, trigPct) {
+		return false, nil
+	}
 	targetMbps := int(numberValue(w.Store.GetSetting("auto_throttle_mbps", "50")))
 	if targetMbps < 1 || targetMbps > 200 {
 		targetMbps = 50
@@ -272,8 +275,9 @@ func (w *Worker) poolNearThresholdPercent(account app.Account, now time.Time) fl
 		return 0
 	}
 	cycle := app.BillingNow(now).Format("2006-01")
+	_, accCycle := accountTrafficCycle(now, account.TrafficResetDay)
 	best := 0.0
-	if validTraffic(account.TrafficUsed) && account.TrafficAPIStatus != "error" && account.TrafficAPIStatus != "unknown" && (account.TrafficBillingMonth == "" || account.TrafficBillingMonth == cycle) {
+	if validTraffic(account.TrafficUsed) && account.TrafficAPIStatus != "error" && account.TrafficAPIStatus != "unknown" && (account.TrafficBillingMonth == "" || account.TrafficBillingMonth == accCycle) {
 		best = account.TrafficUsed
 	}
 	if scope := w.Store.PoolKeyForAccount(account); scope != "" {
@@ -306,7 +310,8 @@ func (w *Worker) poolNearThresholdPercent(account app.Account, now time.Time) fl
 					continue
 				}
 				seen[id] = true
-				if validTraffic(sib.TrafficUsed) && sib.TrafficAPIStatus != "fallback_cdt" && sib.TrafficAPIStatus != "error" && sib.TrafficAPIStatus != "unknown" && (sib.TrafficBillingMonth == "" || sib.TrafficBillingMonth == cycle) {
+				_, sibCycle := accountTrafficCycle(now, sib.TrafficResetDay)
+				if validTraffic(sib.TrafficUsed) && sib.TrafficAPIStatus != "fallback_cdt" && sib.TrafficAPIStatus != "error" && sib.TrafficAPIStatus != "unknown" && (sib.TrafficBillingMonth == "" || sib.TrafficBillingMonth == sibCycle) {
 					sum += sib.TrafficUsed
 				}
 			}

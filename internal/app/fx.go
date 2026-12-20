@@ -28,7 +28,7 @@ const (
 	defaultFrankfurterEndpoint     = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY"
 	defaultExchangeRateAPIEndpoint = "https://open.er-api.com/v6/latest/USD"
 
-	fxHTTPTimeout      = 6 * time.Second
+	fxHTTPTimeout      = 5 * time.Second
 	maxFXResponseBytes = 256 << 10
 	fxUserAgent        = "Mozilla/5.0 (compatible; ecs-controller)"
 )
@@ -63,10 +63,48 @@ func FetchLiveUSDToCNY(ctx context.Context, now time.Time) (FXQuote, error) {
 	return FetchLiveUSDToCNYWithClient(ctx, now, nil, DefaultFXEndpoints())
 }
 
+// ValidUSDRate reports whether rate is a finite USD/CNY exchange rate within (1, 20).
+func ValidUSDRate(rate float64) bool {
+	return !math.IsNaN(rate) && !math.IsInf(rate, 0) && rate > 1 && rate < 20
+}
+
+// AutoRateEffective determines whether automatic live USD/CNY exchange rate
+// refresh is effectively enabled. Explicit manual lock (fx_manual == "1") wins
+// even when auto_rate is unset/empty, while untouched legacy databases with
+// auto_rate == "0" and default FX metadata upgrade seamlessly to enabled.
+func AutoRateEffective(get func(key, fallback string) string) bool {
+	if get == nil {
+		return false
+	}
+	if strings.TrimSpace(get("fx_manual", "0")) == "1" {
+		return false
+	}
+	v := strings.TrimSpace(get("auto_rate", ""))
+	if v == "1" || v == "" {
+		return true
+	}
+	if v != "0" {
+		return false
+	}
+	src := strings.TrimSpace(get("fx_source", ""))
+	if src != "" && src != DefaultFXSource {
+		return false
+	}
+	date := strings.TrimSpace(get("fx_date", ""))
+	if date != "" && date != DefaultFXDate {
+		return false
+	}
+	rate := strings.TrimSpace(get("usd_rate", ""))
+	if rate != "" && rate != fmt.Sprintf("%.4f", DefaultUSDRate) {
+		return false
+	}
+	return true
+}
+
 // FetchLiveUSDToCNYWithClient fetches the latest official USD/CNY rate using the
-// provided HTTP client and endpoints. When client is nil, NewSafeHTTPClient(6s, false)
-// is used. When endpoints is completely zero, DefaultFXEndpoints() is used; otherwise
-// empty endpoint fields are skipped.
+// provided HTTP client and endpoints. When client is nil, NewSafeHTTPClient(5s, false)
+// is used and its idle connections are closed on return. When endpoints is completely
+// zero, DefaultFXEndpoints() is used; otherwise empty endpoint fields are skipped.
 func FetchLiveUSDToCNYWithClient(ctx context.Context, now time.Time, client *http.Client, endpoints FXEndpoints) (FXQuote, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -76,6 +114,7 @@ func FetchLiveUSDToCNYWithClient(ctx context.Context, now time.Time, client *htt
 	}
 	if client == nil {
 		client = NewSafeHTTPClient(fxHTTPTimeout, false)
+		defer client.CloseIdleConnections()
 	}
 	if endpoints == (FXEndpoints{}) {
 		endpoints = DefaultFXEndpoints()
@@ -177,7 +216,7 @@ func fetchFXBody(ctx context.Context, client *http.Client, rawURL, accept string
 }
 
 func validateFXQuote(q FXQuote, now time.Time) (FXQuote, error) {
-	if math.IsNaN(q.Rate) || math.IsInf(q.Rate, 0) || !(q.Rate > 1 && q.Rate < 20) {
+	if !ValidUSDRate(q.Rate) {
 		return FXQuote{}, fmt.Errorf("汇率超出合理范围: %v", q.Rate)
 	}
 	q.Date = strings.TrimSpace(q.Date)

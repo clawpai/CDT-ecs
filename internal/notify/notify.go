@@ -382,6 +382,46 @@ func (a *unencryptedPlainAuth) Next(_ []byte, more bool) ([]byte, error) {
 	return nil, nil
 }
 
+type smtpLoginAuth struct {
+	username, password, host string
+	allowUnencrypted         bool
+	step                     int
+}
+
+func (a *smtpLoginAuth) Start(server *smtp.ServerInfo) (string, []byte, error) {
+	if server.Name != a.host {
+		return "", nil, errors.New("wrong host name")
+	}
+	if !server.TLS && !a.allowUnencrypted {
+		return "", nil, errors.New("unencrypted connection")
+	}
+	a.step = 0
+	return "LOGIN", nil, nil
+}
+
+func (a *smtpLoginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
+	if !more {
+		return nil, nil
+	}
+	prompt := strings.ToLower(strings.TrimSpace(string(fromServer)))
+	switch {
+	case strings.Contains(prompt, "user"):
+		a.step = 1
+		return []byte(a.username), nil
+	case strings.Contains(prompt, "pass"):
+		a.step = 2
+		return []byte(a.password), nil
+	case a.step == 0:
+		a.step = 1
+		return []byte(a.username), nil
+	case a.step == 1:
+		a.step = 2
+		return []byte(a.password), nil
+	default:
+		return nil, errors.New("unexpected server challenge")
+	}
+}
+
 func sanitizeMailHeader(v string) string {
 	return strings.NewReplacer("\r", "", "\n", "").Replace(strings.TrimSpace(v))
 }
@@ -473,12 +513,30 @@ func Email(ctx context.Context, host string, port int, username, password, from,
 		}
 	}
 	if username != "" || password != "" {
-		if ok, _ := client.Extension("AUTH"); ok {
-			var authMech smtp.Auth = smtp.PlainAuth("", username, password, host)
-			if secureMode == "none" {
+		if ok, authParam := client.Extension("AUTH"); ok {
+			hasPlain, hasLogin := false, false
+			for _, mech := range strings.Fields(strings.ToUpper(authParam)) {
+				switch mech {
+				case "PLAIN":
+					hasPlain = true
+				case "LOGIN":
+					hasLogin = true
+				}
+			}
+			var authMech smtp.Auth
+			if !hasPlain && hasLogin {
+				authMech = &smtpLoginAuth{
+					username:         username,
+					password:         password,
+					host:             host,
+					allowUnencrypted: secureMode == "none",
+				}
+			} else if secureMode == "none" {
 				// Operator explicitly chose unencrypted SMTP ("none"): Go's smtp.PlainAuth
 				// refuses non-TLS connections, so use an explicit opt-in PLAIN authenticator.
 				authMech = &unencryptedPlainAuth{username: username, password: password, host: host}
+			} else {
+				authMech = smtp.PlainAuth("", username, password, host)
 			}
 			if err := client.Auth(authMech); err != nil {
 				return fmt.Errorf("SMTP 认证失败: %s", redactSecrets(app.RedactLogMessage(err.Error()), password))

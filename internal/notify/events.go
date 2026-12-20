@@ -275,7 +275,7 @@ func WebhookEvent(ctx context.Context, cfg EventConfig, event Event) error {
 				}
 				body = []byte(values.Encode())
 			} else {
-				body = []byte(replace(bodyTemplate, false))
+				body = []byte(replaceURL(bodyTemplate))
 			}
 		} else {
 			body = []byte(bodyText)

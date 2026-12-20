@@ -142,8 +142,9 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		if now.Unix()-o.LastGood < 180 && a.InstanceStatus == "Running" {
 			p.Rate += o.Rate
 		}
+		acctCycle := app.BillingCycleKey(now, a.TrafficResetDay)
 		instCMS := 0.0
-		if a.TrafficBillingMonth == month || a.TrafficBillingMonth == "" {
+		if a.TrafficBillingMonth == acctCycle || a.TrafficBillingMonth == "" {
 			if a.TrafficAPIStatus == "fallback_cdt" {
 				p.CDT = max(p.CDT, a.TrafficUsed)
 				p.Available = true
@@ -154,14 +155,14 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 			}
 		}
 		instProbe := 0.0
-		if pr, ok := probes[a.ID]; ok && pr.Enabled && pr.Online && pr.BillingMonth == month && pr.LastReportAt > 0 && now.Unix()-pr.LastReportAt <= 300 && app.BillingNow(time.Unix(pr.LastReportAt, 0)).Format("2006-01") == month {
+		if pr, ok := probes[a.ID]; ok && pr.Enabled && pr.Online && pr.BillingMonth == acctCycle && pr.LastReportAt > 0 && now.Unix()-pr.LastReportAt <= 300 && app.BillingCycleKey(time.Unix(pr.LastReportAt, 0), a.TrafficResetDay) == acctCycle {
 			if a.InstanceStatus == "Running" {
 				p.ProbeOnlineCount++
 			}
 			if pr.LastReportAt > sampleTs {
 				sampleTs = pr.LastReportAt
 			}
-			apiAvail := (a.TrafficBillingMonth == month || a.TrafficBillingMonth == "") && (a.TrafficAPIStatus == "ok" || a.TrafficAPIStatus == "fallback_cdt")
+			apiAvail := (a.TrafficBillingMonth == acctCycle || a.TrafficBillingMonth == "") && (a.TrafficAPIStatus == "ok" || a.TrafficAPIStatus == "fallback_cdt")
 			if worker.ProbeGuardValid(pr.EffectiveGB, max(p.CMS, p.CDT, a.TrafficUsed), p.Max, apiAvail) {
 				instProbe = pr.EffectiveGB
 				p.Probe += instProbe

@@ -83,6 +83,10 @@ func SyncGroup(ctx context.Context, st *store.Store, group app.AccountGroup, cli
 			}
 		}
 
+		internetChargeType := instance.InternetChargeType
+		if internetChargeType == "" {
+			internetChargeType = instance.Charge
+		}
 		a := app.Account{
 			AccessKeyID: group.AccessKeyID, AccessKeySecret: group.AccessKeySecret,
 			RegionID: group.RegionID, InstanceID: instance.ID, MaxTraffic: group.MaxTraffic,
@@ -94,6 +98,7 @@ func SyncGroup(ctx context.Context, st *store.Store, group app.AccountGroup, cli
 			InstanceName: instance.Name, InstanceType: instance.InstanceType,
 			InstanceChargeType: instance.InstanceChargeType, SpotStrategy: instance.SpotStrategy, SpotPriceLimit: instance.SpotPriceLimit,
 			InternetBandwidth: instance.InternetBandwidth, PublicIP: instance.PublicIP,
+			PublicIPv6: instance.PublicIPv6, InternetChargeType: internetChargeType,
 			PublicIPMode: "ecs_public_ip", PrivateIP: instance.PrivateIP,
 			VPCID: instance.VPCID, VSwitchID: instance.VSwitchID, SecurityGroupID: instance.SecurityGroupID, ZoneID: instance.ZoneID,
 			CPU: instance.CPU, Memory: instance.Memory, OSName: instance.OSName, StoppedMode: instance.StoppedMode,
@@ -122,6 +127,17 @@ func SyncGroup(ctx context.Context, st *store.Store, group app.AccountGroup, cli
 			a.SoftBreakerState, a.SoftBreakerMeta = existing.SoftBreakerState, existing.SoftBreakerMeta
 			a.BalanceAlertedAt, a.BudgetAlertedAt = existing.BalanceAlertedAt, existing.BudgetAlertedAt
 			a.PreferredStopMode, a.SortOrder = existing.PreferredStopMode, existing.SortOrder
+			a.TrafficResetDay = existing.TrafficResetDay
+			a.BwScheduleEnabled = existing.BwScheduleEnabled
+			a.BwScheduleLowStart, a.BwScheduleLowEnd = existing.BwScheduleLowStart, existing.BwScheduleLowEnd
+			a.BwScheduleLowMbps, a.BwScheduleNormalMbps = existing.BwScheduleLowMbps, existing.BwScheduleNormalMbps
+			a.BwScheduleActive = existing.BwScheduleActive
+			if a.PublicIPv6 == "" {
+				a.PublicIPv6 = existing.PublicIPv6
+			}
+			if a.InternetChargeType == "" {
+				a.InternetChargeType = existing.InternetChargeType
+			}
 			if a.StoppedMode == "" {
 				a.StoppedMode = existing.StoppedMode
 			}

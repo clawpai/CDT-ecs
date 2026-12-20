@@ -29,6 +29,7 @@ type Store struct {
 	keyMu      sync.RWMutex
 	RotationMu sync.Mutex
 	ActionMu   sync.Mutex
+	probeMu    sync.Mutex
 	acctLockMu sync.Mutex
 	acctLocks  map[int64]*sync.Mutex
 }
@@ -235,6 +236,61 @@ func (s *Store) migrate() error {
 		`CREATE TABLE IF NOT EXISTS dns_records (id INTEGER PRIMARY KEY AUTOINCREMENT, record TEXT UNIQUE NOT NULL, target_kind TEXT DEFAULT '', target_id INTEGER DEFAULT 0, proxied INTEGER DEFAULT 0, ttl INTEGER DEFAULT 120, last_ip TEXT DEFAULT '', last_status TEXT DEFAULT '', last_error TEXT DEFAULT '', last_at INTEGER DEFAULT 0, sort_order INTEGER DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS eip_replacements (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL, instance_id TEXT NOT NULL, region_id TEXT NOT NULL, state TEXT NOT NULL, keep_old INTEGER DEFAULT 0, old_allocation_id TEXT DEFAULT '', old_ip TEXT DEFAULT '', new_allocation_id TEXT DEFAULT '', new_ip TEXT DEFAULT '', bandwidth_package_id TEXT DEFAULT '', old_left_package INTEGER DEFAULT 0, new_joined_package INTEGER DEFAULT 0, client_token TEXT DEFAULT '', profile_json TEXT DEFAULT '{}', steps_json TEXT DEFAULT '[]', dns_snapshot_json TEXT DEFAULT '{}', last_error TEXT DEFAULT '', attempts INTEGER DEFAULT 0, retry_at INTEGER DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS sg_temp_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL, region_id TEXT NOT NULL, security_group_id TEXT NOT NULL, rule_id TEXT DEFAULT '', direction TEXT DEFAULT 'ingress', ip_protocol TEXT DEFAULT 'tcp', port_range TEXT NOT NULL, cidr TEXT NOT NULL, ddns_domain TEXT DEFAULT '', description TEXT DEFAULT '', expires_at INTEGER DEFAULT 0, last_synced_at INTEGER DEFAULT 0, created_at INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS swas_instances (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			group_key TEXT NOT NULL DEFAULT '',
+			account_remark TEXT NOT NULL DEFAULT '',
+			site_type TEXT NOT NULL DEFAULT 'international',
+			region_id TEXT NOT NULL DEFAULT '',
+			instance_id TEXT NOT NULL DEFAULT '',
+			instance_name TEXT NOT NULL DEFAULT '',
+			status TEXT NOT NULL DEFAULT '',
+			public_ip TEXT NOT NULL DEFAULT '',
+			inner_ip TEXT NOT NULL DEFAULT '',
+			plan_id TEXT NOT NULL DEFAULT '',
+			charge_type TEXT NOT NULL DEFAULT '',
+			expired_time TEXT NOT NULL DEFAULT '',
+			cpu INTEGER NOT NULL DEFAULT 0,
+			memory_gb REAL NOT NULL DEFAULT 0,
+			disk_gb INTEGER NOT NULL DEFAULT 0,
+			bandwidth_mbps INTEGER NOT NULL DEFAULT 0,
+			traffic_used_gb REAL NOT NULL DEFAULT 0,
+			traffic_total_gb REAL NOT NULL DEFAULT 0,
+			traffic_remaining_gb REAL NOT NULL DEFAULT 0,
+			traffic_overflow_gb REAL NOT NULL DEFAULT 0,
+			threshold_percent REAL NOT NULL DEFAULT 0,
+			auto_stop_enabled INTEGER NOT NULL DEFAULT 0,
+			auto_stopped_at INTEGER NOT NULL DEFAULT 0,
+			last_sync_at INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(group_key, region_id, instance_id)
+		)`,
+		`CREATE TABLE IF NOT EXISTS stock_watches (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			group_key TEXT NOT NULL DEFAULT '',
+			site_type TEXT NOT NULL DEFAULT 'international',
+			region_id TEXT NOT NULL DEFAULT '',
+			zone_id TEXT NOT NULL DEFAULT '',
+			instance_type TEXT NOT NULL DEFAULT '',
+			spot_strategy TEXT NOT NULL DEFAULT '',
+			max_hourly_price REAL NOT NULL DEFAULT 0,
+			currency TEXT NOT NULL DEFAULT '',
+			alert_on_stock INTEGER NOT NULL DEFAULT 1,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			cooldown_minutes INTEGER NOT NULL DEFAULT 60,
+			last_status TEXT NOT NULL DEFAULT '',
+			last_price REAL NOT NULL DEFAULT 0,
+			last_alert_at INTEGER NOT NULL DEFAULT 0,
+			last_checked_at INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS cdt_status_cache (
+			owner_key TEXT PRIMARY KEY,
+			enabled INTEGER NOT NULL DEFAULT 0,
+			cross_border_enabled INTEGER NOT NULL DEFAULT 0,
+			cross_border_known INTEGER NOT NULL DEFAULT 0,
+			regions_json TEXT NOT NULL DEFAULT '[]',
+			checked_at INTEGER NOT NULL DEFAULT 0
+		)`,
 	}
 	for _, statement := range statements {
 		if _, err := s.DB.Exec(statement); err != nil {
@@ -289,7 +345,19 @@ func (s *Store) migrate() error {
 		{"accounts", "preferred_stop_mode", "TEXT DEFAULT ''"}, {"accounts", "sort_order", "INTEGER DEFAULT 0"},
 		{"accounts", "expired_time", "TEXT DEFAULT ''"}, {"accounts", "auto_release_time", "TEXT DEFAULT ''"}, {"accounts", "deletion_protection", "INTEGER DEFAULT 0"},
 		{"accounts", "custom_name", "TEXT DEFAULT ''"}, {"accounts", "custom_tags", "TEXT DEFAULT ''"}, {"accounts", "custom_note", "TEXT DEFAULT ''"}, {"accounts", "color_tag", "TEXT DEFAULT ''"},
+		{"accounts", "public_ipv6", "TEXT NOT NULL DEFAULT ''"},
+		{"accounts", "internet_charge_type", "TEXT NOT NULL DEFAULT ''"},
+		{"accounts", "traffic_reset_day", "INTEGER NOT NULL DEFAULT 1"},
+		{"accounts", "bw_schedule_enabled", "INTEGER NOT NULL DEFAULT 0"},
+		{"accounts", "bw_schedule_low_start", "TEXT NOT NULL DEFAULT ''"},
+		{"accounts", "bw_schedule_low_end", "TEXT NOT NULL DEFAULT ''"},
+		{"accounts", "bw_schedule_low_mbps", "INTEGER NOT NULL DEFAULT 0"},
+		{"accounts", "bw_schedule_normal_mbps", "INTEGER NOT NULL DEFAULT 0"},
+		{"accounts", "bw_schedule_active", "INTEGER NOT NULL DEFAULT 0"},
 		{"dns_records", "note", "TEXT DEFAULT ''"},
+		{"dns_records", "record_type", "TEXT NOT NULL DEFAULT 'A'"},
+		{"dns_records", "last_ipv6", "TEXT NOT NULL DEFAULT ''"},
+		{"cdt_status_cache", "cross_border_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"traffic_probes", "net_mode", "TEXT DEFAULT 'eip'"}, {"traffic_probes", "peak_bytes", "REAL DEFAULT 0"},
 		{"traffic_probes", "offline_alerted_at", "INTEGER DEFAULT 0"},
 		{"traffic_probes", "cpu_pct", "REAL DEFAULT -1"}, {"traffic_probes", "mem_pct", "REAL DEFAULT -1"},
@@ -413,20 +481,74 @@ func (s *Store) migrateLegacyTrafficStats() error {
 func (s *Store) ResetMonthlyTraffic() error {
 	s.ActionMu.Lock()
 	defer s.ActionMu.Unlock()
-	month := app.BillingNow(time.Now()).Format("2006-01")
+	now := time.Now()
+	month := app.BillingNow(now).Format("2006-01")
 	if _, err := s.DB.Exec(`DELETE FROM traffic_stops WHERE month<>?`, month); err != nil {
 		return fmt.Errorf("reset stop attempts: %w", err)
 	}
-	if _, err := s.DB.Exec(`UPDATE accounts SET traffic_billing_month=? WHERE traffic_billing_month IS NULL OR traffic_billing_month=''`, month); err != nil {
+	if _, err := s.DB.Exec(`UPDATE accounts SET traffic_billing_month=? WHERE COALESCE(traffic_reset_day,1)<=1 AND (traffic_billing_month IS NULL OR traffic_billing_month='')`, month); err != nil {
 		return fmt.Errorf("initialize traffic billing month: %w", err)
 	}
-	if _, err := s.DB.Exec(`UPDATE accounts SET traffic_used=0,traffic_billing_month=?,updated_at=0,schedule_blocked_by_traffic=0,budget_alerted_at=0,protection_suspend_notified_at=0 WHERE traffic_billing_month<>?`, month, month); err != nil {
+	if _, err := s.DB.Exec(`UPDATE accounts SET traffic_used=0,traffic_billing_month=?,updated_at=0,schedule_blocked_by_traffic=0,budget_alerted_at=0,protection_suspend_notified_at=0 WHERE COALESCE(traffic_reset_day,1)<=1 AND traffic_billing_month<>?`, month, month); err != nil {
 		return fmt.Errorf("reset monthly traffic: %w", err)
 	}
-	if _, err := s.DB.Exec(`UPDATE traffic_probes SET tx_bytes=0,rx_bytes=0,monthly_bytes=0,peak_bytes=0,calibration_offset_bytes=0,billing_month=? WHERE billing_month<>'' AND billing_month<>?`, month, month); err != nil {
+	if _, err := s.DB.Exec(`UPDATE traffic_probes SET tx_bytes=0,rx_bytes=0,monthly_bytes=0,peak_bytes=0,calibration_offset_bytes=0,billing_month=? WHERE billing_month<>'' AND billing_month<>? AND account_id NOT IN (SELECT id FROM accounts WHERE COALESCE(traffic_reset_day,1)>1)`, month, month); err != nil {
 		return fmt.Errorf("reset monthly probe traffic: %w", err)
 	}
+	rows, err := s.DB.Query(`SELECT id, COALESCE(traffic_reset_day,1), COALESCE(traffic_billing_month,'') FROM accounts WHERE COALESCE(traffic_reset_day,1) BETWEEN 2 AND 28`)
+	if err != nil {
+		return fmt.Errorf("inspect custom reset-day accounts: %w", err)
+	}
+	type customCycleRow struct {
+		id       int64
+		resetDay int
+		stored   string
+	}
+	var customRows []customCycleRow
+	for rows.Next() {
+		var r customCycleRow
+		if err := rows.Scan(&r.id, &r.resetDay, &r.stored); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan custom reset-day account: %w", err)
+		}
+		customRows = append(customRows, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate custom reset-day accounts: %w", err)
+	}
+	rows.Close()
+	for _, r := range customRows {
+		cycleKey := app.BillingCycleKey(now, r.resetDay)
+		if r.stored == "" {
+			if _, err := s.DB.Exec(`UPDATE accounts SET traffic_billing_month=? WHERE id=?`, cycleKey, r.id); err != nil {
+				return fmt.Errorf("initialize custom cycle month: %w", err)
+			}
+		} else if r.stored != cycleKey {
+			if _, err := s.DB.Exec(`UPDATE accounts SET traffic_used=0,traffic_billing_month=?,updated_at=0,schedule_blocked_by_traffic=0,budget_alerted_at=0,protection_suspend_notified_at=0 WHERE id=?`, cycleKey, r.id); err != nil {
+				return fmt.Errorf("reset custom cycle traffic: %w", err)
+			}
+		}
+		if _, err := s.DB.Exec(`UPDATE traffic_probes SET tx_bytes=0,rx_bytes=0,monthly_bytes=0,peak_bytes=0,calibration_offset_bytes=0,billing_month=? WHERE account_id=? AND billing_month<>'' AND billing_month<>?`, cycleKey, r.id, cycleKey); err != nil {
+			return fmt.Errorf("reset custom cycle probe traffic: %w", err)
+		}
+	}
 	return nil
+}
+
+var secretSettingKeys = []string{
+	"notify_password",
+	"notify_tg_token",
+	"notify_tg_proxy_pass",
+	"ddns_cf_token",
+	"ddns_secret_alidns",
+	"ddns_secret_dnspod",
+	"ddns_secret_huawei",
+	"backup_secret",
+	"backup_password",
+	"notify_wh_headers",
+	"notify_bark_device_key",
+	"notify_bark_basic_pass",
 }
 
 func (s *Store) migratePlaintextSecrets() error {
@@ -464,7 +586,7 @@ func (s *Store) migratePlaintextSecrets() error {
 		}
 	}
 
-	for _, key := range []string{"notify_password", "notify_tg_token", "notify_tg_proxy_pass", "ddns_cf_token", "notify_wh_headers", "notify_bark_device_key", "notify_bark_basic_pass"} {
+	for _, key := range secretSettingKeys {
 		var value string
 		err := s.DB.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&value)
 		if errors.Is(err, sql.ErrNoRows) || value == "" || strings.HasPrefix(value, "ENC1") {
@@ -800,9 +922,76 @@ func (s *Store) PruneMaintenance(now time.Time) error {
 	if _, err = s.DB.Exec(`DELETE FROM ecs_create_tasks WHERE status IN ('success','failed') AND updated_at<?`, now.Add(-30*24*time.Hour).Unix()); err != nil {
 		return err
 	}
+	if err = s.pruneEphemeralSettings(now); err != nil {
+		return err
+	}
 	_, _ = s.DB.Exec(`PRAGMA optimize`)
 	_, _ = s.DB.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
 	return nil
+}
+
+func isAllASCIIUnsignedDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Store) pruneEphemeralSettings(now time.Time) error {
+	cutoffUnix := now.Add(-60 * 24 * time.Hour).Unix()
+	cutoffMonth := app.BillingNow(now.Add(-60 * 24 * time.Hour)).Format("2006-01")
+	rows, err := s.DB.Query(`SELECT key,value FROM settings WHERE key GLOB 'dedup_*' OR key GLOB 'anomaly_*' OR key GLOB 'confirm_*' OR key GLOB 'warn_*' OR key GLOB 'paid_*' OR key GLOB 'budget_all_exhausted_*'`)
+	if err != nil {
+		return err
+	}
+	var expiredKeys []string
+	for rows.Next() {
+		var k, v string
+		if scanErr := rows.Scan(&k, &v); scanErr != nil {
+			rows.Close()
+			return scanErr
+		}
+		vTrim := strings.TrimSpace(v)
+		// Only treat 10+ digit (>= 2001-09-09) pure unsigned integers as Unix timestamps
+		// so non-numeric values (JSON payloads) and small numbers (warn_* percentage levels)
+		// are never mistakenly pruned as expired timestamps.
+		if isAllASCIIUnsignedDigits(vTrim) {
+			if ts, parseErr := strconv.ParseInt(vTrim, 10, 64); parseErr == nil && ts >= 1_000_000_000 && ts < cutoffUnix {
+				expiredKeys = append(expiredKeys, k)
+				continue
+			}
+		}
+		if (strings.HasPrefix(k, "confirm_") || strings.HasPrefix(k, "warn_")) && len(k) > 8 && k[len(k)-8] == '_' {
+			suffix := k[len(k)-7:]
+			if validBillingMonth(suffix) && suffix < cutoffMonth {
+				expiredKeys = append(expiredKeys, k)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(expiredKeys) == 0 {
+		return nil
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, k := range expiredKeys {
+		if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, k); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Vacuum() error {
@@ -828,15 +1017,70 @@ func (s *Store) ClearLoginFailures(ip string) {
 
 func (s *Store) IsInitialized() bool { return s.GetSetting("admin_password", "") != "" }
 
-func (s *Store) SetAdminPassword(password string) error {
+// HashAdminPassword validates password byte length constraints and returns its
+// bcrypt hash without mutating the database, allowing callers to commit the
+// password atomically alongside other settings.
+func HashAdminPassword(password string) (string, error) {
 	if len(password) < 6 || len(password) > 72 {
-		return fmt.Errorf("管理员密码需要 6 到 72 字节")
+		return "", fmt.Errorf("管理员密码需要 6 到 72 字节")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
+		return "", err
+	}
+	return string(hash), nil
+}
+
+func (s *Store) SetAdminPassword(password string) error {
+	hash, err := HashAdminPassword(password)
+	if err != nil {
 		return err
 	}
-	return s.SetSetting("admin_password", string(hash))
+	return s.SetSetting("admin_password", hash)
+}
+
+// SaveConfigAtomic writes settings (optionally including a new admin_password
+// hash), verifies the passkey lockout guard when password login is disabled,
+// and revokes other auth artifacts all within a single SQLite transaction.
+func (s *Store) SaveConfigAtomic(values map[string]string, requirePasskey, revokeAuth bool, keepRawSessionID string) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if requirePasskey {
+		var count int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM passkey_credentials`).Scan(&count); err != nil {
+			return err
+		}
+		if count == 0 {
+			return fmt.Errorf("关闭密码登录前请先设置至少一个 Passkey")
+		}
+	}
+	for k, v := range values {
+		if _, err = tx.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, k, v); err != nil {
+			return err
+		}
+	}
+	if revokeAuth {
+		keep := strings.TrimSpace(keepRawSessionID)
+		if keep == "" {
+			if _, err = tx.Exec(`DELETE FROM sessions`); err != nil {
+				return err
+			}
+		} else {
+			if _, err = tx.Exec(`DELETE FROM sessions WHERE id<>?`, hashToken(keep)); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec(`DELETE FROM passkey_challenges`); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`DELETE FROM telegram_action_tokens`); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) CheckAdminPassword(password string) bool {
@@ -950,27 +1194,19 @@ func (s *Store) Session(rawID string) (csrf string, ok bool) {
 	}
 	now := time.Now().Unix()
 	hashedID := hashToken(rawID)
-	var storedID, storedCSRF string
+	var storedCSRF string
 	var expires int64
-	err := s.DB.QueryRow(`SELECT id,csrf_token,expires_at FROM sessions WHERE id=?`, hashedID).Scan(&storedID, &storedCSRF, &expires)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = s.DB.QueryRow(`SELECT id,csrf_token,expires_at FROM sessions WHERE id=?`, rawID).Scan(&storedID, &storedCSRF, &expires)
-	}
+	err := s.DB.QueryRow(`SELECT csrf_token,expires_at FROM sessions WHERE id=?`, hashedID).Scan(&storedCSRF, &expires)
 	if err != nil {
 		return "", false
 	}
 	if expires < now {
-		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE id=?`, storedID)
+		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE id=?`, hashedID)
 		return "", false
 	}
 	plainCSRF, decErr := s.OpenSecret(storedCSRF)
 	if decErr != nil {
 		return "", false
-	}
-	if storedID == rawID && storedID != hashedID {
-		if sealed, sealErr := s.Seal(plainCSRF); sealErr == nil {
-			_, _ = s.DB.Exec(`UPDATE sessions SET id=?,csrf_token=? WHERE id=?`, hashedID, sealed, rawID)
-		}
 	}
 	return plainCSRF, true
 }
@@ -982,17 +1218,13 @@ func (s *Store) SessionCreatedAt(rawID string) (int64, bool) {
 	}
 	now := time.Now().Unix()
 	hashedID := hashToken(rawID)
-	var storedID string
 	var createdAt, expiresAt int64
-	err := s.DB.QueryRow(`SELECT id,created_at,expires_at FROM sessions WHERE id=?`, hashedID).Scan(&storedID, &createdAt, &expiresAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = s.DB.QueryRow(`SELECT id,created_at,expires_at FROM sessions WHERE id=?`, rawID).Scan(&storedID, &createdAt, &expiresAt)
-	}
+	err := s.DB.QueryRow(`SELECT created_at,expires_at FROM sessions WHERE id=?`, hashedID).Scan(&createdAt, &expiresAt)
 	if err != nil {
 		return 0, false
 	}
 	if expiresAt < now {
-		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE id=?`, storedID)
+		_, _ = s.DB.Exec(`DELETE FROM sessions WHERE id=?`, hashedID)
 		return 0, false
 	}
 	return createdAt, true
@@ -1106,11 +1338,14 @@ const accountSelectColumns = `id,
 		COALESCE(last_seen_at,0),COALESCE(missing_count,0),COALESCE(missing_since,0),COALESCE(cloud_presence,'present'),COALESCE(is_deleted,0),
 		COALESCE(preferred_stop_mode,''),COALESCE(sort_order,0),
 		COALESCE(expired_time,''),COALESCE(auto_release_time,''),COALESCE(deletion_protection,0),
-		COALESCE(custom_name,''),COALESCE(custom_tags,''),COALESCE(custom_note,''),COALESCE(color_tag,'')`
+		COALESCE(custom_name,''),COALESCE(custom_tags,''),COALESCE(custom_note,''),COALESCE(color_tag,''),
+		COALESCE(public_ipv6,''),COALESCE(internet_charge_type,''),COALESCE(traffic_reset_day,1),
+		COALESCE(bw_schedule_enabled,0),COALESCE(bw_schedule_low_start,''),COALESCE(bw_schedule_low_end,''),
+		COALESCE(bw_schedule_low_mbps,0),COALESCE(bw_schedule_normal_mbps,0),COALESCE(bw_schedule_active,0)`
 
 func (s *Store) scanAccount(scanner interface{ Scan(...any) error }) (app.Account, error) {
 	var a app.Account
-	var flags [9]int
+	var flags [11]int
 	err := scanner.Scan(
 		&a.ID, &a.AccessKeyID, &a.AccessKeySecret, &a.RegionID, &a.InstanceID, &a.MaxTraffic,
 		&flags[0], &a.ScheduleMode, &flags[1], &flags[2], &a.StartTime, &a.StopTime, &a.ScheduleWeekdays, &a.StartCron, &a.StopCron,
@@ -1127,6 +1362,9 @@ func (s *Store) scanAccount(scanner interface{ Scan(...any) error }) (app.Accoun
 		&a.PreferredStopMode, &a.SortOrder,
 		&a.ExpiredTime, &a.AutoReleaseTime, &flags[8],
 		&a.CustomName, &a.CustomTags, &a.CustomNote, &a.ColorTag,
+		&a.PublicIPv6, &a.InternetChargeType, &a.TrafficResetDay,
+		&flags[9], &a.BwScheduleLowStart, &a.BwScheduleLowEnd,
+		&a.BwScheduleLowMbps, &a.BwScheduleNormalMbps, &flags[10],
 	)
 	if err != nil {
 		return a, err
@@ -1139,8 +1377,12 @@ func (s *Store) scanAccount(scanner interface{ Scan(...any) error }) (app.Accoun
 	if a.ScheduleMode == "" {
 		a.ScheduleMode = "daily"
 	}
+	if a.TrafficResetDay < 1 || a.TrafficResetDay > 28 {
+		a.TrafficResetDay = 1
+	}
 	a.ScheduleEnabled, a.ScheduleStartEnabled, a.ScheduleStopEnabled = flags[0] != 0, flags[1] != 0, flags[2] != 0
 	a.AutoStartBlocked, a.ScheduleStopActive, a.ScheduleBlockedByTraffic, a.EIPManaged, a.ProtectionSuspended, a.DeletionProtection = flags[3] != 0, flags[4] != 0, flags[5] != 0, flags[6] != 0, flags[7] != 0, flags[8] != 0
+	a.BwScheduleEnabled, a.BwScheduleActive = flags[9] != 0, flags[10] != 0
 	return a, nil
 }
 
@@ -1195,7 +1437,9 @@ func (s *Store) SaveObservation(a app.Account) error {
         vpc_id=?,vswitch_id=?,security_group_id=?,zone_id=?,cpu=?,memory=?,os_name=?,stopped_mode=?,
         health_status=?,traffic_api_status=?,traffic_api_message=?,protection_suspended=?,
         protection_suspend_reason=?,protection_suspend_notified_at=?,last_seen_at=?,missing_count=?,missing_since=?,cloud_presence=?,
-        expired_time=?,auto_release_time=?,deletion_protection=?
+        expired_time=?,auto_release_time=?,deletion_protection=?,
+        public_ipv6=CASE WHEN ?<>'' THEN ? ELSE public_ipv6 END,
+        internet_charge_type=CASE WHEN ?<>'' THEN ? ELSE internet_charge_type END
         WHERE id=? AND access_key_id=? AND region_id=? AND instance_id=? AND group_key=? AND is_deleted=0
         AND COALESCE(last_seen_at,0)<=? AND COALESCE(instance_status,'')<>'Releasing'
         AND (COALESCE(traffic_billing_month,'')='' OR traffic_billing_month<=? OR ?='')`,
@@ -1206,6 +1450,8 @@ func (s *Store) SaveObservation(a app.Account) error {
 		a.HealthStatus, a.TrafficAPIStatus, a.TrafficAPIMessage, boolInt(a.ProtectionSuspended),
 		a.ProtectionSuspendReason, a.ProtectionNotifiedAt, a.LastSeenAt, a.MissingCount, a.MissingSince, a.CloudPresence,
 		a.ExpiredTime, a.AutoReleaseTime, boolInt(a.DeletionProtection),
+		a.PublicIPv6, a.PublicIPv6,
+		a.InternetChargeType, a.InternetChargeType,
 		a.ID, a.AccessKeyID, a.RegionID, a.InstanceID, a.GroupKey, a.LastSeenAt, a.TrafficBillingMonth, a.TrafficBillingMonth)
 	return err
 }
@@ -1422,6 +1668,10 @@ func (s *Store) writeAccount(a app.Account, observation bool) error {
 	customTags := app.JoinTags(app.SplitTags(a.CustomTags))
 	customNote := app.TruncateRunes(a.CustomNote, 300)
 	colorTag := app.NormalizeColorTag(a.ColorTag)
+	resetDay := a.TrafficResetDay
+	if resetDay < 1 || resetDay > 28 {
+		resetDay = 1
+	}
 	args := []any{
 		idValue, a.AccessKeyID, secret, a.RegionID, a.InstanceID, a.MaxTraffic,
 		boolInt(a.ScheduleEnabled), a.ScheduleMode, boolInt(a.ScheduleStartEnabled), boolInt(a.ScheduleStopEnabled), a.StartTime, a.StopTime, a.ScheduleWeekdays, a.StartCron, a.StopCron,
@@ -1438,10 +1688,13 @@ func (s *Store) writeAccount(a app.Account, observation bool) error {
 		a.PreferredStopMode, a.SortOrder,
 		a.ExpiredTime, a.AutoReleaseTime, boolInt(a.DeletionProtection),
 		customName, customTags, customNote, colorTag,
+		strings.TrimSpace(a.PublicIPv6), strings.TrimSpace(a.InternetChargeType), resetDay,
+		boolInt(a.BwScheduleEnabled), strings.TrimSpace(a.BwScheduleLowStart), strings.TrimSpace(a.BwScheduleLowEnd),
+		a.BwScheduleLowMbps, a.BwScheduleNormalMbps, boolInt(a.BwScheduleActive),
 	}
-	columns := "id,access_key_id,access_key_secret,region_id,instance_id,max_traffic,schedule_enabled,schedule_mode,schedule_start_enabled,schedule_stop_enabled,start_time,stop_time,schedule_weekdays,start_cron,stop_cron,traffic_used,traffic_billing_month,instance_status,updated_at,last_keep_alive_at,auto_start_blocked,schedule_last_start_date,schedule_last_stop_date,schedule_stop_active,schedule_blocked_by_traffic,remark,site_type,group_key,instance_name,instance_type,instance_charge_type,spot_strategy,spot_price_limit,internet_max_bandwidth_out,public_ip,public_ip_mode,eip_allocation_id,eip_address,eip_managed,private_ip,vpc_id,vswitch_id,security_group_id,zone_id,cpu,memory,os_name,stopped_mode,health_status,traffic_api_status,traffic_api_message,protection_suspended,protection_suspend_reason,protection_suspend_notified_at,soft_breaker_state,soft_breaker_meta,balance_alerted_at,budget_alerted_at,last_seen_at,missing_count,missing_since,cloud_presence,is_deleted,preferred_stop_mode,sort_order,expired_time,auto_release_time,deletion_protection,custom_name,custom_tags,custom_note,color_tag"
+	columns := "id,access_key_id,access_key_secret,region_id,instance_id,max_traffic,schedule_enabled,schedule_mode,schedule_start_enabled,schedule_stop_enabled,start_time,stop_time,schedule_weekdays,start_cron,stop_cron,traffic_used,traffic_billing_month,instance_status,updated_at,last_keep_alive_at,auto_start_blocked,schedule_last_start_date,schedule_last_stop_date,schedule_stop_active,schedule_blocked_by_traffic,remark,site_type,group_key,instance_name,instance_type,instance_charge_type,spot_strategy,spot_price_limit,internet_max_bandwidth_out,public_ip,public_ip_mode,eip_allocation_id,eip_address,eip_managed,private_ip,vpc_id,vswitch_id,security_group_id,zone_id,cpu,memory,os_name,stopped_mode,health_status,traffic_api_status,traffic_api_message,protection_suspended,protection_suspend_reason,protection_suspend_notified_at,soft_breaker_state,soft_breaker_meta,balance_alerted_at,budget_alerted_at,last_seen_at,missing_count,missing_since,cloud_presence,is_deleted,preferred_stop_mode,sort_order,expired_time,auto_release_time,deletion_protection,custom_name,custom_tags,custom_note,color_tag,public_ipv6,internet_charge_type,traffic_reset_day,bw_schedule_enabled,bw_schedule_low_start,bw_schedule_low_end,bw_schedule_low_mbps,bw_schedule_normal_mbps,bw_schedule_active"
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")
-	_, err = s.DB.Exec(`INSERT INTO accounts(`+columns+`) VALUES(`+placeholders+`) ON CONFLICT(id) DO UPDATE SET access_key_id=excluded.access_key_id,access_key_secret=excluded.access_key_secret,region_id=excluded.region_id,instance_id=excluded.instance_id,max_traffic=excluded.max_traffic,schedule_enabled=excluded.schedule_enabled,schedule_mode=excluded.schedule_mode,schedule_start_enabled=excluded.schedule_start_enabled,schedule_stop_enabled=excluded.schedule_stop_enabled,start_time=excluded.start_time,stop_time=excluded.stop_time,schedule_weekdays=excluded.schedule_weekdays,start_cron=excluded.start_cron,stop_cron=excluded.stop_cron,traffic_used=excluded.traffic_used,traffic_billing_month=excluded.traffic_billing_month,instance_status=excluded.instance_status,updated_at=excluded.updated_at,last_keep_alive_at=excluded.last_keep_alive_at,auto_start_blocked=CASE WHEN ? THEN accounts.auto_start_blocked ELSE excluded.auto_start_blocked END,schedule_last_start_date=excluded.schedule_last_start_date,schedule_stop_active=excluded.schedule_stop_active,schedule_last_stop_date=excluded.schedule_last_stop_date,schedule_blocked_by_traffic=CASE WHEN ? THEN accounts.schedule_blocked_by_traffic ELSE excluded.schedule_blocked_by_traffic END,remark=excluded.remark,site_type=excluded.site_type,group_key=excluded.group_key,instance_name=excluded.instance_name,instance_type=excluded.instance_type,instance_charge_type=excluded.instance_charge_type,spot_strategy=excluded.spot_strategy,spot_price_limit=excluded.spot_price_limit,internet_max_bandwidth_out=excluded.internet_max_bandwidth_out,public_ip=excluded.public_ip,public_ip_mode=excluded.public_ip_mode,eip_allocation_id=excluded.eip_allocation_id,eip_address=excluded.eip_address,eip_managed=excluded.eip_managed,private_ip=excluded.private_ip,vpc_id=excluded.vpc_id,vswitch_id=excluded.vswitch_id,security_group_id=excluded.security_group_id,zone_id=excluded.zone_id,cpu=excluded.cpu,memory=excluded.memory,os_name=excluded.os_name,stopped_mode=excluded.stopped_mode,health_status=excluded.health_status,traffic_api_status=excluded.traffic_api_status,traffic_api_message=excluded.traffic_api_message,protection_suspended=excluded.protection_suspended,protection_suspend_reason=excluded.protection_suspend_reason,protection_suspend_notified_at=excluded.protection_suspend_notified_at,soft_breaker_state=CASE WHEN ? THEN accounts.soft_breaker_state ELSE excluded.soft_breaker_state END,soft_breaker_meta=CASE WHEN ? THEN accounts.soft_breaker_meta ELSE excluded.soft_breaker_meta END,balance_alerted_at=excluded.balance_alerted_at,budget_alerted_at=excluded.budget_alerted_at,last_seen_at=excluded.last_seen_at,missing_count=excluded.missing_count,missing_since=excluded.missing_since,cloud_presence=excluded.cloud_presence,is_deleted=excluded.is_deleted,preferred_stop_mode=CASE WHEN ? AND excluded.preferred_stop_mode='' THEN accounts.preferred_stop_mode ELSE excluded.preferred_stop_mode END,sort_order=CASE WHEN ? AND excluded.sort_order=0 THEN accounts.sort_order ELSE excluded.sort_order END,expired_time=excluded.expired_time,auto_release_time=excluded.auto_release_time,deletion_protection=excluded.deletion_protection,custom_name=CASE WHEN ? OR excluded.custom_name='' THEN accounts.custom_name ELSE excluded.custom_name END,custom_tags=CASE WHEN ? OR excluded.custom_tags='' THEN accounts.custom_tags ELSE excluded.custom_tags END,custom_note=CASE WHEN ? OR excluded.custom_note='' THEN accounts.custom_note ELSE excluded.custom_note END,color_tag=CASE WHEN ? OR excluded.color_tag='' THEN accounts.color_tag ELSE excluded.color_tag END`, append(args, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation)...)
+	_, err = s.DB.Exec(`INSERT INTO accounts(`+columns+`) VALUES(`+placeholders+`) ON CONFLICT(id) DO UPDATE SET access_key_id=excluded.access_key_id,access_key_secret=excluded.access_key_secret,region_id=excluded.region_id,instance_id=excluded.instance_id,max_traffic=excluded.max_traffic,schedule_enabled=excluded.schedule_enabled,schedule_mode=excluded.schedule_mode,schedule_start_enabled=excluded.schedule_start_enabled,schedule_stop_enabled=excluded.schedule_stop_enabled,start_time=excluded.start_time,stop_time=excluded.stop_time,schedule_weekdays=excluded.schedule_weekdays,start_cron=excluded.start_cron,stop_cron=excluded.stop_cron,traffic_used=excluded.traffic_used,traffic_billing_month=excluded.traffic_billing_month,instance_status=excluded.instance_status,updated_at=excluded.updated_at,last_keep_alive_at=excluded.last_keep_alive_at,auto_start_blocked=CASE WHEN ? THEN accounts.auto_start_blocked ELSE excluded.auto_start_blocked END,schedule_last_start_date=excluded.schedule_last_start_date,schedule_stop_active=excluded.schedule_stop_active,schedule_last_stop_date=excluded.schedule_last_stop_date,schedule_blocked_by_traffic=CASE WHEN ? THEN accounts.schedule_blocked_by_traffic ELSE excluded.schedule_blocked_by_traffic END,remark=excluded.remark,site_type=excluded.site_type,group_key=excluded.group_key,instance_name=excluded.instance_name,instance_type=excluded.instance_type,instance_charge_type=excluded.instance_charge_type,spot_strategy=excluded.spot_strategy,spot_price_limit=excluded.spot_price_limit,internet_max_bandwidth_out=excluded.internet_max_bandwidth_out,public_ip=excluded.public_ip,public_ip_mode=excluded.public_ip_mode,eip_allocation_id=excluded.eip_allocation_id,eip_address=excluded.eip_address,eip_managed=excluded.eip_managed,private_ip=excluded.private_ip,vpc_id=excluded.vpc_id,vswitch_id=excluded.vswitch_id,security_group_id=excluded.security_group_id,zone_id=excluded.zone_id,cpu=excluded.cpu,memory=excluded.memory,os_name=excluded.os_name,stopped_mode=excluded.stopped_mode,health_status=excluded.health_status,traffic_api_status=excluded.traffic_api_status,traffic_api_message=excluded.traffic_api_message,protection_suspended=excluded.protection_suspended,protection_suspend_reason=excluded.protection_suspend_reason,protection_suspend_notified_at=excluded.protection_suspend_notified_at,soft_breaker_state=CASE WHEN ? THEN accounts.soft_breaker_state ELSE excluded.soft_breaker_state END,soft_breaker_meta=CASE WHEN ? THEN accounts.soft_breaker_meta ELSE excluded.soft_breaker_meta END,balance_alerted_at=excluded.balance_alerted_at,budget_alerted_at=excluded.budget_alerted_at,last_seen_at=excluded.last_seen_at,missing_count=excluded.missing_count,missing_since=excluded.missing_since,cloud_presence=excluded.cloud_presence,is_deleted=excluded.is_deleted,preferred_stop_mode=CASE WHEN ? AND excluded.preferred_stop_mode='' THEN accounts.preferred_stop_mode ELSE excluded.preferred_stop_mode END,sort_order=CASE WHEN ? AND excluded.sort_order=0 THEN accounts.sort_order ELSE excluded.sort_order END,expired_time=excluded.expired_time,auto_release_time=excluded.auto_release_time,deletion_protection=excluded.deletion_protection,custom_name=CASE WHEN ? OR excluded.custom_name='' THEN accounts.custom_name ELSE excluded.custom_name END,custom_tags=CASE WHEN ? OR excluded.custom_tags='' THEN accounts.custom_tags ELSE excluded.custom_tags END,custom_note=CASE WHEN ? OR excluded.custom_note='' THEN accounts.custom_note ELSE excluded.custom_note END,color_tag=CASE WHEN ? OR excluded.color_tag='' THEN accounts.color_tag ELSE excluded.color_tag END,public_ipv6=CASE WHEN ? AND excluded.public_ipv6='' THEN accounts.public_ipv6 ELSE excluded.public_ipv6 END,internet_charge_type=CASE WHEN ? AND excluded.internet_charge_type='' THEN accounts.internet_charge_type ELSE excluded.internet_charge_type END,traffic_reset_day=CASE WHEN ? THEN accounts.traffic_reset_day ELSE excluded.traffic_reset_day END,bw_schedule_enabled=CASE WHEN ? THEN accounts.bw_schedule_enabled ELSE excluded.bw_schedule_enabled END,bw_schedule_low_start=CASE WHEN ? THEN accounts.bw_schedule_low_start ELSE excluded.bw_schedule_low_start END,bw_schedule_low_end=CASE WHEN ? THEN accounts.bw_schedule_low_end ELSE excluded.bw_schedule_low_end END,bw_schedule_low_mbps=CASE WHEN ? THEN accounts.bw_schedule_low_mbps ELSE excluded.bw_schedule_low_mbps END,bw_schedule_normal_mbps=CASE WHEN ? THEN accounts.bw_schedule_normal_mbps ELSE excluded.bw_schedule_normal_mbps END,bw_schedule_active=CASE WHEN ? THEN accounts.bw_schedule_active ELSE excluded.bw_schedule_active END`, append(args, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation, observation)...)
 	return err
 }
 
@@ -1609,8 +1862,10 @@ func (s *Store) RetireMissingAccount(id int64, missingBefore time.Time) (bool, e
 }
 
 func (s *Store) UpdateAccountStatus(id int64, traffic float64, status string, updatedAt int64, metadata map[string]any) error {
+	resetDay := 1
+	_ = s.DB.QueryRow(`SELECT COALESCE(traffic_reset_day,1) FROM accounts WHERE id=? LIMIT 1`, id).Scan(&resetDay)
 	query := `UPDATE accounts SET traffic_used=?,traffic_billing_month=?,instance_status=?,updated_at=?`
-	args := []any{traffic, app.BillingNow(time.Now()).Format("2006-01"), status, updatedAt}
+	args := []any{traffic, app.BillingCycleKey(time.Now(), resetDay), status, updatedAt}
 	for key, column := range map[string]string{"health_status": "health_status", "traffic_api_status": "traffic_api_status", "traffic_api_message": "traffic_api_message", "protection_suspended": "protection_suspended", "protection_suspend_reason": "protection_suspend_reason", "protection_suspend_notified_at": "protection_suspend_notified_at"} {
 		if value, ok := metadata[key]; ok {
 			query += "," + column + "=?"
@@ -1646,7 +1901,7 @@ func (s *Store) BlockCurrentlyStoppedInstances() error {
 }
 
 func (s *Store) UpdateNetwork(id int64, fields map[string]any) error {
-	allowed := map[string]bool{"public_ip": true, "public_ip_mode": true, "eip_allocation_id": true, "eip_address": true, "eip_managed": true, "internet_max_bandwidth_out": true}
+	allowed := map[string]bool{"public_ip": true, "public_ip_mode": true, "eip_allocation_id": true, "eip_address": true, "eip_managed": true, "internet_max_bandwidth_out": true, "public_ipv6": true, "internet_charge_type": true}
 	set, args := []string{}, []any{}
 	for key, value := range fields {
 		if allowed[key] {
@@ -1751,6 +2006,9 @@ func (s *Store) RemoveAccountsOutsideGroups(groups []app.AccountGroup) ([]app.Ac
 			return removed, err
 		}
 		removed = append(removed, account)
+	}
+	if err := s.cleanupV4TablesOutsideGroups(keep); err != nil {
+		return removed, err
 	}
 	return removed, nil
 }

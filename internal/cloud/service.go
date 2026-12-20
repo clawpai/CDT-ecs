@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"sort"
 	"strconv"
@@ -25,9 +26,11 @@ type Instance struct {
 	Name               string  `json:"instanceName"`
 	Status             string  `json:"status"`
 	PublicIP           string  `json:"publicIp"`
+	PublicIPv6         string  `json:"publicIpv6,omitempty"`
 	PrivateIP          string  `json:"privateIp"`
 	InstanceType       string  `json:"instanceType"`
 	InstanceChargeType string  `json:"instanceChargeType,omitempty"`
+	InternetChargeType string  `json:"internetChargeType,omitempty"`
 	SpotStrategy       string  `json:"spotStrategy,omitempty"`
 	SpotPriceLimit     float64 `json:"spotPriceLimit,omitempty"`
 	VPCID              string  `json:"vpcId,omitempty"`
@@ -201,8 +204,19 @@ type BandwidthEIPClient interface {
 const softBreakerSGDescription = "ecs-controller-soft-breaker"
 
 type Service struct {
-	Region                         string
-	ECS, VPC, EIP, CMS, CDT, BSS *RPCClient
+	Region                            string
+	ECS, VPC, EIP, CMS, CDT, BSS, RAM *RPCClient
+	SWASEndpoint                      string
+}
+
+// ValidateRegion validates an Alibaba Cloud region identifier before using it
+// to build regional OpenAPI endpoints.
+func ValidateRegion(region string) error {
+	trimmed := strings.TrimSpace(region)
+	if !app.ValidRegionID(trimmed) {
+		return fmt.Errorf("无效的阿里云地域标识: %q", region)
+	}
+	return nil
 }
 
 func NewRPCService(accessKey, secret, region string) *Service {
@@ -224,16 +238,18 @@ func NewRPCService(accessKey, secret, region string) *Service {
 		return http.ErrUseLastResponse
 	}
 	base := func(product, version, endpoint, prefix string, regionalErr error) *RPCClient {
+		hc := &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect}
 		return &RPCClient{
-			HTTPClient:      &http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect},
-			Endpoint:        endpoint,
-			Version:         version,
-			Product:         product,
-			AccessKey:       accessKey,
-			Secret:          secret,
-			defaultEndpoint: endpoint,
-			defaultPrefix:   prefix,
-			initErr:         regionalErr,
+			HTTPClient:        hc,
+			Endpoint:          endpoint,
+			Version:           version,
+			Product:           product,
+			AccessKey:         accessKey,
+			Secret:            secret,
+			defaultEndpoint:   endpoint,
+			defaultPrefix:     prefix,
+			defaultHTTPClient: hc,
+			initErr:           regionalErr,
 		}
 	}
 	return &Service{
@@ -244,6 +260,7 @@ func NewRPCService(accessKey, secret, region string) *Service {
 		CMS:    base("Cms", "2019-01-01", cmsEndpoint, "metrics", nil),
 		CDT:    base("CDT", "2021-08-13", "https://cdt.aliyuncs.com/", "", nil),
 		BSS:    base("BssOpenApi", "2017-12-14", "https://business.aliyuncs.com/", "", nil),
+		RAM:    base("Ram", "2015-05-01", "https://ram.aliyuncs.com/", "", nil),
 	}
 }
 
@@ -321,6 +338,98 @@ func (s *Service) eipClient(region string) (*RPCClient, error) {
 	clone := *s.EIP
 	clone.Endpoint = ep
 	clone.defaultEndpoint = ep
+	return &clone, nil
+}
+
+// RAMClient returns an RPCClient targeting Alibaba Cloud RAM (2015-05-01,
+// https://ram.aliyuncs.com/), preserving custom endpoint/HTTPClient overrides
+// for unit tests.
+func (s *Service) RAMClient() (*RPCClient, error) {
+	if s == nil {
+		return nil, fmt.Errorf("cloud client is not configured")
+	}
+	const defaultRAMEndpoint = "https://ram.aliyuncs.com/"
+	ramCustomized := s.RAM != nil && (s.RAM.hasCustomEndpoint() || (s.RAM.HTTPClient != nil && s.RAM.HTTPClient != s.RAM.defaultHTTPClient))
+	ecsCustomized := s.ECS != nil && (s.ECS.hasCustomEndpoint() || (s.ECS.HTTPClient != nil && s.ECS.HTTPClient != s.ECS.defaultHTTPClient))
+	if s.RAM != nil && (ramCustomized || !ecsCustomized) {
+		clone := *s.RAM
+		if clone.Product == "" {
+			clone.Product = "Ram"
+		}
+		if clone.Version == "" {
+			clone.Version = "2015-05-01"
+		}
+		if clone.Endpoint == "" {
+			clone.Endpoint = defaultRAMEndpoint
+			clone.defaultEndpoint = defaultRAMEndpoint
+		}
+		clone.initErr = nil
+		clone.defaultPrefix = ""
+		return &clone, nil
+	}
+	base := s.ECS
+	if base == nil {
+		base = s.RAM
+	}
+	if base == nil {
+		return nil, fmt.Errorf("cloud client is not configured")
+	}
+	clone := *base
+	clone.Product = "Ram"
+	clone.Version = "2015-05-01"
+	clone.initErr = nil
+	clone.defaultPrefix = ""
+	if !base.hasCustomEndpoint() {
+		clone.Endpoint = defaultRAMEndpoint
+		clone.defaultEndpoint = defaultRAMEndpoint
+	}
+	return &clone, nil
+}
+
+// SWAS returns a regional RPCClient targeting Alibaba Cloud Simple Application
+// Server (SWAS-OPEN, 2020-06-01, https://swas.<region>.aliyuncs.com/),
+// validating region and preserving SWASEndpoint/custom endpoint overrides.
+func (s *Service) SWAS(region string) (*RPCClient, error) {
+	if s == nil {
+		return nil, fmt.Errorf("cloud client is not configured")
+	}
+	base := s.ECS
+	if base == nil {
+		base = s.VPC
+	}
+	if base == nil {
+		base = s.CDT
+	}
+	if base == nil {
+		base = s.RAM
+	}
+	if base == nil || base.AccessKey == "" || base.Secret == "" {
+		return nil, fmt.Errorf("cloud client is not configured")
+	}
+	trimmedRegion := strings.TrimSpace(region)
+	if trimmedRegion == "" {
+		trimmedRegion = strings.TrimSpace(s.Region)
+	}
+	if err := ValidateRegion(trimmedRegion); err != nil {
+		return nil, err
+	}
+	defaultEP := "https://swas." + trimmedRegion + ".aliyuncs.com/"
+	ep := defaultEP
+	prefix := "swas"
+	if custom := strings.TrimSpace(s.SWASEndpoint); custom != "" {
+		ep = custom
+		prefix = ""
+	} else if base.hasCustomEndpoint() {
+		ep = base.Endpoint
+		prefix = ""
+	}
+	clone := *base
+	clone.Product = "SWAS-OPEN"
+	clone.Version = "2020-06-01"
+	clone.Endpoint = ep
+	clone.defaultEndpoint = defaultEP
+	clone.defaultPrefix = prefix
+	clone.initErr = nil
 	return &clone, nil
 }
 
@@ -456,7 +565,11 @@ func (s *Service) DescribeAvailableZonesWithSpot(ctx context.Context, region, in
 	if diskCategory != "" {
 		params["SystemDiskCategory"] = diskCategory
 	}
-	result, err := s.ECS.Call(ctx, "DescribeAvailableResource", params)
+	ecs, err := s.ecsClient(region)
+	if err != nil {
+		return nil, err
+	}
+	result, err := ecs.Call(ctx, "DescribeAvailableResource", params)
 	if err != nil {
 		return nil, err
 	}
@@ -510,9 +623,10 @@ func (s *Service) DescribeInstances(ctx context.Context, region string) ([]Insta
 	instances := make([]Instance, 0)
 	for page := 1; page <= maxPages; page++ {
 		result, err := s.ECS.Call(ctx, "DescribeInstances", map[string]string{
-			"RegionId":   region,
-			"PageNumber": strconv.Itoa(page),
-			"PageSize":   strconv.Itoa(pageSize),
+			"RegionId":               region,
+			"PageNumber":             strconv.Itoa(page),
+			"PageSize":               strconv.Itoa(pageSize),
+			"AdditionalAttributes.1": "NETWORK_PRIMARY_ENI_IP",
 		})
 		if err != nil {
 			return nil, err
@@ -541,7 +655,11 @@ func (s *Service) DescribeInstance(ctx context.Context, region, id string) (*Ins
 		return nil, fmt.Errorf("查询实例必须指定实例 ID")
 	}
 	ids, _ := json.Marshal([]string{id})
-	result, err := s.ECS.Call(ctx, "DescribeInstances", map[string]string{"RegionId": region, "InstanceIds": string(ids)})
+	result, err := s.ECS.Call(ctx, "DescribeInstances", map[string]string{
+		"RegionId":               region,
+		"InstanceIds":            string(ids),
+		"AdditionalAttributes.1": "NETWORK_PRIMARY_ENI_IP",
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -1175,11 +1293,17 @@ func (s *Service) GetTraffic(ctx context.Context, targetRegion string) (float64,
 			if unmarshalErr := json.Unmarshal([]byte(raw), &details); unmarshalErr != nil {
 				return 0, fmt.Errorf("CDT TrafficDetails invalid JSON: %w", unmarshalErr)
 			}
+			if details == nil {
+				return 0, fmt.Errorf("CDT response missing TrafficDetails")
+			}
 			ok = true
 		}
 	}
-	if !ok || len(details) == 0 {
+	if !ok {
 		return 0, fmt.Errorf("CDT response missing TrafficDetails")
+	}
+	if len(details) == 0 {
+		return 0, nil
 	}
 	targetOverseas := overseasRegion(targetRegion)
 	var bytes float64
@@ -1649,20 +1773,30 @@ func (s *Service) GetInstanceDailyTraffic(ctx context.Context, region, instanceI
 // the most recent data point, never the API request time. If the last hourly
 // bucket is late, use minutes to bridge the gap at the top of the hour.
 func (s *Service) CurrentMonthTraffic(ctx context.Context, instanceID, publicIP string, monthStart, endMS int64) (float64, int64, int, error) {
+	return s.CurrentMonthTrafficForRegion(ctx, s.Region, instanceID, publicIP, monthStart, endMS)
+}
+
+// CurrentMonthTrafficForRegion queries current-month outbound CMS traffic for
+// the given region (falling back to s.Region when region is empty).
+func (s *Service) CurrentMonthTrafficForRegion(ctx context.Context, region, instanceID, publicIP string, monthStart, endMS int64) (float64, int64, int, error) {
+	targetRegion := strings.TrimSpace(region)
+	if targetRegion == "" {
+		targetRegion = s.Region
+	}
 	boundary := time.UnixMilli(endMS).Truncate(time.Hour).UnixMilli()
 	var total float64
 	var last int64
 	var count int
 	if boundary > monthStart {
 		var err error
-		total, last, count, _, err = s.trafficWindowForRegion(ctx, s.Region, instanceID, publicIP, monthStart, boundary, 3600, "1440")
+		total, last, count, _, err = s.trafficWindowForRegion(ctx, targetRegion, instanceID, publicIP, monthStart, boundary, 3600, "1440")
 		if err != nil && !IsMetricNoDataError(err) {
 			return 0, 0, 0, err
 		}
 	}
 	start := max(monthStart, last, endMS-24*3600*1000)
 	if start < endMS {
-		minutes, at, n, _, err := s.trafficWindowForRegion(ctx, s.Region, instanceID, publicIP, start, endMS, 60, "1440")
+		minutes, at, n, _, err := s.trafficWindowForRegion(ctx, targetRegion, instanceID, publicIP, start, endMS, 60, "1440")
 		if err == nil && n > 0 {
 			total += minutes
 			last = at
@@ -2205,12 +2339,22 @@ func instanceFromMap(m map[string]any) Instance {
 			sgID = stringValue(arr[0])
 		}
 	}
-	charge := firstString(m, "InternetChargeType")
+	rawInternetCharge := strings.TrimSpace(stringValue(m["InternetChargeType"]))
+	charge := rawInternetCharge
 	eip, _ := m["EipAddress"].(map[string]any)
 	alloc := firstString(eip, "AllocationId")
+	eipCharge := ""
 	if alloc != "" {
-		charge = firstString(eip, "InternetChargeType")
+		eipCharge = strings.TrimSpace(firstString(eip, "InternetChargeType"))
+		charge = eipCharge
 	}
+	internetChargeType := rawInternetCharge
+	if alloc != "" && eipCharge != "" {
+		internetChargeType = eipCharge
+	} else if internetChargeType == "" {
+		internetChargeType = charge
+	}
+	publicIPv6 := extractPublicIPv6(m)
 	reclaim := false
 	for _, lock := range mapsAt(m, "OperationLocks.LockReason") {
 		if firstString(lock, "LockReason") == "Recycling" {
@@ -2234,9 +2378,11 @@ func instanceFromMap(m map[string]any) Instance {
 		Name:               stringValue(m["InstanceName"]),
 		Status:             stringValue(m["Status"]),
 		PublicIP:           publicIP,
+		PublicIPv6:         publicIPv6,
 		PrivateIP:          privateIP,
 		InstanceType:       firstString(m, "InstanceType", "InstanceTypeId"),
 		InstanceChargeType: chargeType,
+		InternetChargeType: internetChargeType,
 		SpotStrategy:       firstString(m, "SpotStrategy"),
 		SpotPriceLimit:     floatValue(m["SpotPriceLimit"]),
 		SpotDuration:       firstInt(m, "SpotDuration"),
@@ -2302,6 +2448,75 @@ func firstIP(root map[string]any, keys ...string) string {
 		}
 	}
 	return ""
+}
+
+func extractPublicIPv6(m map[string]any) string {
+	nics := mapsAt(m, "NetworkInterfaces.NetworkInterface")
+	var primaryEntry, primaryNICFallback, anyFallback string
+	for _, nic := range nics {
+		nicPrimary := strings.EqualFold(firstString(nic, "Type"), "Primary") || boolField(nic["Primary"])
+		ipv6Rows := mapsAt(nic, "Ipv6Sets.Ipv6Set")
+		for _, row := range ipv6Rows {
+			addr, ok := parsePublicIPv6(firstString(row, "Ipv6Address", "IPv6Address"))
+			if !ok {
+				continue
+			}
+			if boolField(row["Primary"]) {
+				if nicPrimary {
+					return addr
+				}
+				if primaryEntry == "" {
+					primaryEntry = addr
+				}
+			}
+			if nicPrimary && primaryNICFallback == "" {
+				primaryNICFallback = addr
+			}
+			if anyFallback == "" {
+				anyFallback = addr
+			}
+		}
+		if len(ipv6Rows) == 0 {
+			if sets, ok := nic["Ipv6Sets"].(map[string]any); ok {
+				if arr, ok := sets["Ipv6Set"].([]any); ok {
+					for _, item := range arr {
+						if raw, ok := item.(string); ok {
+							if addr, valid := parsePublicIPv6(raw); valid {
+								if nicPrimary && primaryNICFallback == "" {
+									primaryNICFallback = addr
+								}
+								if anyFallback == "" {
+									anyFallback = addr
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if primaryEntry != "" {
+		return primaryEntry
+	}
+	if primaryNICFallback != "" {
+		return primaryNICFallback
+	}
+	return anyFallback
+}
+
+func parsePublicIPv6(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil || !addr.Is6() || addr.Is4In6() {
+		return "", false
+	}
+	if !addr.IsGlobalUnicast() || addr.IsLinkLocalUnicast() || addr.IsLoopback() || addr.IsPrivate() || addr.IsUnspecified() || addr.IsMulticast() {
+		return "", false
+	}
+	return addr.String(), true
 }
 
 func firstNestedIP(root map[string]any, parent string, keys ...string) string {

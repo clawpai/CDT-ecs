@@ -133,6 +133,7 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
    Zero `auto` tracks guarantees .fleet-head/.book-header align pixel-for-pixel with data rows
    and never shift horizontally when toggling Privacy Mode. */
 .book-identity small.acct-note-line { font-family: inherit; }
+.account-book .book-money strong { display: block; overflow-wrap: break-word; word-break: keep-all; }
 @media (min-width: 1181px) {
   .overview .fleet-grid {
     --cols: minmax(0, 1fr) 84px 84px 124px 82px 90px 152px 172px;
@@ -143,8 +144,8 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
   .screen-instances .fleet-row { column-gap: 10px; }
   .screen-instances .fleet-row .actions-cell { gap: 6px; }
   .account-book .book-row {
-    grid-template-columns: minmax(0, 1.15fr) 118px minmax(168px, 1fr) 92px 96px 290px;
-    gap: 14px;
+    grid-template-columns: minmax(0, 1.1fr) 108px minmax(144px, 1fr) 124px 146px 284px;
+    gap: 12px;
   }
   .account-book .book-actions { gap: 6px; }
   .account-book .book-actions .btn { white-space: nowrap; }
@@ -161,10 +162,11 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
   .overview .fleet-row .actions-cell .sticker,
   .screen-instances .fleet-row .actions-cell .sticker { width: 14px; height: 14px; }
   .account-book .book-row {
-    grid-template-columns: minmax(0, 1.15fr) 106px minmax(144px, 1fr) 82px 86px 244px;
+    grid-template-columns: minmax(0, 1.05fr) 98px minmax(126px, 1fr) 108px 128px 236px;
     gap: 8px;
     padding-inline: 12px;
   }
+  .account-book .book-money strong { font-size: 13.5px; }
   .account-book .book-actions { gap: 4px; }
   .account-book .book-actions .btn { min-width: 0; padding: 3px 6px; font-size: 12px; gap: 3px; white-space: nowrap; }
   .account-book .book-actions .btn .sticker { width: 14px; height: 14px; }
@@ -180,8 +182,8 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
   .overview .fleet-row .actions-cell,
   .screen-instances .fleet-row .actions-cell { gap: 5px; }
   .account-book .book-row {
-    grid-template-columns: minmax(0, 1.1fr) 94px minmax(126px, 1fr) 74px 76px 176px;
-    gap: 7px;
+    grid-template-columns: minmax(0, 1fr) 84px minmax(108px, 1fr) 96px 114px 172px;
+    gap: 6px;
     padding-inline: 11px;
   }
   .account-book .book-region-meta { gap: 4px; font-size: 11px; }
@@ -486,7 +488,7 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
   --danger: #b11c39; --danger-bg: #ffe8ec;
   --room-track: color-mix(in srgb, var(--room-text) 16%, var(--room-base));
   --room-selector: color-mix(in srgb, var(--room-base) 88%, var(--room-text));
-  --bill-bg: var(--sky-wash); --bill-ink: var(--sky); --bill-border: transparent;
+  --bill-bg: var(--sky-wash); --bill-ink: color-mix(in srgb, var(--sky) 82%, #000); --bill-border: transparent;
   --chart-stroke: var(--accent); --chart-end: var(--sky); --chart-dot: var(--dusk);
   --meter: linear-gradient(90deg,var(--accent),var(--sky));
   --board: "hero graph" "numbers numbers";
@@ -496,6 +498,7 @@ details.pool-detail[open] > summary::before { transform: rotate(90deg); }
   --panel: color-mix(in srgb, var(--bg) 94%, var(--ink));
   --tint: color-mix(in srgb, var(--accent) 14%, var(--panel));
   --button-ink: var(--bg); --shadow: 0 3px 10px #0002;
+  --bill-ink: var(--sky);
   --live: #86edbe; --live-bg: #10392f; --warn: #ffcb82; --warn-bg: #42301c;
   --danger: #ff96ae; --danger-bg: #48202c;
 }
@@ -1095,7 +1098,7 @@ html { scroll-padding-block-start:74px; }
 }
 
 /* Currency clarity, RMB/USD conversion sub-labels & FX refresh button across all 12 themes */
-.cost-pair .cost-sub { display:block; margin-top:2px; font-size:11px; line-height:1.35; opacity:.82; font-weight:500; color:inherit; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.cost-pair .cost-sub { display:block; margin-top:2px; font-size:11px; line-height:1.35; font-weight:500; color:inherit; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .snapshot .cost-pair small { white-space:normal; flex-wrap:wrap; line-height:1.45; }
 .screen-accounts .account-ribbon .cost-sub { display:block; margin-top:3px; font-size:11.5px; line-height:1.35; color:var(--ink-muted); font-weight:500; font-variant-numeric:tabular-nums; white-space:normal; overflow-wrap:anywhere; }
 .screen-accounts .account-ribbon .exchange { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:6px; }
@@ -1117,7 +1120,7 @@ html { scroll-padding-block-start:74px; }
   .screen-accounts .account-ribbon .cost-sub { font-size:10.5px; }
 }
 @media (max-width:790px) {
-  .cost-pair .cost-sub { flex-basis:100%; width:100%; margin-top:1px; font-size:11px; line-height:1.35; opacity:.82; font-weight:500; }
+  .cost-pair .cost-sub { flex-basis:100%; width:100%; margin-top:1px; font-size:11px; line-height:1.35; font-weight:500; }
   .screen-accounts .account-ribbon .exchange { flex-direction:row; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px 10px; }
   .screen-accounts .account-ribbon .exchange-meta b { padding-top:0; font-size:12.5px; }
   .screen-accounts .account-ribbon .cost-sub { font-size:10.5px; line-height:1.3; white-space:normal; }
@@ -1130,3 +1133,20 @@ html { scroll-padding-block-start:74px; }
   .cost-pair .cost-sub,
   .screen-accounts .account-ribbon .cost-sub { font-size:10px; line-height:1.25; }
 }
+
+/* v4 features polish across all 12 themes (Light + Dark) */
+.addr-cell .ip.ip-v6 { width:100%; max-width:100%; height:auto; min-height:18px; margin-top:2px; font-size:11px; color:var(--ink-muted); }
+.cdt-region-chip { background:var(--panel); border:1px solid var(--border); color:var(--ink); }
+.v4-cost-guard-box { border:1px solid color-mix(in srgb,var(--accent) 26%,var(--border)); }
+.v4-ram-module-card.active { border-color:color-mix(in srgb,var(--accent) 48%,var(--border)); background:color-mix(in srgb,var(--tint) 28%,var(--sub)); }
+:root[data-style="shadcn"] .cdt-region-chip,
+:root[data-style="shadcn"] .v4-ram-module-card,
+:root[data-style="shadcn"] .v4-cost-guard-box,
+:root[data-style="shadcn"] .v4-prom-card { border-radius:var(--r-ctrl); }
+:root[data-style="shadcn"] .v6-badge { background:var(--sub); color:var(--ink); border-color:var(--border); }
+:root[data-style="tech"] .cdt-region-chip,
+:root[data-style="tech"] .v6-badge,
+:root[data-style="cyber"] .v6-badge { font-family:ui-monospace,Menlo,monospace; }
+:root[data-style="minimal"] .v4-ram-module-card.active,
+:root[data-style="flat"] .v4-ram-module-card.active { background:var(--tint); }
+

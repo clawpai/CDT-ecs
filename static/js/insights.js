@@ -14,11 +14,16 @@ function months(data,rate){
  }
  for(const m of ledger.values())if(m.nodes.size)m.traffic=[...m.nodes.values()].reduce((a,b)=>a+b,0);
  for(const i of data.costs){
-   const m=row(i.day),factor=i.currency==='USD'?rate:i.currency==='CNY'?1:null;
-   if(!factor||!Number.isFinite(i.amount))continue;
-   m.spent=(m.spent??0)+i.amount*factor;
+   const cur=String(i.currency||'').trim().toUpperCase();
+   const m=row(i.day),factor=cur==='USD'?rate:cur==='CNY'?1:null;
+   const amt=Number(i.amount);
+   if(!factor||i.amount==null||typeof i.amount==='boolean'||(typeof i.amount==='string'&&!i.amount.trim())||!Number.isFinite(amt))continue;
+   m.spent=(m.spent??0)+amt*factor;
    m.days.add(i.day);
-   for(const [k,v]of Object.entries(i.parts||{}))m.parts[k]=(m.parts[k]||0)+v*factor;
+   for(const [k,v]of Object.entries(i.parts||{})){
+     const pv=Number(v);
+     if(Number.isFinite(pv))m.parts[k]=(m.parts[k]||0)+pv*factor;
+   }
  }
  return [...ledger.values()].sort((a,b)=>b.month.localeCompare(a.month));
 }
@@ -85,7 +90,24 @@ function setup({API,activeTab,loggedIn,notifyToast,askConfirm,fetchConfig,fetchS
     const nextRate=(res.rate&&typeof res.rate==='object')?{...res.rate}:{};
     if(reset||!insights.loaded)preferences.value={...nextOptions};
     Object.assign(insights,res,{options:nextOptions,rate:nextRate,loaded:true});
-   }catch(e){insights.error=e.message}finally{if(id===serial)insights.loading=false}
+   }catch(e){if(id!==serial||!loggedIn.value)return;insights.error=e.message}finally{if(id===serial)insights.loading=false}
+ }
+ function syncRate(nextRate,{cancelLoad=true,preserveDirty=false}={}){
+   if(!loggedIn.value||!nextRate||!(Number(nextRate.usd)>0))return;
+   if(cancelLoad){serial++;insights.loading=false;}
+   const usd=Number(nextRate.usd);
+   const formatted=usd.toFixed(4);
+   const normalized={
+     usd,
+     date:nextRate.date||insights.rate?.date||root.ECSDashboard?.referenceRate?.date||'',
+     source:nextRate.source||insights.rate?.source||''
+   };
+   insights.rate=normalized;
+   const skipOptionSync=preserveDirty&&optionsDirty.value;
+   if(!skipOptionSync){
+     if(insights.options&&typeof insights.options==='object')insights.options.usd_rate=formatted;
+     if(preferences.value&&typeof preferences.value==='object')preferences.value.usd_rate=formatted;
+   }
  }
  watch(loggedIn,logged=>{
     if(!logged){
@@ -105,7 +127,7 @@ function setup({API,activeTab,loggedIn,notifyToast,askConfirm,fetchConfig,fetchS
    for(const g of config.value.Accounts)if(g.ownerKey){if(!owners.has(g.ownerKey))owners.set(g.ownerKey,new Set());owners.get(g.ownerKey).add(g.AccessKeyId)}
    return [...owners.values()].filter(keys=>keys.size>1).length;
  });
- const optionsDirty=computed(()=>JSON.stringify(insights.options)!==JSON.stringify(preferences.value));
+ const optionsDirty=computed(()=>insights.loaded&&JSON.stringify(insights.options)!==JSON.stringify(preferences.value));
  watch([loggedIn,activeTab],([ok,v])=>{if(ok&&(v==='settings'||v==='accounts'||v==='rotation'))loadInsights(!optionsDirty.value)},{immediate:true});
  const saveInsights=async()=>{
    if(!optionsDirty.value)return;
@@ -126,16 +148,16 @@ function setup({API,activeTab,loggedIn,notifyToast,askConfirm,fetchConfig,fetchS
    try{await API.postJSON('set_maintenance',{id:a.id,minutes});await fetchStatusData();notifyToast('维护状态已更新','success')}catch(e){notifyToast(e.message,'error')}
  };
  const saveCSV=()=>{
-    if(privacy?.value){notifyToast?.('当前处于隐私打码模式，请先取消打码后再导出 CSV','warning');return}
+    if(privacy?.value){notifyToast?.('当前处于隐私打码模式，请先取消打码后再导出 CSV','warning',true);return}
     const rows=[['日期','区域','面板序号','归档','当日出站 GB','累计 GB','运行秒','已观察秒','币种','日账单','分类']];
     for(const a of insights.traffic)rows.push([a.day,a.region,a.node,a.archived?'是':'否',a.gb,a.total,a.runtime,a.observed]);
     for(const b of insights.costs)rows.push([b.day,'','','','','','','',b.currency,b.amount,JSON.stringify(b.parts)]);
     download(new Blob([csv(rows)],{type:'text/csv;charset=utf-8'}),'ECS-用量费用.csv')
  };
  const savePNG=async portrait=>{
-   try{await exportSnapshot(scopeInstances.value,summary.value,billingSummary.value,isDark.value,pools.value,portrait);notifyToast('已导出脱敏图片','success')}catch(e){notifyToast(e.message,'error')}
+   try{await exportSnapshot(scopeInstances.value,summary.value,billingSummary.value,isDark.value,pools.value,portrait);notifyToast('已导出脱敏图片','success',true)}catch(e){const safeErr=e?.message==='请按流量池分批导出'?e.message:'图片导出失败';notifyToast(privacy?.value?safeErr:(e?.message||'图片导出失败'),'error',true)}
  };
- return {projectedCost,insights,preferences,optionsDirty,monthly,ownerConflicts,maintenanceTime,exportShape,saveCSV,savePNG,loadInsights,saveInsights,toggleRoute,sampleMessage,takeOver,sampleChange};
+ return {projectedCost,insights,preferences,optionsDirty,monthly,ownerConflicts,maintenanceTime,exportShape,saveCSV,savePNG,loadInsights,syncRate,saveInsights,toggleRoute,sampleMessage,takeOver,sampleChange};
 }
 const result={setup,months,sampleChange,csv};if(typeof module==='object')module.exports=result;else root.ECSInsights=result;
 })(globalThis);

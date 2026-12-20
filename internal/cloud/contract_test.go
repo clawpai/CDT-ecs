@@ -12,6 +12,7 @@ func TestReadContracts(t *testing.T) {
 	charge := "PayByTraffic"
 	pkg := ""
 	traffic := any([]any{map[string]any{"BusinessRegionId": "cn-hongkong", "Traffic": 1 << 30}, map[string]any{"BusinessRegionId": "cn-shanghai", "Traffic": "2147483648"}})
+	var omitTrafficDetails bool
 	svc := permissionService(func(r *http.Request) (*http.Response, error) {
 		q := r.URL.Query()
 		switch q.Get("Action") {
@@ -34,6 +35,9 @@ func TestReadContracts(t *testing.T) {
 			}
 			return permissionResponse(200, map[string]any{"EipAddresses": map[string]any{"EipAddress": []any{map[string]any{"ISP": mode, "InternetChargeType": charge, "BandwidthPackageId": pkg, "AllocationId": "eip-test"}}}})
 		case "ListCdtInternetTraffic":
+			if omitTrafficDetails {
+				return permissionResponse(200, map[string]any{})
+			}
 			return permissionResponse(200, map[string]any{"TrafficDetails": traffic})
 		case "DescribeInstanceBill":
 			if q.Get("IsHideZeroCharge") != "false" || q.Get("Granularity") != "DAILY" || q.Get("IsBillingItem") != "true" {
@@ -59,7 +63,20 @@ func TestReadContracts(t *testing.T) {
 	if v, e := svc.GetTraffic(t.Context(), "cn-shanghai"); e != nil || v != 2 {
 		t.Fatal(e, v)
 	}
-	for _, invalid := range []any{nil, []any{}, []any{map[string]any{"Traffic": 1}}, []any{map[string]any{"BusinessRegionId": "cn-hongkong", "Traffic": "bad"}}, []any{map[string]any{"BusinessRegionId": "cn-hongkong", "Traffic": -5}}} {
+	// Explicit empty TrafficDetails slice (brand-new or Day-1 reset account) is valid zero traffic.
+	for _, emptyValid := range []any{[]any{}, "[]"} {
+		traffic = emptyValid
+		if v, e := svc.GetTraffic(t.Context(), "cn-hongkong"); e != nil || v != 0 {
+			t.Fatalf("empty TrafficDetails %#v = (%v, %v), want (0, nil)", emptyValid, v, e)
+		}
+	}
+	// Missing TrafficDetails key must still error.
+	omitTrafficDetails = true
+	if _, e := svc.GetTraffic(t.Context(), "cn-hongkong"); e == nil {
+		t.Fatal("missing TrafficDetails key accepted")
+	}
+	omitTrafficDetails = false
+	for _, invalid := range []any{nil, "null", "not-json", map[string]any{}, []any{map[string]any{"Traffic": 1}}, []any{map[string]any{"BusinessRegionId": "cn-hongkong", "Traffic": "bad"}}, []any{map[string]any{"BusinessRegionId": "cn-hongkong", "Traffic": -5}}} {
 		traffic = invalid
 		if _, e := svc.GetTraffic(t.Context(), "cn-hongkong"); e == nil {
 			t.Fatalf("invalid CDT accepted: %v", traffic)

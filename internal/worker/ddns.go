@@ -5,6 +5,8 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
+	"net"
+	"net/netip"
 	"regexp"
 	"strings"
 	"time"
@@ -13,7 +15,10 @@ import (
 	"github.com/clawpai/CDT-ecs/internal/notify"
 )
 
-var ddnsSlugPattern = regexp.MustCompile(`[^a-z0-9]+`)
+var (
+	ddnsSlugPattern         = regexp.MustCompile(`[^a-z0-9]+`)
+	workerDocTestIPv6Prefix = netip.MustParsePrefix("2001:db8::/32")
+)
 
 func (w *Worker) SyncDDNSForAccount(ctx context.Context, account app.Account) {
 	_ = w.syncDDNSAccount(ctx, account)
@@ -115,7 +120,37 @@ func (w *Worker) ddnsCanSyncExplicit() bool {
 	if w.ddnsProviderReady() {
 		return true
 	}
-	return w.SyncDNSFunc != nil && w.ddnsEnabled()
+	return (w.SyncDNSFunc != nil || w.SyncDNSAAAAFunc != nil) && w.ddnsEnabled()
+}
+
+func normalizeDNSRecordType(rt string) string {
+	switch strings.ToUpper(strings.TrimSpace(rt)) {
+	case "AAAA":
+		return "AAAA"
+	case "BOTH":
+		return "BOTH"
+	default:
+		return "A"
+	}
+}
+
+func validPublicIPv6(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	addr, err := netip.ParseAddr(s)
+	if err != nil || !addr.IsValid() || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" {
+		return ""
+	}
+	if app.IsPublicRoutableIP(net.IP(addr.AsSlice())) || workerDocTestIPv6Prefix.Contains(addr) {
+		return addr.String()
+	}
+	return ""
+}
+
+func accountIPv6(a app.Account) string {
+	return validPublicIPv6(a.PublicIPv6)
 }
 
 func effectiveAccountIP(a app.Account) string {
@@ -167,11 +202,6 @@ func canonicalDNSRecordName(name, rootDomain string) string {
 	return name
 }
 
-func groupDesiredDNSIPs(rg app.RotationGroup, accMap map[int64]app.Account) []string {
-	var w *Worker
-	return w.groupDesiredDNSIPs(rg, accMap, time.Now(), 0)
-}
-
 func (w *Worker) groupDesiredDNSIPs(rg app.RotationGroup, accMap map[int64]app.Account, now time.Time, allowSwitchAccountID int64) []string {
 	if rg.ActiveAccountID <= 0 {
 		return nil
@@ -179,6 +209,10 @@ func (w *Worker) groupDesiredDNSIPs(rg app.RotationGroup, accMap map[int64]app.A
 	activeAcc, ok := accMap[rg.ActiveAccountID]
 	if !ok {
 		return nil
+	}
+	var healthFailed map[int64]int64
+	if w != nil {
+		healthFailed = w.healthFailedAccountIDs(rg.ID, now)
 	}
 	ips := make([]string, 0, len(rg.Members))
 	seen := map[string]bool{}
@@ -190,15 +224,62 @@ func (w *Worker) groupDesiredDNSIPs(rg app.RotationGroup, accMap map[int64]app.A
 		}
 	}
 	if w.accountHealthyForDNS(activeAcc, now, allowSwitchAccountID) {
-		addIP(effectiveAccountIP(activeAcc))
+		if _, failed := healthFailed[activeAcc.ID]; !failed {
+			addIP(effectiveAccountIP(activeAcc))
+		}
 	}
 	if rg.DNSMode == "round_robin" {
 		for _, m := range rg.Members {
 			if m.Disabled || m.AccountID == rg.ActiveAccountID {
 				continue
 			}
+			if _, failed := healthFailed[m.AccountID]; failed {
+				continue
+			}
 			if peer, exists := accMap[m.AccountID]; exists && w.accountHealthyForDNS(peer, now, allowSwitchAccountID) {
 				addIP(effectiveAccountIP(peer))
+			}
+		}
+	}
+	return ips
+}
+
+func (w *Worker) groupDesiredDNSIPv6s(rg app.RotationGroup, accMap map[int64]app.Account, now time.Time, allowSwitchAccountID int64) []string {
+	if rg.ActiveAccountID <= 0 {
+		return nil
+	}
+	activeAcc, ok := accMap[rg.ActiveAccountID]
+	if !ok {
+		return nil
+	}
+	var healthFailed map[int64]int64
+	if w != nil {
+		healthFailed = w.healthFailedAccountIDs(rg.ID, now)
+	}
+	ips := make([]string, 0, len(rg.Members))
+	seen := map[string]bool{}
+	addIP := func(ip string) {
+		ip = validPublicIPv6(ip)
+		if ip != "" && !seen[ip] {
+			seen[ip] = true
+			ips = append(ips, ip)
+		}
+	}
+	if w.accountHealthyForDNS(activeAcc, now, allowSwitchAccountID) {
+		if _, failed := healthFailed[activeAcc.ID]; !failed {
+			addIP(accountIPv6(activeAcc))
+		}
+	}
+	if rg.DNSMode == "round_robin" {
+		for _, m := range rg.Members {
+			if m.Disabled || m.AccountID == rg.ActiveAccountID {
+				continue
+			}
+			if _, failed := healthFailed[m.AccountID]; failed {
+				continue
+			}
+			if peer, exists := accMap[m.AccountID]; exists && w.accountHealthyForDNS(peer, now, allowSwitchAccountID) {
+				addIP(accountIPv6(peer))
 			}
 		}
 	}
@@ -304,20 +385,33 @@ func (w *Worker) SyncBoundDNSForAccount(ctx context.Context, account app.Account
 
 // SyncBoundDNSForGroup synchronizes both rg.DomainRecord (if set) and all explicit dns_records bound to rg.ID.
 func (w *Worker) SyncBoundDNSForGroup(ctx context.Context, rg app.RotationGroup, ips []string, verify bool) error {
+	nowTime := time.Now()
+	now := nowTime.Unix()
 	if w.DryRun() {
 		if w.Store != nil {
-			now := time.Now().Unix()
 			if recs, err := w.Store.ListDNSRecordsForTarget("group", rg.ID); err == nil {
 				for _, r := range recs {
-					_ = w.Store.UpdateDNSRecordSync(r.ID, "", "held", "模拟演练模式，未写入服务商", now, false)
+					_ = w.Store.UpdateDNSRecordSyncDual(r.ID, "", "", "held", "模拟演练模式，未写入服务商", now, false)
 				}
 			}
 		}
 		return nil
 	}
+	var ipv4s, ipv6s []string
+	for _, raw := range ips {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if v6 := validPublicIPv6(raw); v6 != "" {
+			ipv6s = append(ipv6s, v6)
+		} else {
+			ipv4s = append(ipv4s, raw)
+		}
+	}
 	var firstErr error
 	if strings.TrimSpace(rg.DomainRecord) != "" && w.ddnsCanSyncExplicit() {
-		if err := w.syncDNS(ctx, rg.DomainRecord, ips, rg.DNSProxied); err != nil {
+		if err := w.syncDNS(ctx, rg.DomainRecord, ipv4s, rg.DNSProxied); err != nil {
 			firstErr = err
 		}
 	}
@@ -328,29 +422,41 @@ func (w *Worker) SyncBoundDNSForGroup(ctx context.Context, rg app.RotationGroup,
 	if err != nil || len(recs) == 0 {
 		return firstErr
 	}
-	// Never wipe explicit bound records to empty unless ips is non-empty!
-	if len(ips) == 0 {
-		now := time.Now().Unix()
+	needsIPv6 := false
+	for _, r := range recs {
+		if normalizeDNSRecordType(r.RecordType) != "A" {
+			needsIPv6 = true
+			break
+		}
+	}
+	if needsIPv6 && len(ipv6s) == 0 {
+		if rg.ActiveAccountID > 0 {
+			accounts, _ := w.Store.LoadAccounts(false)
+			accMap := make(map[int64]app.Account, len(accounts))
+			for _, item := range accounts {
+				accMap[item.ID] = item
+			}
+			ipv6s = w.groupDesiredDNSIPv6s(rg, accMap, nowTime, 0)
+		} else if fb := validPublicIPv6(rg.FallbackIP); fb != "" && (rg.Phase == "all_exhausted" || rg.Phase == "budget_exhausted" || rg.Phase == "composite_exhausted") {
+			ipv6s = []string{fb}
+		}
+	}
+	// Never wipe explicit bound records to empty unless target has usable IPs!
+	if len(ipv4s) == 0 && len(ipv6s) == 0 {
 		for _, r := range recs {
-			_ = w.Store.UpdateDNSRecordSync(r.ID, "", "held", "目标暂无可用 IP，保留原解析记录", now, false)
+			_ = w.Store.UpdateDNSRecordSyncDual(r.ID, "", "", "held", "目标暂无可用 IP，保留原解析记录", now, false)
 		}
 		return firstErr
 	}
-	now := time.Now().Unix()
-	joined := strings.Join(ips, ",")
 	for _, r := range recs {
-		if !verify && r.LastStatus == "ok" && r.LastIP == joined {
-			continue
+		if err := w.syncDNSRecordWithTargets(
+			ctx, r, ipv4s, ipv6s, verify, now,
+			"目标暂无可用 IP，保留原解析记录",
+			"目标暂无可用公网 IPv6，保留原解析记录",
+			"目标暂无可用 IP，保留原解析记录",
+		); err != nil && firstErr == nil {
+			firstErr = err
 		}
-		changed := r.LastIP != joined
-		if err := w.syncDNSWithTTL(ctx, r.Record, ips, r.Proxied, r.TTL); err != nil {
-			_ = w.Store.UpdateDNSRecordSync(r.ID, "", "error", err.Error(), now, true)
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		_ = w.Store.UpdateDNSRecordSync(r.ID, joined, "ok", "", now, changed || r.LastAt == 0)
 	}
 	return firstErr
 }
@@ -405,19 +511,22 @@ func (w *Worker) syncSingleDNSRecord(ctx context.Context, rec app.DNSRecord, ver
 	nowTime := time.Now()
 	now := nowTime.Unix()
 	if rec.TargetKind == "" || rec.TargetID <= 0 {
-		_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "unbound", "", now, false)
+		_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "unbound", "", now, false)
 		return nil
 	}
 	if w.DryRun() {
-		_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "模拟演练模式，未写入服务商", now, false)
+		_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", "模拟演练模式，未写入服务商", now, false)
 		return nil
 	}
 
-	var ips []string
+	var ips, ipv6s []string
+	emptyMsgA := "目标暂无可用公网 IP，保留原解析"
+	emptyMsgAAAA := "目标暂无可用公网 IPv6，保留原解析"
+	emptyMsgBoth := "目标暂无可用公网 IP，保留原解析"
 	switch rec.TargetKind {
 	case "account":
 		if (allowSwitchAccountID <= 0 || rec.TargetID != allowSwitchAccountID) && w.Store.AccountHasCriticalEIPSwitch(rec.TargetID) {
-			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "目标实例正在更换 EIP，暂缓解析巡检", now, false)
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", "目标实例正在更换 EIP，暂缓解析巡检", now, false)
 			return nil
 		}
 		var acc *app.Account
@@ -427,40 +536,46 @@ func (w *Worker) syncSingleDNSRecord(ctx context.Context, rec app.DNSRecord, ver
 		} else {
 			loaded, err := w.Store.Account(rec.TargetID, false)
 			if err != nil || loaded == nil {
-				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "绑定的实例不存在", now, false)
+				_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", "绑定的实例不存在", now, false)
 				return nil
 			}
 			acc = loaded
 		}
-		ip := effectiveAccountIP(*acc)
-		// Never overwrite DNS with empty IP when instance is Stopped or lacks IP!
-		if ip == "" {
-			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "实例暂无公网 IP（可能已停机），保留原解析", now, false)
-			return nil
+		if ip := effectiveAccountIP(*acc); ip != "" {
+			ips = []string{ip}
 		}
-		ips = []string{ip}
+		if v6 := accountIPv6(*acc); v6 != "" {
+			ipv6s = []string{v6}
+		}
+		emptyMsgA = "实例暂无公网 IP（可能已停机），保留原解析"
+		emptyMsgAAAA = "实例暂无公网 IPv6（可能未分配或已停机），保留原解析"
+		emptyMsgBoth = "实例暂无公网 IP（可能已停机），保留原解析"
 
 	case "group":
 		rg, err := w.Store.GetRotationGroup(rec.TargetID)
 		if err != nil || rg == nil {
-			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "绑定的编排组不存在", now, false)
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", "绑定的编排组不存在", now, false)
 			return nil
 		}
 		if w.Store.GetSetting(cutKey(rg.ID), "") != "" {
-			_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "编排组正在缓冲交接中，暂缓覆盖", now, false)
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", "编排组正在缓冲交接中，暂缓覆盖", now, false)
 			return nil
 		}
 		if rg.ActiveAccountID <= 0 {
 			fallbackIP := strings.TrimSpace(rg.FallbackIP)
 			if (rg.Phase == "all_exhausted" || rg.Phase == "budget_exhausted" || rg.Phase == "composite_exhausted") && fallbackIP != "" {
-				ips = []string{fallbackIP}
+				if v6 := validPublicIPv6(fallbackIP); v6 != "" {
+					ipv6s = []string{v6}
+				} else {
+					ips = []string{fallbackIP}
+				}
 			} else {
-				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "编排组当前处于空档或无当班节点，保留原解析", now, false)
+				_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", "编排组当前处于空档或无当班节点，保留原解析", now, false)
 				return nil
 			}
 		} else {
 			if (allowSwitchAccountID <= 0 || rg.ActiveAccountID != allowSwitchAccountID) && w.Store.AccountHasCriticalEIPSwitch(rg.ActiveAccountID) {
-				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "当班实例正在更换 EIP，暂缓覆盖", now, false)
+				_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", "当班实例正在更换 EIP，暂缓覆盖", now, false)
 				return nil
 			}
 			accounts, _ := w.Store.LoadAccounts(false)
@@ -472,33 +587,128 @@ func (w *Worker) syncSingleDNSRecord(ctx context.Context, rec app.DNSRecord, ver
 				accMap[override.ID] = *override
 			}
 			if _, ok := accMap[rg.ActiveAccountID]; !ok {
-				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "当班实例未就绪", now, false)
+				_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", "当班实例未就绪", now, false)
 				return nil
 			}
 			ips = w.groupDesiredDNSIPs(*rg, accMap, nowTime, allowSwitchAccountID)
-			if len(ips) == 0 {
-				_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "held", "当班实例暂无可用公网 IP 或未就绪，保留原解析", now, false)
-				return nil
-			}
+			ipv6s = w.groupDesiredDNSIPv6s(*rg, accMap, nowTime, allowSwitchAccountID)
 		}
+		emptyMsgA = "当班实例暂无可用公网 IP 或未就绪，保留原解析"
+		emptyMsgAAAA = "当班实例暂无可用公网 IPv6 或未就绪，保留原解析"
+		emptyMsgBoth = "当班实例暂无可用公网 IP 或未就绪，保留原解析"
 	default:
 		return fmt.Errorf("未知的绑定类型: %s", rec.TargetKind)
 	}
 
-	joined := strings.Join(ips, ",")
-	if !verify && rec.LastStatus == "ok" && rec.LastIP == joined {
+	return w.syncDNSRecordWithTargets(ctx, rec, ips, ipv6s, verify, now, emptyMsgA, emptyMsgAAAA, emptyMsgBoth)
+}
+
+const (
+	dnsBothMissingIPv6Note = "IPv4 已同步，目标暂无公网 IPv6"
+	dnsBothMissingIPv4Note = "IPv6 已同步，目标暂无公网 IPv4"
+)
+
+func (w *Worker) syncDNSRecordWithTargets(ctx context.Context, rec app.DNSRecord, ipv4s, ipv6s []string, verify bool, now int64, emptyMsgA, emptyMsgAAAA, emptyMsgBoth string) error {
+	recType := normalizeDNSRecordType(rec.RecordType)
+	switch recType {
+	case "AAAA":
+		if len(ipv6s) == 0 {
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", emptyMsgAAAA, now, false)
+			return nil
+		}
+		joined6 := strings.Join(ipv6s, ",")
+		if !verify && rec.LastStatus == "ok" && rec.LastIPv6 == joined6 && rec.LastError == "" {
+			return nil
+		}
+		changed := rec.LastIPv6 != joined6
+		if err := w.syncDNSAAAAWithTTL(ctx, rec.Record, ipv6s, rec.Proxied, rec.TTL); err != nil {
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "error", err.Error(), now, true)
+			return err
+		}
+		_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", joined6, "ok", "", now, changed || rec.LastAt == 0)
+		if changed {
+			w.Store.AddLog("info", fmt.Sprintf("DNS AAAA 记录已同步：%s -> %s", rec.Record, joined6))
+		}
+		return nil
+
+	case "BOTH":
+		if len(ipv4s) == 0 && len(ipv6s) == 0 {
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", emptyMsgBoth, now, false)
+			return nil
+		}
+		if len(ipv4s) > 0 && len(ipv6s) == 0 {
+			joined4 := strings.Join(ipv4s, ",")
+			if !verify && rec.LastStatus == "ok" && rec.LastIP == joined4 && rec.LastError == dnsBothMissingIPv6Note {
+				return nil
+			}
+			changed4 := rec.LastIP != joined4
+			if err := w.syncDNSWithTTL(ctx, rec.Record, ipv4s, rec.Proxied, rec.TTL); err != nil {
+				_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "error", err.Error(), now, true)
+				return err
+			}
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, joined4, "", "ok", dnsBothMissingIPv6Note, now, changed4 || rec.LastAt == 0)
+			if changed4 {
+				w.Store.AddLog("info", fmt.Sprintf("DNS 记录已同步：%s -> %s（%s）", rec.Record, joined4, dnsBothMissingIPv6Note))
+			}
+			return nil
+		}
+		if len(ipv4s) == 0 && len(ipv6s) > 0 {
+			joined6 := strings.Join(ipv6s, ",")
+			if !verify && rec.LastStatus == "ok" && rec.LastIPv6 == joined6 && rec.LastError == dnsBothMissingIPv4Note {
+				return nil
+			}
+			changed6 := rec.LastIPv6 != joined6
+			if err := w.syncDNSAAAAWithTTL(ctx, rec.Record, ipv6s, rec.Proxied, rec.TTL); err != nil {
+				_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "error", err.Error(), now, true)
+				return err
+			}
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", joined6, "ok", dnsBothMissingIPv4Note, now, changed6 || rec.LastAt == 0)
+			if changed6 {
+				w.Store.AddLog("info", fmt.Sprintf("DNS AAAA 记录已同步：%s -> %s（%s）", rec.Record, joined6, dnsBothMissingIPv4Note))
+			}
+			return nil
+		}
+		joined4 := strings.Join(ipv4s, ",")
+		joined6 := strings.Join(ipv6s, ",")
+		if !verify && rec.LastStatus == "ok" && rec.LastIP == joined4 && rec.LastIPv6 == joined6 && rec.LastError == "" {
+			return nil
+		}
+		changed4 := rec.LastIP != joined4
+		changed6 := rec.LastIPv6 != joined6
+		if err := w.syncDNSWithTTL(ctx, rec.Record, ipv4s, rec.Proxied, rec.TTL); err != nil {
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "error", err.Error(), now, true)
+			return err
+		}
+		if err6 := w.syncDNSAAAAWithTTL(ctx, rec.Record, ipv6s, rec.Proxied, rec.TTL); err6 != nil {
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, joined4, "", "error", "IPv4 已同步，AAAA 同步失败: "+err6.Error(), now, true)
+			return err6
+		}
+		_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, joined4, joined6, "ok", "", now, changed4 || changed6 || rec.LastAt == 0)
+		if changed4 || changed6 {
+			w.Store.AddLog("info", fmt.Sprintf("DNS 双栈记录已同步：%s -> A=%s, AAAA=%s", rec.Record, joined4, joined6))
+		}
+		return nil
+
+	default: // "A"
+		if len(ipv4s) == 0 {
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "held", emptyMsgA, now, false)
+			return nil
+		}
+		joined := strings.Join(ipv4s, ",")
+		if !verify && rec.LastStatus == "ok" && rec.LastIP == joined && rec.LastError == "" {
+			return nil
+		}
+		changed := rec.LastIP != joined
+		if err := w.syncDNSWithTTL(ctx, rec.Record, ipv4s, rec.Proxied, rec.TTL); err != nil {
+			_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, "", "", "error", err.Error(), now, true)
+			return err
+		}
+		_ = w.Store.UpdateDNSRecordSyncDual(rec.ID, joined, "", "ok", "", now, changed || rec.LastAt == 0)
+		if changed {
+			w.Store.AddLog("info", fmt.Sprintf("DNS 记录已同步：%s -> %s", rec.Record, joined))
+		}
 		return nil
 	}
-	changed := rec.LastIP != joined
-	if err := w.syncDNSWithTTL(ctx, rec.Record, ips, rec.Proxied, rec.TTL); err != nil {
-		_ = w.Store.UpdateDNSRecordSync(rec.ID, "", "error", err.Error(), now, true)
-		return err
-	}
-	_ = w.Store.UpdateDNSRecordSync(rec.ID, joined, "ok", "", now, changed || rec.LastAt == 0)
-	if changed {
-		w.Store.AddLog("info", fmt.Sprintf("DNS 记录已同步：%s -> %s", rec.Record, joined))
-	}
-	return nil
 }
 
 func (w *Worker) ddnsRecordName(account app.Account, accounts []app.Account) string {
@@ -608,4 +818,36 @@ func (w *Worker) syncDNSWithTTL(ctx context.Context, name string, ips []string, 
 	c, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	return notify.SyncAWithTTL(c, provider, cfg["ddns_id_"+provider], secret, cfg["ddns_cf_zone_id"], root, name, ips, proxy, ttl)
+}
+
+func (w *Worker) syncDNSAAAAWithTTL(ctx context.Context, name string, ipv6s []string, proxy bool, ttl int) error {
+	if w.DryRun() {
+		return nil
+	}
+	cfg := w.Store.Settings()
+	root := normalizeDDNSDomain(cfg["ddns_domain"])
+	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+	if name == "@" && root != "" {
+		name = root
+	} else if !strings.Contains(name, ".") {
+		name += "." + root
+	}
+	if root == "" || (name != root && !strings.HasSuffix(name, "."+root)) {
+		return fmt.Errorf("仅支持根域名 (%s) 下的记录", root)
+	}
+	if w.SyncDNSAAAAFunc != nil {
+		return w.SyncDNSAAAAFunc(ctx, name, ipv6s, proxy)
+	}
+	provider := cfg["ddns_provider"]
+	key := "ddns_secret_" + provider
+	if provider == "" || provider == "cloudflare" {
+		key = "ddns_cf_token"
+	}
+	secret, err := w.Store.OpenSecret(cfg[key])
+	if err != nil {
+		return err
+	}
+	c, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	return notify.SyncAAAAWithTTL(c, provider, cfg["ddns_id_"+provider], secret, cfg["ddns_cf_zone_id"], root, name, ipv6s, proxy, ttl)
 }

@@ -141,8 +141,8 @@ func (w *Worker) recordReading(ctx context.Context, a app.Account, reading Traff
 		o.CMSAt, o.CMSGB = at, gb
 	}
 	rate := float64(0)
-	curMonth := app.BillingNow(now).Format("2006-01")
-	if p, _ := w.Store.GetProbeByAccount(a.ID); p != nil && p.Enabled && p.Online && p.BillingMonth == curMonth && p.LastReportAt > 0 && now.Unix()-p.LastReportAt <= 300 && app.BillingNow(time.Unix(p.LastReportAt, 0)).Format("2006-01") == curMonth {
+	acctCycle := app.BillingCycleKey(now, a.TrafficResetDay)
+	if p, _ := w.Store.GetProbeByAccount(a.ID); p != nil && p.Enabled && p.Online && p.BillingMonth == acctCycle && p.LastReportAt > 0 && now.Unix()-p.LastReportAt <= 300 && app.BillingCycleKey(time.Unix(p.LastReportAt, 0), a.TrafficResetDay) == acctCycle {
 		if ProbeGuardValid(p.EffectiveGB, reading.RawGB, w.Store.PoolLimit(a), reading.At > 0) {
 			source = "探针"
 			gb = p.EffectiveGB
@@ -307,7 +307,11 @@ func (w *Worker) confirm(ctx context.Context, a app.Account, c cloud.Client, use
 	}
 	if source == "探针" {
 		sampleAt = 0
-		if p, _ := w.Store.GetProbeByAccount(a.ID); p != nil && p.Enabled && p.BillingMonth == month && recent(p.LastReportAt) {
+		acctCycle := app.BillingCycleKey(now, a.TrafficResetDay)
+		recentForResetDay := func(at int64, resetDay int) bool {
+			return at > 0 && at <= now.Unix() && now.Unix()-at <= max(w.Store.Interval()*2, 180) && app.BillingCycleKey(time.Unix(at, 0), resetDay) == app.BillingCycleKey(now, resetDay)
+		}
+		if p, _ := w.Store.GetProbeByAccount(a.ID); p != nil && p.Enabled && p.BillingMonth == acctCycle && recentForResetDay(p.LastReportAt, a.TrafficResetDay) {
 			sampleAt = p.LastReportAt
 		}
 		// Shared CDT pool: also accept fresh probe evidence reported by any sibling in the same pool,
@@ -315,21 +319,22 @@ func (w *Worker) confirm(ctx context.Context, a app.Account, c cloud.Client, use
 		if poolKey := w.poolID(a); poolKey != "" {
 			if probes, err := w.Store.ListProbes(); err == nil && len(probes) > 0 {
 				if all, aErr := w.Store.LoadAccounts(false); aErr == nil {
-					peerIDs := map[int64]bool{a.ID: true}
+					peerResetDay := map[int64]int{a.ID: a.TrafficResetDay}
 					for _, sib := range all {
 						if sib.CloudPresence != "missing" && !w.Store.Fixed(sib.ID) && w.poolID(sib) == poolKey {
-							peerIDs[sib.ID] = true
+							peerResetDay[sib.ID] = sib.TrafficResetDay
 						}
 					}
 					for _, p := range probes {
-						if peerIDs[p.AccountID] && p.Enabled && p.BillingMonth == month && recent(p.LastReportAt) && p.LastReportAt > sampleAt {
+						rd, isPeer := peerResetDay[p.AccountID]
+						if isPeer && p.Enabled && p.BillingMonth == app.BillingCycleKey(now, rd) && recentForResetDay(p.LastReportAt, rd) && p.LastReportAt > sampleAt {
 							sampleAt = p.LastReportAt
 						}
 					}
 				}
 			}
 		}
-		verifiedSample = recent(sampleAt)
+		verifiedSample = sampleAt > 0
 	}
 	if source == "CDT" {
 		sampleAt = 0

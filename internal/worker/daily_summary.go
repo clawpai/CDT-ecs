@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -240,7 +241,7 @@ func (w *Worker) dailyTrafficEventAt(ctx context.Context, reportDay, now time.Ti
 	for _, a := range accounts {
 		if a.ExpiredTime != "" && strings.EqualFold(a.InstanceChargeType, "PrePaid") {
 			if exp, ok := cloud.ParseAliyunTime(a.ExpiredTime); ok && exp.After(nowBJ) {
-				days := int(exp.Sub(nowBJ).Hours() / 24)
+				days := int(math.Ceil(exp.Sub(nowBJ).Hours() / 24))
 				if days >= 0 && days <= 14 {
 					expiryLines = append(expiryLines, fmt.Sprintf("- %s：包年包月剩余约 %d 天到期 (%s)", accountLabel(a), days, app.BillingNow(exp).Format("2006-01-02")))
 				}

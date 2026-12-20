@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/clawpai/CDT-ecs/internal/app"
 	"github.com/clawpai/CDT-ecs/internal/notify"
+	"github.com/clawpai/CDT-ecs/internal/store"
 )
 
 // --- One-Click EIP Replacement Wizard ---
@@ -226,6 +228,27 @@ func (s *Server) saveDNSRecord(w http.ResponseWriter, data map[string]any) {
 			rec.Note = existing.Note
 		}
 	}
+	if rawRT, hasRT := data["recordType"]; hasRT {
+		normRT, rtErr := store.NormalizeDNSRecordType(stringValue(rawRT))
+		if rtErr != nil {
+			s.error(w, http.StatusBadRequest, rtErr.Error())
+			return
+		}
+		rec.RecordType = normRT
+	} else if rec.ID > 0 {
+		if existing, err := s.Store.GetDNSRecord(rec.ID); err == nil && existing != nil && strings.TrimSpace(existing.RecordType) != "" {
+			rec.RecordType = existing.RecordType
+		} else {
+			rec.RecordType = "A"
+		}
+	} else {
+		normRT, rtErr := store.NormalizeDNSRecordType(rec.RecordType)
+		if rtErr != nil {
+			s.error(w, http.StatusBadRequest, rtErr.Error())
+			return
+		}
+		rec.RecordType = normRT
+	}
 	saved, err := s.Store.SaveDNSRecord(rec)
 	if err != nil {
 		s.error(w, http.StatusBadRequest, err.Error())
@@ -312,6 +335,7 @@ func (s *Server) syncAllDNSRecords(w http.ResponseWriter) {
 func (s *Server) verifyDNSRecord(w http.ResponseWriter, r *http.Request, data map[string]any) {
 	domain := strings.TrimSpace(stringValue(data["domain"]))
 	proxied := truthy(data["proxied"])
+	recordType := strings.TrimSpace(stringValue(data["recordType"]))
 	var expectedIPs []string
 	if rawIPs, ok := data["expectedIps"].([]any); ok {
 		for _, v := range rawIPs {
@@ -320,17 +344,36 @@ func (s *Server) verifyDNSRecord(w http.ResponseWriter, r *http.Request, data ma
 			}
 		}
 	}
-	if id := int64(number(data["id"], 0)); id > 0 {
+	var expectedIPv6s []string
+	if rawIPv6s, ok := data["expectedIpv6s"].([]any); ok {
+		for _, v := range rawIPv6s {
+			if ip := strings.TrimSpace(stringValue(v)); ip != "" {
+				expectedIPv6s = append(expectedIPv6s, ip)
+			}
+		}
+	}
+	id := int64(number(data["id"], 0))
+	if id > 0 {
 		recs, err := s.Store.ListDNSRecords()
 		if err == nil {
 			for _, rec := range recs {
 				if rec.ID == id {
 					domain = rec.Record
 					proxied = rec.Proxied
+					if recordType == "" {
+						recordType = rec.RecordType
+					}
 					if len(expectedIPs) == 0 && strings.TrimSpace(rec.LastIP) != "" {
 						for _, part := range strings.Split(rec.LastIP, ",") {
 							if ip := strings.TrimSpace(part); ip != "" {
 								expectedIPs = append(expectedIPs, ip)
+							}
+						}
+					}
+					if len(expectedIPv6s) == 0 && strings.TrimSpace(rec.LastIPv6) != "" {
+						for _, part := range strings.Split(rec.LastIPv6, ",") {
+							if ip := strings.TrimSpace(part); ip != "" {
+								expectedIPv6s = append(expectedIPv6s, ip)
 							}
 						}
 					}
@@ -343,14 +386,74 @@ func (s *Server) verifyDNSRecord(w http.ResponseWriter, r *http.Request, data ma
 		s.error(w, http.StatusBadRequest, "缺少待校验的域名")
 		return
 	}
-	vCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	res, err := notify.VerifyDNSOverDoH(vCtx, domain, expectedIPs, proxied)
-	if err != nil {
-		s.error(w, http.StatusBadRequest, err.Error())
+	normType, rtErr := store.NormalizeDNSRecordType(recordType)
+	if rtErr != nil {
+		s.error(w, http.StatusBadRequest, rtErr.Error())
 		return
 	}
-	s.json(w, http.StatusOK, map[string]any{"success": true, "data": res})
+	fqdn := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+	if fqdn == "" || !strings.Contains(fqdn, ".") || strings.ContainsAny(fqdn, " /\\@:?#") {
+		s.error(w, http.StatusBadRequest, fmt.Sprintf("无效的域名 %q", domain))
+		return
+	}
+	vCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	verifyOne := func(rt string, ips []string) (*notify.DoHVerifyResult, error) {
+		if s.verifyDNSFunc != nil {
+			return s.verifyDNSFunc(vCtx, domain, rt, ips, proxied)
+		}
+		if proxied {
+			return notify.VerifyDNSOverDoHWithType(vCtx, domain, rt, ips, true)
+		}
+		return notify.VerifyDNSPropagationWithType(vCtx, domain, rt, ips), nil
+	}
+
+	switch normType {
+	case "A":
+		res, err := verifyOne("A", expectedIPs)
+		if err != nil {
+			s.error(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.json(w, http.StatusOK, map[string]any{"success": true, "data": res})
+	case "AAAA":
+		v6Want := expectedIPv6s
+		if len(v6Want) == 0 && id == 0 {
+			v6Want = expectedIPs
+		}
+		res, err := verifyOne("AAAA", v6Want)
+		if err != nil {
+			s.error(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.json(w, http.StatusOK, map[string]any{"success": true, "data": res})
+	case "BOTH":
+		resA, errA := verifyOne("A", expectedIPs)
+		if errA != nil {
+			s.error(w, http.StatusBadRequest, errA.Error())
+			return
+		}
+		resAAAA, errAAAA := verifyOne("AAAA", expectedIPv6s)
+		if errAAAA != nil {
+			s.error(w, http.StatusBadRequest, errAAAA.Error())
+			return
+		}
+		combined := map[string]any{
+			"record":        resA.Record,
+			"recordType":    "BOTH",
+			"expectedIps":   resA.ExpectedIPs,
+			"expectedIpv6s": resAAAA.ExpectedIPs,
+			"proxied":       proxied,
+			"propagated":    resA.Propagated && resAAAA.Propagated,
+			"summary":       fmt.Sprintf("A: %s；AAAA: %s", resA.Summary, resAAAA.Summary),
+			"checkedAt":     time.Now().Unix(),
+			"resolvers":     resA.Resolvers,
+			"a":             resA,
+			"aaaa":          resAAAA,
+		}
+		s.json(w, http.StatusOK, map[string]any{"success": true, "data": combined})
+	}
 }
 
 // --- Manual Full Monitor Patrol Trigger ---

@@ -18,6 +18,238 @@ import (
 	"github.com/libdns/tencentcloud"
 )
 
+var docTestIPv6Prefix = netip.MustParsePrefix("2001:db8::/32")
+
+// DNSProvider syncs IPv4 A records for a target hostname.
+type DNSProvider interface {
+	SyncA(ctx context.Context, host string, ips []string) error
+}
+
+// AAAAProvider syncs IPv6 AAAA records for a target hostname.
+type AAAAProvider interface {
+	SyncAAAA(ctx context.Context, host string, ipv6s []string) error
+}
+
+// DualStackDNSProvider supports synchronizing both A (IPv4) and AAAA (IPv6) records.
+type DualStackDNSProvider interface {
+	DNSProvider
+	AAAAProvider
+}
+
+var (
+	_ DualStackDNSProvider = (*CloudflareClient)(nil)
+	_ DualStackDNSProvider = (*AliDNS)(nil)
+	_ DualStackDNSProvider = (*DNSPod)(nil)
+	_ DualStackDNSProvider = (*HuaweiDNS)(nil)
+)
+
+func isAllowedPublicIPv6(addr netip.Addr) bool {
+	if !addr.IsValid() || !addr.Is6() || addr.Is4In6() || addr.Zone() != "" {
+		return false
+	}
+	if app.IsPublicRoutableIP(net.IP(addr.AsSlice())) {
+		return true
+	}
+	return docTestIPv6Prefix.Contains(addr)
+}
+
+func normalizePublicIPv4(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	addr, err := netip.ParseAddr(s)
+	if err != nil || !addr.Is4() || addr.Zone() != "" || !app.IsPublicRoutableIP(net.IP(addr.AsSlice())) {
+		return "", fmt.Errorf("解析目标必须是公网 IPv4")
+	}
+	return addr.String(), nil
+}
+
+func normalizePublicIPv6(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	addr, err := netip.ParseAddr(s)
+	if err != nil || !isAllowedPublicIPv6(addr) {
+		return "", fmt.Errorf("解析目标必须是公网 IPv6")
+	}
+	return addr.String(), nil
+}
+
+func normalizePublicIPv4List(ips []string) ([]string, error) {
+	unique := make([]string, 0, len(ips))
+	for _, rawIP := range ips {
+		ip, err := normalizePublicIPv4(rawIP)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(unique, ip) {
+			unique = append(unique, ip)
+		}
+	}
+	return unique, nil
+}
+
+func normalizePublicIPv6List(ips []string) ([]string, error) {
+	unique := make([]string, 0, len(ips))
+	for _, rawIP := range ips {
+		ip, err := normalizePublicIPv6(rawIP)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(unique, ip) {
+			unique = append(unique, ip)
+		}
+	}
+	return unique, nil
+}
+
+func canonicalRecordIP(recordType, raw string) (string, bool) {
+	addr, err := netip.ParseAddr(strings.TrimSpace(raw))
+	if err != nil || addr.Zone() != "" {
+		return "", false
+	}
+	switch strings.ToUpper(strings.TrimSpace(recordType)) {
+	case "A":
+		if !addr.Is4() {
+			return "", false
+		}
+		return addr.String(), true
+	case "AAAA":
+		if !addr.Is6() || addr.Is4In6() {
+			return "", false
+		}
+		return addr.String(), true
+	default:
+		return "", false
+	}
+}
+
+func splitPublicDualStackIPs(ips []string) (ipv4s, ipv6s []string, err error) {
+	ipv4s = make([]string, 0, len(ips))
+	ipv6s = make([]string, 0, len(ips))
+	for _, raw := range ips {
+		s := strings.TrimSpace(raw)
+		addr, parseErr := netip.ParseAddr(s)
+		if parseErr != nil || addr.Zone() != "" {
+			return nil, nil, fmt.Errorf("解析目标必须是公网 IPv4 或 IPv6")
+		}
+		if addr.Is4() {
+			if !app.IsPublicRoutableIP(net.IP(addr.AsSlice())) {
+				return nil, nil, fmt.Errorf("解析目标必须是公网 IPv4")
+			}
+			canon := addr.String()
+			if !slices.Contains(ipv4s, canon) {
+				ipv4s = append(ipv4s, canon)
+			}
+			continue
+		}
+		if addr.Is6() && !addr.Is4In6() {
+			if !isAllowedPublicIPv6(addr) {
+				return nil, nil, fmt.Errorf("解析目标必须是公网 IPv6")
+			}
+			canon := addr.String()
+			if !slices.Contains(ipv6s, canon) {
+				ipv6s = append(ipv6s, canon)
+			}
+			continue
+		}
+		return nil, nil, fmt.Errorf("解析目标必须是公网 IPv4 或 IPv6")
+	}
+	return ipv4s, ipv6s, nil
+}
+
+func resolveHostInZone(zone, host string) (normZone, normHost, sub string, err error) {
+	normZone = normalizeDomain(zone)
+	normHost = normalizeDomain(host)
+	if normZone == "" || normHost == "" || (normHost != normZone && !strings.HasSuffix(normHost, "."+normZone)) {
+		return "", "", "", fmt.Errorf("请检查解析域名和凭据")
+	}
+	if normHost == normZone {
+		return normZone, normHost, "@", nil
+	}
+	return normZone, normHost, strings.TrimSuffix(normHost, "."+normZone), nil
+}
+
+// NewDNSProvider builds a DualStackDNSProvider for any supported DNS provider.
+func NewDNSProvider(provider, id, secret, zoneID, zone string, proxied bool, ttl int) (DualStackDNSProvider, error) {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if p == "" {
+		p = "cloudflare"
+	}
+	secret = strings.TrimSpace(secret)
+	id = strings.TrimSpace(id)
+	zoneID = strings.TrimSpace(zoneID)
+	normZone := normalizeDomain(zone)
+	if secret == "" || normZone == "" {
+		return nil, fmt.Errorf("请检查解析域名和凭据")
+	}
+	switch p {
+	case "cloudflare":
+		cli := NewCloudflareClient(secret, zoneID, normZone)
+		cli.Proxied = proxied
+		cli.TTL = ttl
+		return cli, nil
+	case "alidns":
+		if id == "" {
+			return nil, fmt.Errorf("缺少 DNS 服务商账号")
+		}
+		cli := NewAliDNS(id, secret, normZone)
+		cli.TTL = ttl
+		return cli, nil
+	case "dnspod":
+		if id == "" {
+			return nil, fmt.Errorf("缺少 DNS 服务商账号")
+		}
+		cli := NewDNSPod(id, secret, normZone)
+		cli.TTL = ttl
+		return cli, nil
+	case "huawei":
+		if id == "" {
+			return nil, fmt.Errorf("缺少 DNS 服务商账号")
+		}
+		cli := NewHuaweiDNS(id, secret, normZone)
+		cli.TTL = ttl
+		return cli, nil
+	default:
+		return nil, fmt.Errorf("不支持该解析服务商")
+	}
+}
+
+// SyncDNSRecordType synchronizes DNS records for a hostname according to recordType:
+// "A" (or empty) syncs IPv4 A records via SyncA,
+// "AAAA" syncs IPv6 AAAA records via AAAAProvider.SyncAAAA,
+// "BOTH" partitions mixed public IPs into IPv4 and IPv6 sets and syncs both A and AAAA.
+func SyncDNSRecordType(ctx context.Context, provider DNSProvider, host, recordType string, ips []string) error {
+	if provider == nil {
+		return fmt.Errorf("DNS 服务商不能为空")
+	}
+	rt := strings.ToUpper(strings.TrimSpace(recordType))
+	if rt == "" {
+		rt = "A"
+	}
+	switch rt {
+	case "A":
+		return provider.SyncA(ctx, host, ips)
+	case "AAAA":
+		p, ok := provider.(AAAAProvider)
+		if !ok {
+			return fmt.Errorf("当前 DNS 服务商不支持 AAAA (IPv6) 解析")
+		}
+		return p.SyncAAAA(ctx, host, ips)
+	case "BOTH":
+		p, ok := provider.(AAAAProvider)
+		if !ok {
+			return fmt.Errorf("当前 DNS 服务商不支持 AAAA (IPv6) 解析")
+		}
+		ipv4s, ipv6s, err := splitPublicDualStackIPs(ips)
+		if err != nil {
+			return err
+		}
+		if err := provider.SyncA(ctx, host, ipv4s); err != nil {
+			return err
+		}
+		return p.SyncAAAA(ctx, host, ipv6s)
+	default:
+		return fmt.Errorf("不支持的 DNS 记录类型: %s", recordType)
+	}
+}
+
 type dnsAPI interface {
 	libdns.RecordGetter
 	libdns.RecordAppender
@@ -101,37 +333,61 @@ func SyncA(ctx context.Context, provider, id, secret, zoneID, zone, host string,
 }
 
 func SyncAWithTTL(ctx context.Context, provider, id, secret, zoneID, zone, host string, ips []string, proxied bool, ttl int) error {
-	if secret == "" || zone == "" || (host != zone && !strings.HasSuffix(host, "."+zone)) {
+	normZone, normHost, sub, err := resolveHostInZone(zone, host)
+	if strings.TrimSpace(secret) == "" || err != nil {
 		return fmt.Errorf("请检查解析域名和凭据")
 	}
-	unique := []string{}
-	for _, rawIP := range ips {
-		ip := strings.TrimSpace(rawIP)
-		addr, e := netip.ParseAddr(ip)
-		if e != nil || !addr.Is4() || !app.IsPublicRoutableIP(net.IP(addr.AsSlice())) {
-			return fmt.Errorf("解析目标必须是公网 IPv4")
-		}
-		if !slices.Contains(unique, ip) {
-			unique = append(unique, ip)
-		}
+	unique, err := normalizePublicIPv4List(ips)
+	if err != nil {
+		return err
 	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
 	if provider == "" || provider == "cloudflare" {
-		return CloudflareSyncMultiAWithTTL(ctx, secret, zoneID, zone, host, unique, proxied, ttl)
+		return CloudflareSyncMultiAWithTTL(ctx, secret, zoneID, normZone, normHost, unique, proxied, ttl)
 	}
-	if id == "" {
+	if strings.TrimSpace(id) == "" {
 		return fmt.Errorf("缺少 DNS 服务商账号")
-	}
-	sub := strings.TrimSuffix(host, "."+zone)
-	if host == zone {
-		sub = "@"
 	}
 	switch provider {
 	case "alidns":
-		return syncAliDNS(ctx, &alidnsClient{accessKeyID: id, accessKeySecret: secret}, zone, sub, unique, ttl)
+		return syncAliDNS(ctx, &alidnsClient{accessKeyID: id, accessKeySecret: secret}, normZone, sub, unique, ttl)
 	case "dnspod":
-		return syncDNSPod(ctx, &dnspodClient{secretID: id, secretKey: secret}, zone, sub, unique, ttl)
+		return syncDNSPod(ctx, &dnspodClient{secretID: id, secretKey: secret}, normZone, sub, unique, ttl)
 	case "huawei":
-		return syncHuaweiWithTTL(ctx, huaweicloud.NewClient(id, secret, ""), zone, host, unique, ttl)
+		return syncHuaweiWithTTL(ctx, huaweicloud.NewClient(id, secret, ""), normZone, normHost, unique, ttl)
+	default:
+		return fmt.Errorf("不支持该解析服务商")
+	}
+}
+
+// SyncAAAA manages only the selected hostname's AAAA set. Preserve A, TXT, CNAME and other hosts.
+func SyncAAAA(ctx context.Context, provider, id, secret, zoneID, zone, host string, ipv6s []string, proxied bool) error {
+	return SyncAAAAWithTTL(ctx, provider, id, secret, zoneID, zone, host, ipv6s, proxied, 0)
+}
+
+func SyncAAAAWithTTL(ctx context.Context, provider, id, secret, zoneID, zone, host string, ipv6s []string, proxied bool, ttl int) error {
+	normZone, normHost, sub, err := resolveHostInZone(zone, host)
+	if strings.TrimSpace(secret) == "" || err != nil {
+		return fmt.Errorf("请检查解析域名和凭据")
+	}
+	unique, err := normalizePublicIPv6List(ipv6s)
+	if err != nil {
+		return err
+	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" || provider == "cloudflare" {
+		return CloudflareSyncMultiAAAAWithTTL(ctx, secret, zoneID, normZone, normHost, unique, proxied, ttl)
+	}
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("缺少 DNS 服务商账号")
+	}
+	switch provider {
+	case "alidns":
+		return syncAliDNSAAAA(ctx, &alidnsClient{accessKeyID: id, accessKeySecret: secret}, normZone, sub, unique, ttl)
+	case "dnspod":
+		return syncDNSPodAAAA(ctx, &dnspodClient{secretID: id, secretKey: secret}, normZone, sub, unique, ttl)
+	case "huawei":
+		return syncHuaweiAAAAWithTTL(ctx, huaweicloud.NewClient(id, secret, ""), normZone, normHost, unique, ttl)
 	default:
 		return fmt.Errorf("不支持该解析服务商")
 	}
@@ -270,6 +526,7 @@ type dnspodRecord struct {
 	RecordId uint64 `json:"RecordId"`
 	Name     string `json:"Name"`
 	Type     string `json:"Type"`
+	Line     string `json:"Line"`
 	Value    string `json:"Value"`
 	TTL      int64  `json:"TTL"`
 	Status   string `json:"Status"`
@@ -300,13 +557,17 @@ func (c *dnspodClient) do(ctx context.Context, action string, reqBody any) (json
 	tencentcloud.SignRequest(c.secretID, c.secretKey, "", req, action, string(raw))
 	hc := c.httpCli
 	if hc == nil {
-		hc = &http.Client{Timeout: 15 * time.Second}
+		hc = app.NewSafeHTTPClient(15*time.Second, false)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return nil, "", fmt.Errorf("unexpected redirect response (HTTP %d)", resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return nil, "", err
@@ -333,10 +594,87 @@ func (c *dnspodClient) do(ctx context.Context, action string, reqBody any) (json
 	return env.Response, "", nil
 }
 
+// DNSPod synchronizes A and AAAA records against Tencent Cloud DNSPod API v3.
+type DNSPod struct {
+	SecretID   string
+	SecretKey  string
+	Zone       string
+	TTL        int
+	Endpoint   string
+	HTTPClient *http.Client
+}
+
+func NewDNSPod(secretID, secretKey, zone string) *DNSPod {
+	return &DNSPod{
+		SecretID:  strings.TrimSpace(secretID),
+		SecretKey: strings.TrimSpace(secretKey),
+		Zone:      normalizeDomain(zone),
+	}
+}
+
+func (d *DNSPod) client() *dnspodClient {
+	return &dnspodClient{
+		secretID:  strings.TrimSpace(d.SecretID),
+		secretKey: strings.TrimSpace(d.SecretKey),
+		endpoint:  strings.TrimSpace(d.Endpoint),
+		httpCli:   d.HTTPClient,
+	}
+}
+
+func (d *DNSPod) SyncA(ctx context.Context, host string, ips []string) error {
+	return d.SyncAWithTTL(ctx, host, ips, d.TTL)
+}
+
+func (d *DNSPod) SyncAWithTTL(ctx context.Context, host string, ips []string, ttl int) error {
+	if d == nil || strings.TrimSpace(d.SecretID) == "" || strings.TrimSpace(d.SecretKey) == "" {
+		return fmt.Errorf("缺少 DNS 服务商账号")
+	}
+	normZone, _, sub, err := resolveHostInZone(d.Zone, host)
+	if err != nil {
+		return err
+	}
+	unique, err := normalizePublicIPv4List(ips)
+	if err != nil {
+		return err
+	}
+	return syncDNSPod(ctx, d.client(), normZone, sub, unique, ttl)
+}
+
+func (d *DNSPod) SyncAAAA(ctx context.Context, host string, ipv6s []string) error {
+	return d.SyncAAAAWithTTL(ctx, host, ipv6s, d.TTL)
+}
+
+func (d *DNSPod) SyncAAAAWithTTL(ctx context.Context, host string, ipv6s []string, ttl int) error {
+	if d == nil || strings.TrimSpace(d.SecretID) == "" || strings.TrimSpace(d.SecretKey) == "" {
+		return fmt.Errorf("缺少 DNS 服务商账号")
+	}
+	normZone, _, sub, err := resolveHostInZone(d.Zone, host)
+	if err != nil {
+		return err
+	}
+	unique, err := normalizePublicIPv6List(ipv6s)
+	if err != nil {
+		return err
+	}
+	return syncDNSPodAAAA(ctx, d.client(), normZone, sub, unique, ttl)
+}
+
 // syncDNSPod talks to DNSPod v3 directly so apex "@" records are matched and
 // deleted by exact RecordId (libdns/tencentcloud turns "@" into "" and fails to
 // find apex records during DeleteRecords/SetRecords).
 func syncDNSPod(ctx context.Context, c *dnspodClient, zone, sub string, ips []string, ttl int) error {
+	return syncDNSPodByType(ctx, c, zone, sub, "A", ips, ttl)
+}
+
+func syncDNSPodAAAA(ctx context.Context, c *dnspodClient, zone, sub string, ipv6s []string, ttl int) error {
+	unique, err := normalizePublicIPv6List(ipv6s)
+	if err != nil {
+		return err
+	}
+	return syncDNSPodByType(ctx, c, zone, sub, "AAAA", unique, ttl)
+}
+
+func syncDNSPodByType(ctx context.Context, c *dnspodClient, zone, sub, recordType string, ips []string, ttl int) error {
 	effectiveTTL := int64(600)
 	if ttl >= 60 {
 		effectiveTTL = int64(ttl)
@@ -344,11 +682,16 @@ func syncDNSPod(ctx context.Context, c *dnspodClient, zone, sub string, ips []st
 			effectiveTTL = 86400
 		}
 	}
-	domain := strings.TrimSuffix(zone, ".")
+	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(zone)), ".")
+	targetSub := strings.TrimSpace(sub)
+	if targetSub == "" {
+		targetSub = "@"
+	}
+	recordType = strings.ToUpper(strings.TrimSpace(recordType))
 	respRaw, code, err := c.do(ctx, "DescribeRecordList", map[string]any{
 		"Domain":     domain,
-		"Subdomain":  sub,
-		"RecordType": "A",
+		"Subdomain":  targetSub,
+		"RecordType": recordType,
 		"RecordLine": "默认",
 		"Limit":      3000,
 	})
@@ -367,18 +710,40 @@ func syncDNSPod(ctx context.Context, c *dnspodClient, zone, sub string, ips []st
 		current = listResp.RecordList
 	}
 
+	// Keep enabled records ahead of disabled duplicates so live traffic is preserved
+	// while duplicate entries are cleaned up.
+	ordered := make([]dnspodRecord, 0, len(current))
+	for _, rec := range current {
+		if !strings.EqualFold(strings.TrimSpace(rec.Status), "DISABLE") {
+			ordered = append(ordered, rec)
+		}
+	}
+	for _, rec := range current {
+		if strings.EqualFold(strings.TrimSpace(rec.Status), "DISABLE") {
+			ordered = append(ordered, rec)
+		}
+	}
+
 	present := map[string]bool{}
 	var remove, modify []dnspodRecord
-	for _, rec := range current {
-		if rec.Type != "A" || !strings.EqualFold(rec.Name, sub) {
+	for _, rec := range ordered {
+		if !strings.EqualFold(strings.TrimSpace(rec.Type), recordType) || !strings.EqualFold(strings.TrimSpace(rec.Name), targetSub) {
 			continue
 		}
-		if slices.Contains(ips, rec.Value) && !present[rec.Value] {
-			present[rec.Value] = true
+		if line := strings.TrimSpace(rec.Line); line != "" && line != "默认" {
+			continue
+		}
+		val := strings.TrimSpace(rec.Value)
+		if canon, ok := canonicalRecordIP(recordType, val); ok {
+			val = canon
+		}
+		if slices.Contains(ips, val) && !present[val] {
+			present[val] = true
 			disabled := strings.EqualFold(strings.TrimSpace(rec.Status), "DISABLE")
 			// Update TTL or re-enable in place via ModifyRecord instead of CreateRecord,
 			// and avoid fighting DNSPod Free Edition's 600s minimum TTL floor.
 			if disabled || (ttl > 0 && rec.TTL != effectiveTTL && !(effectiveTTL < 600 && rec.TTL == 600)) {
+				rec.Value = val
 				modify = append(modify, rec)
 			}
 		} else {
@@ -391,8 +756,8 @@ func syncDNSPod(ctx context.Context, c *dnspodClient, zone, sub string, ips []st
 		}
 		if _, _, cErr := c.do(ctx, "CreateRecord", map[string]any{
 			"Domain":     domain,
-			"SubDomain":  sub,
-			"RecordType": "A",
+			"SubDomain":  targetSub,
+			"RecordType": recordType,
 			"RecordLine": "默认",
 			"Value":      ip,
 			"TTL":        effectiveTTL,
@@ -401,8 +766,8 @@ func syncDNSPod(ctx context.Context, c *dnspodClient, zone, sub string, ips []st
 			if effectiveTTL < 600 && strings.Contains(strings.ToLower(cErr.Error()), "ttl") {
 				if _, _, retryErr := c.do(ctx, "CreateRecord", map[string]any{
 					"Domain":     domain,
-					"SubDomain":  sub,
-					"RecordType": "A",
+					"SubDomain":  targetSub,
+					"RecordType": recordType,
 					"RecordLine": "默认",
 					"Value":      ip,
 					"TTL":        int64(600),
@@ -417,8 +782,8 @@ func syncDNSPod(ctx context.Context, c *dnspodClient, zone, sub string, ips []st
 		wasDisabled := strings.EqualFold(strings.TrimSpace(rec.Status), "DISABLE")
 		if _, _, mErr := c.do(ctx, "ModifyRecord", map[string]any{
 			"Domain":     domain,
-			"SubDomain":  sub,
-			"RecordType": "A",
+			"SubDomain":  targetSub,
+			"RecordType": recordType,
 			"RecordLine": "默认",
 			"Value":      rec.Value,
 			"TTL":        effectiveTTL,
@@ -428,8 +793,8 @@ func syncDNSPod(ctx context.Context, c *dnspodClient, zone, sub string, ips []st
 			if effectiveTTL < 600 && strings.Contains(strings.ToLower(mErr.Error()), "ttl") {
 				if _, _, retryErr := c.do(ctx, "ModifyRecord", map[string]any{
 					"Domain":     domain,
-					"SubDomain":  sub,
-					"RecordType": "A",
+					"SubDomain":  targetSub,
+					"RecordType": recordType,
 					"RecordLine": "默认",
 					"Value":      rec.Value,
 					"TTL":        int64(600),
@@ -461,11 +826,94 @@ type hwDNS interface {
 	DeleteRecord(context.Context, string, string) (*huaweicloud.RecordSet, error)
 }
 
+// HuaweiDNS synchronizes A and AAAA RRsets against Huawei Cloud DNS.
+type HuaweiDNS struct {
+	AccessKeyID     string
+	SecretAccessKey string
+	RegionID        string
+	Zone            string
+	TTL             int
+	client          hwDNS
+}
+
+func NewHuaweiDNS(accessKeyID, secretAccessKey, zone string) *HuaweiDNS {
+	return &HuaweiDNS{
+		AccessKeyID:     strings.TrimSpace(accessKeyID),
+		SecretAccessKey: strings.TrimSpace(secretAccessKey),
+		Zone:            normalizeDomain(zone),
+	}
+}
+
+func (h *HuaweiDNS) dnsClient() (hwDNS, error) {
+	if h == nil {
+		return nil, fmt.Errorf("缺少 DNS 服务商账号")
+	}
+	if h.client != nil {
+		return h.client, nil
+	}
+	if strings.TrimSpace(h.AccessKeyID) == "" || strings.TrimSpace(h.SecretAccessKey) == "" {
+		return nil, fmt.Errorf("缺少 DNS 服务商账号")
+	}
+	return huaweicloud.NewClient(strings.TrimSpace(h.AccessKeyID), strings.TrimSpace(h.SecretAccessKey), strings.TrimSpace(h.RegionID)), nil
+}
+
+func (h *HuaweiDNS) SyncA(ctx context.Context, host string, ips []string) error {
+	return h.SyncAWithTTL(ctx, host, ips, h.TTL)
+}
+
+func (h *HuaweiDNS) SyncAWithTTL(ctx context.Context, host string, ips []string, ttl int) error {
+	cli, err := h.dnsClient()
+	if err != nil {
+		return err
+	}
+	normZone, normHost, _, err := resolveHostInZone(h.Zone, host)
+	if err != nil {
+		return err
+	}
+	unique, err := normalizePublicIPv4List(ips)
+	if err != nil {
+		return err
+	}
+	return syncHuaweiWithTTL(ctx, cli, normZone, normHost, unique, ttl)
+}
+
+func (h *HuaweiDNS) SyncAAAA(ctx context.Context, host string, ipv6s []string) error {
+	return h.SyncAAAAWithTTL(ctx, host, ipv6s, h.TTL)
+}
+
+func (h *HuaweiDNS) SyncAAAAWithTTL(ctx context.Context, host string, ipv6s []string, ttl int) error {
+	cli, err := h.dnsClient()
+	if err != nil {
+		return err
+	}
+	normZone, normHost, _, err := resolveHostInZone(h.Zone, host)
+	if err != nil {
+		return err
+	}
+	unique, err := normalizePublicIPv6List(ipv6s)
+	if err != nil {
+		return err
+	}
+	return syncHuaweiAAAAWithTTL(ctx, cli, normZone, normHost, unique, ttl)
+}
+
 func syncHuawei(ctx context.Context, c hwDNS, zone, host string, ips []string) error {
 	return syncHuaweiWithTTL(ctx, c, zone, host, ips, 0)
 }
 
 func syncHuaweiWithTTL(ctx context.Context, c hwDNS, zone, host string, ips []string, ttl int) error {
+	return syncHuaweiByType(ctx, c, zone, host, "A", ips, ttl)
+}
+
+func syncHuaweiAAAAWithTTL(ctx context.Context, c hwDNS, zone, host string, ipv6s []string, ttl int) error {
+	unique, err := normalizePublicIPv6List(ipv6s)
+	if err != nil {
+		return err
+	}
+	return syncHuaweiByType(ctx, c, zone, host, "AAAA", unique, ttl)
+}
+
+func syncHuaweiByType(ctx context.Context, c hwDNS, zone, host, recordType string, ips []string, ttl int) error {
 	effectiveTTL := int32(300)
 	if ttl >= 1 {
 		effectiveTTL = int32(ttl)
@@ -473,34 +921,44 @@ func syncHuaweiWithTTL(ctx context.Context, c hwDNS, zone, host string, ips []st
 			effectiveTTL = 86400
 		}
 	}
-	records, err := c.GetRecords(ctx, zone)
+	normZone := normalizeDomain(zone)
+	normHost := normalizeDomain(host)
+	recordType = strings.ToUpper(strings.TrimSpace(recordType))
+	records, err := c.GetRecords(ctx, normZone)
 	if err != nil {
 		return fmt.Errorf("华为云查询失败，请检查域名和权限")
 	}
-	item := huaweicloud.RecordSet{Name: host + ".", Type: "A", Ttl: effectiveTTL, Records: ips}
+	item := huaweicloud.RecordSet{Name: normHost + ".", Type: recordType, Ttl: effectiveTTL, Records: ips}
 	for _, r := range records {
-		if r.Type != "A" || !strings.EqualFold(strings.TrimSuffix(r.Name, "."), host) {
+		if !strings.EqualFold(strings.TrimSpace(r.Type), recordType) || !strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(r.Name), "."), normHost) {
 			continue
 		}
 		if item.Id != "" || r.Id == "" {
 			return fmt.Errorf("该主机的解析记录不唯一")
 		}
 		item.Id = r.Id
-		curSorted := slices.Clone(r.Records)
+		curSorted := make([]string, 0, len(r.Records))
+		for _, raw := range r.Records {
+			v := strings.TrimSpace(raw)
+			if canon, ok := canonicalRecordIP(recordType, v); ok {
+				v = canon
+			}
+			curSorted = append(curSorted, v)
+		}
 		wantSorted := slices.Clone(ips)
 		slices.Sort(curSorted)
 		slices.Sort(wantSorted)
-		if slices.Equal(curSorted, wantSorted) && (ttl <= 0 || r.Ttl == effectiveTTL) {
+		if len(ips) > 0 && slices.Equal(curSorted, wantSorted) && (ttl <= 0 || r.Ttl == effectiveTTL) {
 			return nil
 		}
 	}
 	switch {
 	case item.Id != "" && len(ips) == 0:
-		_, err = c.DeleteRecord(ctx, zone, item.Id)
+		_, err = c.DeleteRecord(ctx, normZone, item.Id)
 	case item.Id != "":
-		_, err = c.UpdateRecord(ctx, zone, item)
+		_, err = c.UpdateRecord(ctx, normZone, item)
 	case len(ips) > 0:
-		_, err = c.AppendRecord(ctx, zone, item)
+		_, err = c.AppendRecord(ctx, normZone, item)
 	}
 	if err != nil {
 		return fmt.Errorf("华为云解析变更失败，请核对记录与权限")

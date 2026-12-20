@@ -23,15 +23,16 @@ import (
 // here avoids coupling the controller to a large SDK and makes requests easy
 // to fake in tests.
 type RPCClient struct {
-	HTTPClient      *http.Client
-	Endpoint        string
-	Version         string
-	Product         string
-	AccessKey       string
-	Secret          string
-	defaultEndpoint string
-	defaultPrefix   string
-	initErr         error
+	HTTPClient        *http.Client
+	Endpoint          string
+	Version           string
+	Product           string
+	AccessKey         string
+	Secret            string
+	defaultEndpoint   string
+	defaultPrefix     string
+	defaultHTTPClient *http.Client
+	initErr           error
 }
 
 func (c *RPCClient) hasCustomEndpoint() bool {
@@ -116,7 +117,7 @@ func (c *RPCClient) callOnce(ctx context.Context, action string, params map[stri
 	for k, v := range params {
 		if v != "" {
 			values.Set(k, v)
-			if strings.EqualFold(k, "Password") || strings.EqualFold(k, "CommandContent") || strings.EqualFold(k, "UserData") {
+			if strings.EqualFold(k, "Password") || strings.EqualFold(k, "CommandContent") || strings.EqualFold(k, "UserData") || strings.EqualFold(k, "PublicKeyBody") {
 				usePost = true
 			}
 		}

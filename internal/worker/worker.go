@@ -23,6 +23,7 @@ type Worker struct {
 	Cloud               cloud.Client
 	CloudFactory        func(app.AccountGroup) cloud.Client
 	SyncDNSFunc         func(ctx context.Context, name string, ips []string, proxy bool) error
+	SyncDNSAAAAFunc     func(ctx context.Context, name string, ipv6s []string, proxy bool) error
 	Log                 *log.Logger
 	AsyncNotifications  bool
 	deferSharedSchedule bool
@@ -269,6 +270,7 @@ func (w *Worker) processMonitorAccount(ctx context.Context, account app.Account,
 		return
 	}
 	oldPublicIP := account.PublicIP
+	oldPublicIPv6 := account.PublicIPv6
 	oldStatus := account.InstanceStatus
 	describe, cancelDescribe := context.WithTimeout(ctx, 10*time.Second)
 	instance, describeErr := client.DescribeInstance(describe, account.RegionID, account.InstanceID)
@@ -307,6 +309,14 @@ func (w *Worker) processMonitorAccount(ctx context.Context, account app.Account,
 		return
 	}
 	account.InstanceStatus, account.PublicIP, account.PrivateIP, account.InstanceType = instance.Status, instance.PublicIP, instance.PrivateIP, instance.InstanceType
+	if instance.PublicIPv6 != "" {
+		account.PublicIPv6 = instance.PublicIPv6
+	}
+	if instance.InternetChargeType != "" {
+		account.InternetChargeType = instance.InternetChargeType
+	} else if instance.Charge != "" {
+		account.InternetChargeType = instance.Charge
+	}
 	if instance.InternetBandwidth > 0 {
 		if account.InternetBandwidth != instance.InternetBandwidth {
 			_ = w.Store.UpdateNetwork(account.ID, map[string]any{"internet_max_bandwidth_out": instance.InternetBandwidth})
@@ -367,9 +377,10 @@ func (w *Worker) processMonitorAccount(ctx context.Context, account app.Account,
 	sampleCtx, cancelSample := context.WithTimeout(ctx, 18*time.Second)
 	sample, trafficErr := w.SampleTraffic(sampleCtx, client, account, now)
 	cancelSample()
+	_, accountCycle := accountTrafficCycle(now, account.TrafficResetDay)
 	stoppedNoData := false
 	if trafficErr != nil && cloud.IsMetricNoDataError(trafficErr) && account.InstanceStatus == "Stopped" {
-		if ledger, lErr := w.Store.InstanceTrafficUsage(account.ID, account.InstanceID, app.BillingNow(now).Format("2006-01")); lErr == nil {
+		if ledger, lErr := w.Store.InstanceTrafficUsage(account.ID, account.InstanceID, accountCycle); lErr == nil {
 			gb := ledger.TrafficBytes / (1 << 30)
 			sample = TrafficReading{GB: gb, RawGB: gb}
 			trafficErr = nil
@@ -378,7 +389,7 @@ func (w *Worker) processMonitorAccount(ctx context.Context, account app.Account,
 	}
 	traffic := sample.GB
 	if trafficErr != nil {
-		if p, _ := w.Store.GetProbeByAccount(account.ID); p != nil && p.Online && p.Enabled && p.BillingMonth == app.BillingNow(now).Format("2006-01") {
+		if p, _ := w.Store.GetProbeByAccount(account.ID); p != nil && probeMatchesAccountCycle(*p, account, now) {
 			w.recordReading(ctx, account, TrafficReading{}, now)
 		}
 		w.handleTrafficError(ctx, client, &account, now, threshold, thresholdAction, shutdownMode, cmsTrafficErrorMessage(trafficErr), trafficErr, keepAlive, monthlyAutoStart)
@@ -391,7 +402,7 @@ func (w *Worker) processMonitorAccount(ctx context.Context, account app.Account,
 		w.recordReading(ctx, account, sample, now)
 	}
 	account.TrafficUsed = traffic
-	account.TrafficBillingMonth = app.BillingNow(now).Format("2006-01")
+	account.TrafficBillingMonth = accountCycle
 	if account.ProtectionSuspended {
 		account.ProtectionNotifiedAt = 0
 	}
@@ -399,17 +410,21 @@ func (w *Worker) processMonitorAccount(ctx context.Context, account app.Account,
 	_ = w.Store.AddTrafficHistory(account.ID, traffic, now)
 	if !stoppedNoData {
 		if limit := w.Store.PoolLimit(account); limit <= 0 || traffic < limit*threshold/100 {
-			_ = w.Store.CalibrateProbe(account.ID, account.TrafficBillingMonth, sample.RawGB*(1<<30))
+			_ = w.Store.CalibrateProbe(account.ID, accountCycle, sample.RawGB*(1<<30))
 		}
 	}
 	w.applyTrafficProtection(ctx, client, &account, now, threshold, thresholdAction, shutdownMode, traffic, true, keepAlive, monthlyAutoStart)
 	if err := w.Store.SaveObservation(account); err != nil {
 		w.Store.AddLog("error", "保存监控状态失败: "+err.Error())
 	}
-	if !w.passive(account.ID, now) && account.PublicIP != "" && account.PublicIP != oldPublicIP && account.SoftBreakerState == "" && !w.Store.AccountHasCriticalEIPSwitch(account.ID) {
-		_ = w.syncDDNSAccount(ctx, account)
-		_ = w.SyncBoundDNSForAccount(ctx, account, true, false)
-		w.dispatchEvent(ctx, notify.Event{Title: "公网 IP 已变化", Summary: fmt.Sprintf("%s 公网 IP 已从 %s 变为 %s", accountLabel(account), oldPublicIP, account.PublicIP), AccountID: accountLabel(account), Text: fmt.Sprintf("【ECS 控制台】公网 IP 已变化\n实例: %s\n实例 ID: %s\n旧 IP: %s\n新 IP: %s\n时间: %s", accountLabel(account), account.InstanceID, oldPublicIP, account.PublicIP, app.BillingNow(now).Format("2006-01-02 15:04:05")), Fields: map[string]string{"old_ip": oldPublicIP, "new_ip": account.PublicIP, "instance_id": account.InstanceID}})
+	if !w.passive(account.ID, now) && account.SoftBreakerState == "" && !w.Store.AccountHasCriticalEIPSwitch(account.ID) {
+		if account.PublicIP != "" && account.PublicIP != oldPublicIP {
+			_ = w.syncDDNSAccount(ctx, account)
+			_ = w.SyncBoundDNSForAccount(ctx, account, true, false)
+			w.dispatchEvent(ctx, notify.Event{Title: "公网 IP 已变化", Summary: fmt.Sprintf("%s 公网 IP 已从 %s 变为 %s", accountLabel(account), oldPublicIP, account.PublicIP), AccountID: accountLabel(account), Text: fmt.Sprintf("【ECS 控制台】公网 IP 已变化\n实例: %s\n实例 ID: %s\n旧 IP: %s\n新 IP: %s\n时间: %s", accountLabel(account), account.InstanceID, oldPublicIP, account.PublicIP, app.BillingNow(now).Format("2006-01-02 15:04:05")), Fields: map[string]string{"old_ip": oldPublicIP, "new_ip": account.PublicIP, "instance_id": account.InstanceID}})
+		} else if account.PublicIPv6 != "" && account.PublicIPv6 != oldPublicIPv6 {
+			_ = w.SyncBoundDNSForAccount(ctx, account, true, false)
+		}
 	}
 }
 
@@ -558,9 +573,14 @@ func (w *Worker) protectionTraffic(ctx context.Context, client cloud.Client, acc
 func (w *Worker) protectionTrafficStatus(ctx context.Context, client cloud.Client, account app.Account, cmsTraffic float64, cmsAvailable bool) (float64, string, bool) {
 	return w.protectionTrafficAt(ctx, client, account, cmsTraffic, cmsAvailable, time.Now())
 }
-func (w *Worker) protectionTrafficAt(ctx context.Context, client cloud.Client, account app.Account, cmsTraffic float64, cmsAvailable bool, now time.Time) (float64, string, bool) {
-	cycle := app.BillingNow(now).Format("2006-01")
-	if !validTraffic(cmsTraffic) || account.TrafficBillingMonth != "" && account.TrafficBillingMonth != cycle {
+func isEarlyMonthRollover(now time.Time) bool {
+	bj := app.BillingNow(now)
+	return bj.Day() == 1 && bj.Hour() < 2
+}
+
+func (w *Worker) nonCDTProtectionTrafficAt(account app.Account, cmsTraffic float64, cmsAvailable bool, now time.Time) (float64, string, bool) {
+	_, accCycle := accountTrafficCycle(now, account.TrafficResetDay)
+	if !validTraffic(cmsTraffic) || (account.TrafficBillingMonth != "" && account.TrafficBillingMonth != accCycle) {
 		cmsAvailable = false
 	}
 
@@ -611,8 +631,11 @@ func (w *Worker) protectionTrafficAt(ctx context.Context, client cloud.Client, a
 					if sib.ID == account.ID {
 						sum += cmsTraffic
 						matched = true
-					} else if sib.TrafficAPIStatus != "fallback_cdt" && sib.TrafficAPIStatus != "error" && sib.TrafficAPIStatus != "unknown" && (sib.TrafficBillingMonth == "" || sib.TrafficBillingMonth == cycle) {
-						sum += sib.TrafficUsed
+					} else if sib.TrafficAPIStatus != "fallback_cdt" && sib.TrafficAPIStatus != "error" && sib.TrafficAPIStatus != "unknown" {
+						_, sibCycle := accountTrafficCycle(now, sib.TrafficResetDay)
+						if sib.TrafficBillingMonth == "" || sib.TrafficBillingMonth == sibCycle {
+							sum += sib.TrafficUsed
+						}
 					}
 				}
 				if matched && sum > groupCMS {
@@ -631,25 +654,26 @@ func (w *Worker) protectionTrafficAt(ctx context.Context, client cloud.Client, a
 			groupProbe := 0.0
 			probeHit := false
 			seenProbe := map[string]bool{}
-			siblingIDs := map[int64]bool{account.ID: true}
+			siblingMap := map[int64]app.Account{account.ID: account}
 			if account.GroupKey != "" {
 				if siblings, sErr := w.Store.LoadAccounts(false); sErr == nil {
 					for _, sib := range siblings {
 						if groupKeys[sib.GroupKey] && sib.CloudPresence != "missing" {
-							siblingIDs[sib.ID] = true
+							siblingMap[sib.ID] = sib
 						}
 					}
 				}
 			}
 			poolLimit := w.Store.PoolLimit(account)
 			for _, p := range probes {
-				if !p.Enabled || !p.Online || p.BillingMonth != cycle || p.LastReportAt == 0 || now.Unix()-p.LastReportAt > 300 {
+				sibAcc, isSibling := siblingMap[p.AccountID]
+				if !isSibling || !p.Enabled || !p.Online || p.LastReportAt == 0 || now.Unix()-p.LastReportAt > 300 {
 					continue
 				}
-				if app.BillingNow(time.Unix(p.LastReportAt, 0)).Format("2006-01") != cycle {
+				if !probeMatchesAccountCycle(p, sibAcc, now) {
 					continue
 				}
-				if siblingIDs[p.AccountID] && !w.Store.Fixed(p.AccountID) && !seenProbe[p.InstanceID] {
+				if !w.Store.Fixed(p.AccountID) && !seenProbe[p.InstanceID] {
 					if !ProbeGuardValid(p.EffectiveGB, bestTraffic, poolLimit, cmsAvailable) {
 						continue
 					}
@@ -667,6 +691,42 @@ func (w *Worker) protectionTrafficAt(ctx context.Context, client cloud.Client, a
 			}
 		}
 	}
+
+	return bestTraffic, bestSource, anyAvailable
+}
+
+func (w *Worker) corroboratedDay1Usage(account app.Account, now time.Time, minPct float64) bool {
+	if w == nil || w.Store == nil {
+		return false
+	}
+	limitGB := w.Store.PoolLimit(account)
+	if limitGB <= 0 || minPct <= 0 {
+		return false
+	}
+	cycle := app.BillingNow(now).Format("2006-01")
+	_, accCycle := accountTrafficCycle(now, account.TrafficResetDay)
+	cmsAvailable := validTraffic(account.TrafficUsed) &&
+		account.TrafficAPIStatus != "error" &&
+		account.TrafficAPIStatus != "unknown" &&
+		account.TrafficAPIStatus != "fallback_cdt" &&
+		account.TrafficBillingMonth == accCycle
+	cmsTraffic := 0.0
+	if cmsAvailable {
+		cmsTraffic = account.TrafficUsed
+	}
+	if o := w.Store.Observation(account.ID); o.Month == cycle && o.CMSAt > 0 && app.BillingNow(time.Unix(o.CMSAt, 0)).Format("2006-01") == cycle && validTraffic(o.CMSGB) {
+		cmsAvailable = true
+		if o.CMSGB > cmsTraffic {
+			cmsTraffic = o.CMSGB
+		}
+	}
+	nonCDTGB, _, ok := w.nonCDTProtectionTrafficAt(account, cmsTraffic, cmsAvailable, now)
+	return ok && (nonCDTGB/limitGB*100) >= minPct
+}
+
+func (w *Worker) protectionTrafficAt(ctx context.Context, client cloud.Client, account app.Account, cmsTraffic float64, cmsAvailable bool, now time.Time) (float64, string, bool) {
+	cycle := app.BillingNow(now).Format("2006-01")
+	bestTraffic, bestSource, anyAvailable := w.nonCDTProtectionTrafficAt(account, cmsTraffic, cmsAvailable, now)
 
 	// 3. Account-level CDT traffic pool (shared across same AK + mainland/overseas).
 	cdtScope := w.Store.PoolKeyForAccount(account)
@@ -728,8 +788,8 @@ func cacheTraffic(data map[string]any) (float64, bool) {
 
 func (w *Worker) runCachedAutomation(ctx context.Context, client cloud.Client, account *app.Account, now time.Time, threshold float64, thresholdAction, shutdownMode string, keepAlive, monthlyAutoStart bool) {
 	// Cached and fresh checks must enforce identical protection and interlocks.
-	month := app.BillingNow(now).Format("2006-01")
-	cmsOK := !account.ProtectionSuspended && account.TrafficAPIStatus != "error" && account.TrafficAPIStatus != "unknown" && account.TrafficAPIStatus != "fallback_cdt" && (account.TrafficBillingMonth == month || account.TrafficBillingMonth == "")
+	_, accCycle := accountTrafficCycle(now, account.TrafficResetDay)
+	cmsOK := !account.ProtectionSuspended && account.TrafficAPIStatus != "error" && account.TrafficAPIStatus != "unknown" && account.TrafficAPIStatus != "fallback_cdt" && (account.TrafficBillingMonth == accCycle || account.TrafficBillingMonth == "")
 	w.applyTrafficProtection(ctx, client, account, now, threshold, thresholdAction, shutdownMode, account.TrafficUsed, cmsOK, keepAlive, monthlyAutoStart)
 	if err := w.Store.SaveObservation(*account); err != nil {
 		w.Store.AddLog("error", "保存缓存自动化状态失败: "+err.Error())
@@ -774,8 +834,29 @@ func (w *Worker) applyTrafficProtection(ctx context.Context, client cloud.Client
 	}
 	if !requiresProtection {
 		account.ProtectionNotifiedAt = 0
-		w.checkWarnings(ctx, *account, now, usagePercent, threshold)
-		_, _ = w.ApplyAutoThrottle(ctx, client, account, now, usagePercent, threshold, protectionSource)
+		warnPct := usagePercent
+		warnSource := protectionSource
+		if protectionSource == "CDT" && isEarlyMonthRollover(now) {
+			// Guard against Aliyun CDT Day-1 monthly rollover lag (00:00-01:59 Beijing time):
+			// do not let stale previous-month CDT readings trigger early warnings, silence
+			// current-month alerts, or re-throttle freshly restored bandwidth unless
+			// current-month CMS/probe independently corroborates the usage.
+			cycle := app.BillingNow(now).Format("2006-01")
+			_, accCycle := accountTrafficCycle(now, account.TrafficResetDay)
+			o := w.Store.Observation(account.ID)
+			day1CMSOK := cmsAvailable && (account.TrafficBillingMonth == accCycle || (o.Month == cycle && o.CMSAt > 0 && app.BillingNow(time.Unix(o.CMSAt, 0)).Format("2006-01") == cycle))
+			nonCDTGB, nonCDTSrc, hasNonCDT := w.nonCDTProtectionTrafficAt(*account, cmsTraffic, day1CMSOK, now)
+			if hasNonCDT && limitGB > 0 {
+				warnPct = nonCDTGB / limitGB * 100
+				warnSource = nonCDTSrc
+			} else {
+				warnPct = 0
+			}
+		}
+		if warnPct > 0 {
+			w.checkWarnings(ctx, *account, now, warnPct, threshold)
+			_, _ = w.ApplyAutoThrottle(ctx, client, account, now, warnPct, threshold, warnSource)
+		}
 	}
 	protectionAction := ""
 	if requiresProtection {
@@ -811,12 +892,20 @@ func (w *Worker) applyTrafficProtection(ctx context.Context, client cloud.Client
 			if !requiresProtection && !account.ScheduleBlockedByTraffic {
 				w.runSchedule(ctx, client, account, now, shutdownMode)
 				bjNow := app.BillingNow(now)
-				if monthlyAutoStart && account.SoftBreakerState == "" && bjNow.Day() == 1 && account.InstanceStatus == "Stopped" && !account.AutoStartBlocked && !scheduledStopBlocksAutomaticStart(*account) && !sameMonth(account.LastKeepAliveAt, now) {
+				resetDay := account.TrafficResetDay
+				if resetDay < 1 || resetDay > 28 {
+					resetDay = 1
+				}
+				if monthlyAutoStart && account.SoftBreakerState == "" && bjNow.Day() == resetDay && account.InstanceStatus == "Stopped" && !account.AutoStartBlocked && !scheduledStopBlocksAutomaticStart(*account) && !sameTrafficCycle(account.LastKeepAliveAt, now, resetDay) {
 					if err := w.start(ctx, client, *account); err == nil {
 						account.InstanceStatus = "Starting"
 						account.LastKeepAliveAt = now.Unix()
 						_ = w.Store.SetSetting(dnsVerifyPendingKey(account.ID), "1")
-						w.dispatchEvent(ctx, statusEvent(*account, "Stopped", "Starting", "每月 1 号自动开机。"))
+						reason := "每月 1 号自动开机。"
+						if resetDay > 1 {
+							reason = fmt.Sprintf("每月 %d 号流量重置日自动开机。", resetDay)
+						}
+						w.dispatchEvent(ctx, statusEvent(*account, "Stopped", "Starting", reason))
 					} else {
 						w.Store.AddLog("error", "月初自动开机失败: "+err.Error())
 					}
@@ -1237,6 +1326,25 @@ func unassociateAndReleaseEIP(ctx context.Context, client cloud.Client, regionID
 	if adv, ok := client.(cloud.AdvancedInstanceClient); ok {
 		if err := adv.WaitEIPStatus(ctx, regionID, allocID, "Available", 25*time.Second); err != nil && !cloud.IsNotFound(err) && !strings.Contains(err.Error(), "未查到目标 EIP") {
 			return err
+		}
+	}
+	if repl, ok := client.(cloud.EIPReplacementClient); ok {
+		prof, err := repl.InspectEIPProfile(ctx, regionID, allocID)
+		if err != nil {
+			if !cloud.IsNotFound(err) && !strings.Contains(err.Error(), "未找到 EIP") && !strings.Contains(err.Error(), "未查到目标 EIP") {
+				return err
+			}
+		} else if prof != nil {
+			if pkgID := strings.TrimSpace(prof.BandwidthPackageID); pkgID != "" {
+				if err := repl.RemoveCommonBandwidthPackageIP(ctx, regionID, pkgID, allocID); err != nil {
+					return err
+				}
+				if adv, ok := client.(cloud.AdvancedInstanceClient); ok {
+					if err := adv.WaitEIPStatus(ctx, regionID, allocID, "Available", 20*time.Second); err != nil && !cloud.IsNotFound(err) && !strings.Contains(err.Error(), "未查到目标 EIP") {
+						return err
+					}
+				}
+			}
 		}
 	}
 	if err := client.ReleaseEIP(ctx, regionID, allocID); err != nil && !cloud.IsNotFound(err) {
