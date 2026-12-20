@@ -177,3 +177,95 @@ test('P1-5, P1-6 & P2 polish fixes: deferred revokeObjectURL, tab watcher error 
   const simMatch = appJs.match(/const runBudgetSimulation = async[\s\S]*?^\s{6}\};/m);
   assert.ok(simMatch && simMatch[0].includes("wizardModal.form.mode === 'composite' ? wizardModal.form.triggerBudgetLimit : wizardModal.form.budgetLimit"), 'runBudgetSimulation must pass triggerBudgetLimit for composite mode');
 });
+
+test('Currency clarity, live FX refresh, RMB/USD conversion helpers & responsive CSS', () => {
+  const api = require('../static/js/api.js');
+  const billingDisplay = require('../static/billing-display.js');
+  const insightsJs = fs.readFileSync(path.join(root, 'static/js/insights.js'), 'utf8');
+  const appCss = fs.readFileSync(path.join(root, 'static/css/app.css'), 'utf8');
+  const themesCss = fs.readFileSync(path.join(root, 'static/css/themes.css'), 'utf8');
+
+  // 1. Setup return exports all new currency & FX symbols
+  const retIdx = appJs.lastIndexOf('      return {');
+  assert.ok(retIdx > 0, 'app.js setup return block must exist');
+  const retBlock = appJs.slice(retIdx);
+  for (const sym of [
+    'refreshFxRateNow', 'refreshingFxRate',
+    'formatCurrencyWithCode', 'formatCnyApprox', 'formatUsdApproxFromCny',
+    'effectiveUsdRate'
+  ]) {
+    assert.ok(new RegExp(`\\b${sym}\\b`).test(retBlock), `app.js setup() must export ${sym}`);
+  }
+
+  // 2. Execute real currency conversion helpers from app.js in vm
+  const fnMatch = appJs.match(/const formatCurrencyValue = [\s\S]*?const refreshingFxRate =/);
+  assert.ok(fnMatch, 'currency helper block must exist in app.js');
+  const fnCode = fnMatch[0].replace(/const refreshingFxRate =$/, '')
+    + '\nmodule.exports = { formatCurrencyValue, formatCurrencyWithCode, formatCnyApprox, formatUsdApproxFromCny };';
+  const prevBD = globalThis.ECSBillingDisplay;
+  globalThis.ECSBillingDisplay = billingDisplay;
+  try {
+    const sandbox = {
+      module: { exports: {} },
+      API: api,
+      effectiveUsdRate: { value: 7.2 }
+    };
+    vm.runInNewContext(fnCode, sandbox);
+    const { formatCurrencyWithCode, formatCnyApprox, formatUsdApproxFromCny } = sandbox.module.exports;
+
+    assert.equal(formatCurrencyWithCode(0.31, 'USD'), '$0.31 USD');
+    assert.equal(formatCurrencyWithCode(12.4, 'CNY'), '¥12.4 CNY');
+    assert.equal(formatCurrencyWithCode(12.5, 'HKD'), 'HKD 12.5', 'must not duplicate non-USD/CNY currency code');
+    assert.equal(formatCurrencyWithCode(null, 'USD'), '--');
+    assert.equal(formatCurrencyWithCode('', 'CNY'), '--');
+
+    assert.equal(formatCnyApprox(1, 'USD'), '约 ¥7.20 人民币');
+    assert.equal(formatCnyApprox(1, 'USD', true), '约 ¥7.20');
+    assert.equal(formatCnyApprox(0.0005, 'USD'), '约 <¥0.01 人民币');
+    assert.equal(formatCnyApprox(0.0005, 'USD', true), '约 <¥0.01');
+    assert.equal(formatCnyApprox(10, 'CNY'), '');
+    assert.equal(formatCnyApprox(null, 'USD'), '');
+    assert.equal(formatCnyApprox('', 'USD'), '');
+
+    assert.equal(formatUsdApproxFromCny(72), '约 $10.00 USD');
+    assert.equal(formatUsdApproxFromCny(null), '');
+  } finally {
+    globalThis.ECSBillingDisplay = prevBD;
+  }
+
+  // 3. Softened protectionGradeMeta('risk'), live rate wired into monthlySpend & refreshFxRateNow
+  assert.ok(appJs.includes("risk: { label: '云端监控 · 高带宽', cls: 'tag-muted' }"), 'protectionGradeMeta risk badge must be softened');
+  assert.ok(appJs.includes("extra.insights.rate?.usd > 0 ? extra.insights.rate : null"), 'monthlySpend callers must pass live insights.rate');
+  const fxMatch = appJs.match(/const refreshFxRateNow = async[\s\S]*?^\s{6}\};/m);
+  assert.ok(fxMatch, 'refreshFxRateNow must exist');
+  assert.ok(fxMatch[0].includes("API.postJSON('refresh_fx_rate', {})"), 'refreshFxRateNow must call refresh_fx_rate');
+  assert.ok(fxMatch[0].includes('extra.insights.rate = nextRate'), 'refreshFxRateNow must update extra.insights.rate');
+  assert.ok(fxMatch[0].includes('extra.preferences.value.usd_rate = String(nextRate.usd)'), 'refreshFxRateNow must sync preferences.usd_rate');
+  assert.ok(fxMatch[0].includes('acc.rate = { ...nextRate }'), 'refreshFxRateNow must update config.Accounts rate copies');
+
+  // 4. insights.js initializes auto_rate default '1' cleanly and preserves backend override
+  assert.ok(insightsJs.includes("const preferences=ref({auto_rate:'1'})"), 'insights.js must initialize default auto_rate cleanly');
+  assert.ok(insightsJs.includes("const nextOptions={auto_rate:'1',...res.options}"), 'insights.js must default auto_rate to 1 when absent while honoring backend values');
+
+  // 5. Template displays original currency + RMB/USD conversions & FX refresh controls everywhere
+  assert.ok(tpl.includes('<em v-if="billingSummary.converted">折合人民币</em><em v-else>人民币</em>'), 'Dashboard cost-pair must clearly state RMB conversion');
+  assert.ok(tpl.includes('class="cost-sub">{{billingSummary.rawSummary}}</span>'), 'Dashboard cost-pair must display rawSummary');
+  assert.ok(tpl.includes('class="cost-sub">{{billingSummary.avgSubLabel}}</span>'), 'Dashboard cost-pair must display avgSubLabel');
+  assert.ok(tpl.includes('class="cost-sub">{{ accountTotal.rawSummary }}</small>'), 'Accounts ribbon must display rawSummary');
+  assert.ok(tpl.includes('class="cost-sub">{{ accountTotal.avgSubLabel }}</small>'), 'Accounts ribbon must display avgSubLabel');
+  assert.ok(tpl.includes('formatUsdApproxFromCny(projectedCost)'), 'Accounts ribbon must display USD approx for projectedCost when pureUSD');
+  assert.ok(tpl.includes('class="btn btn-xs exchange-refresh-btn"') && tpl.includes('@click="refreshFxRateNow"'), 'Accounts ribbon must include live FX refresh button');
+  assert.ok(tpl.includes('formatCurrencyWithCode(acc.billing.balance,acc.billing.currency)'), 'Accounts balance must include explicit currency code');
+  assert.ok(tpl.includes('formatCurrencyWithCode(acc.billing.monthly_cost,acc.billing.cost_currency||acc.billing.currency)'), 'Accounts monthly cost must include explicit currency code');
+  assert.ok(tpl.includes('formatCnyApprox(acc.billing.balance, acc.billing.currency)'), 'Accounts balance must display RMB approx for USD');
+  assert.ok(tpl.includes('formatCnyApprox(acc.billing.monthly_cost, acc.billing.cost_currency||acc.billing.currency)'), 'Accounts monthly cost must display RMB approx for USD');
+  assert.ok(tpl.includes('自动同步官方参考汇率（中国外汇交易中心 CFETS / 欧洲央行 ECB / 多源容灾）'), 'Settings FX checkbox must describe multi-source official FX sync');
+  assert.ok(tpl.includes("{{ refreshingFxRate ? '获取中...' : '立即获取最新报价' }}"), 'Settings FX section must include immediate refresh button');
+
+  // 6. Responsive CSS styles across all 12 themes
+  for (const selector of ['.cost-pair .cost-sub', '.account-ribbon .cost-sub', '.cny-equiv', '.exchange-refresh-btn']) {
+    assert.ok(appCss.includes(selector), `app.css must style ${selector}`);
+    assert.ok(themesCss.includes(selector), `themes.css must style ${selector}`);
+  }
+  assert.ok(appCss.includes('flex-basis:100%') && themesCss.includes('flex-basis:100%'), 'mobile .cost-pair .cost-sub must wrap onto its own full-width row');
+});

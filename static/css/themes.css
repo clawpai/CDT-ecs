@@ -1093,3 +1093,40 @@ html { scroll-padding-block-start:74px; }
   .modal-scrim .modal-box,.drawer-scrim .drawer-panel { overflow-y:auto; }
   .modal-scrim .modal-body,.drawer-scrim .drawer-body { overflow:visible; flex-shrink:0; }
 }
+
+/* Currency clarity, RMB/USD conversion sub-labels & FX refresh button across all 12 themes */
+.cost-pair .cost-sub { display:block; margin-top:2px; font-size:11px; line-height:1.35; opacity:.82; font-weight:500; color:inherit; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.snapshot .cost-pair small { white-space:normal; flex-wrap:wrap; line-height:1.45; }
+.screen-accounts .account-ribbon .cost-sub { display:block; margin-top:3px; font-size:11.5px; line-height:1.35; color:var(--ink-muted); font-weight:500; font-variant-numeric:tabular-nums; white-space:normal; overflow-wrap:anywhere; }
+.screen-accounts .account-ribbon .exchange { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:6px; }
+.screen-accounts .account-ribbon .exchange-meta { display:flex; flex-direction:column; gap:2px; min-width:0; }
+.screen-accounts .account-ribbon .exchange-meta small { white-space:normal; overflow-wrap:anywhere; }
+.screen-accounts .account-ribbon .exchange-meta b { padding-top:2px; }
+.exchange-refresh-btn { gap:4px; min-height:26px; padding:3px 9px; font-size:11.5px; white-space:nowrap; flex-shrink:0; }
+.exchange-refresh-btn .sticker { width:14px; height:14px; }
+.cny-equiv { display:block; font-size:11px; line-height:1.35; color:var(--ink-muted); font-weight:500; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; margin-top:2px; }
+.book-money .budget-hint { display:block; font-size:11px; line-height:1.35; margin-top:2px; overflow-wrap:anywhere; }
+:root[data-style="shadcn"] .exchange-refresh-btn { border-radius:var(--r-ctrl); font-weight:500; }
+:root[data-style="cyber"] .account-ribbon .cost-sub,
+:root[data-style="cyber"] .cost-pair .cost-sub { font-style:normal; }
+:root[data-style="tech"] .cost-pair .cost-sub,
+:root[data-style="tech"] .screen-accounts .account-ribbon .cost-sub,
+:root[data-style="tech"] .cny-equiv { font-family:ui-monospace,Menlo,monospace; }
+@media (min-width:791px) and (max-width:1040px) {
+  .cost-pair .cost-sub { font-size:10.5px; line-height:1.3; }
+  .screen-accounts .account-ribbon .cost-sub { font-size:10.5px; }
+}
+@media (max-width:790px) {
+  .cost-pair .cost-sub { flex-basis:100%; width:100%; margin-top:1px; font-size:11px; line-height:1.35; opacity:.82; font-weight:500; }
+  .screen-accounts .account-ribbon .exchange { flex-direction:row; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:6px 10px; }
+  .screen-accounts .account-ribbon .exchange-meta b { padding-top:0; font-size:12.5px; }
+  .screen-accounts .account-ribbon .cost-sub { font-size:10.5px; line-height:1.3; white-space:normal; }
+  .exchange-refresh-btn { font-size:11px; padding:3px 8px; }
+}
+@media (max-width:600px) {
+  .overview .summary-pair .snapshot .cost-pair .cost-sub { font-size:10.5px; line-height:1.3; }
+}
+@media (max-width:379px) {
+  .cost-pair .cost-sub,
+  .screen-accounts .account-ribbon .cost-sub { font-size:10px; line-height:1.25; }
+}

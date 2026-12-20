@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,13 +14,52 @@ import (
 	"github.com/clawpai/CDT-ecs/internal/store"
 )
 
-func (w *Worker) refreshCosts(ctx context.Context, now time.Time) {
+var fetchLiveUSDToCNY = app.FetchLiveUSDToCNY
+
+func (w *Worker) autoRateEnabled() bool {
+	if w.Store == nil {
+		return false
+	}
+	v := strings.TrimSpace(w.Store.GetSetting("auto_rate", ""))
+	if v == "" || v == "1" {
+		return true
+	}
+	if v != "0" {
+		return false
+	}
+	if w.Store.GetSetting("fx_manual", "0") == "1" {
+		return false
+	}
+	src := strings.TrimSpace(w.Store.GetSetting("fx_source", ""))
+	if src != "" && src != app.DefaultFXSource {
+		return false
+	}
+	date := strings.TrimSpace(w.Store.GetSetting("fx_date", ""))
+	if date != "" && date != app.DefaultFXDate {
+		return false
+	}
+	rate := strings.TrimSpace(w.Store.GetSetting("usd_rate", ""))
+	if rate != "" && rate != fmt.Sprintf("%.4f", app.DefaultUSDRate) {
+		return false
+	}
+	return true
+}
+
+func (w *Worker) refreshFXIfDue(ctx context.Context, now time.Time) {
+	if w.Store == nil {
+		return
+	}
 	now = app.BillingNow(now)
-	if w.Store.GetSetting("auto_rate", "0") == "1" && w.Store.AlertOnce("fx_try", 21600, now) {
+	if w.autoRateEnabled() && w.Store.AlertOnce("fx_try", 21600, now) {
 		if err := w.fetchRate(ctx, now); err != nil {
 			w.Store.AddLog("warning", "参考汇率未更新，沿用上一次有效值")
 		}
 	}
+}
+
+func (w *Worker) refreshCosts(ctx context.Context, now time.Time) {
+	now = app.BillingNow(now)
+	w.refreshFXIfDue(ctx, now)
 	if w.Store.GetSetting("enable_billing", "0") != "1" || w.Store.GetSetting("cost_history", "0") != "1" && w.Store.GetSetting("cost_alerts", "0") != "1" {
 		return
 	}
@@ -87,33 +124,29 @@ func (w *Worker) refreshCosts(ctx context.Context, now time.Time) {
 	}
 }
 func (w *Worker) fetchRate(ctx context.Context, now time.Time) error {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.frankfurter.dev/v2/rates?base=USD&quotes=CNY", nil)
-	if err != nil {
-		return err
-	}
-	resp, err := app.NewSafeHTTPClient(8*time.Second, false).Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	var data []struct {
-		Date, Base, Quote string
-		Rate              float64
-	}
-	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 16384)).Decode(&data) != nil || len(data) != 1 {
-		return fmt.Errorf("汇率响应无效")
-	}
-	d := data[0]
-	at, err := time.ParseInLocation("2006-01-02", d.Date, app.BeijingLocation)
-	if err != nil || at.After(now) || now.Sub(at) > 14*24*time.Hour || d.Base != "USD" || d.Quote != "CNY" || d.Rate < 1 || d.Rate > 20 {
-		return fmt.Errorf("汇率或日期异常")
-	}
-	if w.Store.GetSetting("auto_rate", "0") != "1" {
+	if w.Store == nil {
 		return nil
 	}
-	return w.Store.SetSettings(map[string]string{"usd_rate": fmt.Sprintf("%.6f", d.Rate), "fx_date": d.Date, "fx_source": "Frankfurter"})
+	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	q, err := fetchLiveUSDToCNY(fetchCtx, now)
+	if err != nil {
+		return err
+	}
+	w.Store.ActionMu.Lock()
+	defer w.Store.ActionMu.Unlock()
+	if !w.autoRateEnabled() {
+		return nil
+	}
+	updates := map[string]string{
+		"usd_rate":  fmt.Sprintf("%.4f", q.Rate),
+		"fx_date":   q.Date,
+		"fx_source": q.Source,
+	}
+	if strings.TrimSpace(w.Store.GetSetting("auto_rate", "")) != "1" {
+		updates["auto_rate"] = "1"
+	}
+	return w.Store.SetSettings(updates)
 }
 func (w *Worker) SaveCostDay(ctx context.Context, day, owner string, items []cloud.BillingDetail) error {
 	sums := map[string]map[string]float64{}

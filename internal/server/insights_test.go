@@ -1,11 +1,17 @@
 package server
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/clawpai/CDT-ecs/internal/app"
 	"github.com/clawpai/CDT-ecs/internal/store"
+	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -92,5 +98,247 @@ func TestUnpostedLowerBound(t *testing.T) {
 	p := s.pools([]app.AccountGroup{g}, []app.Account{a}, nil, now)[0]
 	if p.Unposted == nil || *p.Unposted != 8 || p.Used != 173 || p.Headroom != 17 || p.ETA == nil || !p.SharedBandwidth {
 		t.Fatalf("%+v", p)
+	}
+}
+
+func TestFXDefaultsAndRefreshFXRateEndpoint(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	s := New(st, t.TempDir(), "", "setup-tok", nil)
+	h := s.Handler()
+
+	// Setup session to obtain auth cookie + CSRF token.
+	setupBody := bytes.NewBufferString(`{"admin_password":"password123","traffic_threshold":95}`)
+	setupReq := httptest.NewRequest(http.MethodPost, "http://example.test/index.php?action=setup", setupBody)
+	setupReq.Header.Set("Content-Type", "application/json")
+	setupReq.Header.Set("X-Setup-Token", "setup-tok")
+	setupRec := httptest.NewRecorder()
+	h.ServeHTTP(setupRec, setupReq)
+	if setupRec.Code != http.StatusOK {
+		t.Fatalf("setup failed: %d %s", setupRec.Code, setupRec.Body.String())
+	}
+	csrf := setupRec.Header().Get("X-CSRF-Token")
+	cookies := setupRec.Result().Cookies()
+	if csrf == "" || len(cookies) == 0 {
+		t.Fatalf("expected session cookie and CSRF token")
+	}
+
+	addAuth := func(req *http.Request, withCSRF bool) {
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		if withCSRF {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+	}
+
+	// Default insights & fx() report auto_rate="1" and rate.auto=true.
+	insReq := httptest.NewRequest(http.MethodGet, "http://example.test/index.php?action=get_insights", nil)
+	addAuth(insReq, false)
+	insRec := httptest.NewRecorder()
+	h.ServeHTTP(insRec, insReq)
+	if insRec.Code != http.StatusOK {
+		t.Fatalf("get_insights failed: %d %s", insRec.Code, insRec.Body.String())
+	}
+	var insResp struct {
+		Options map[string]string `json:"options"`
+		Rate    struct {
+			USD    float64 `json:"usd"`
+			Date   string  `json:"date"`
+			Source string  `json:"source"`
+			Auto   bool    `json:"auto"`
+		} `json:"rate"`
+	}
+	if err := json.Unmarshal(insRec.Body.Bytes(), &insResp); err != nil {
+		t.Fatalf("unmarshal insights: %v", err)
+	}
+	if insResp.Options["auto_rate"] != "1" || !insResp.Rate.Auto || insResp.Rate.USD != app.DefaultUSDRate || insResp.Rate.Date != app.DefaultFXDate || insResp.Rate.Source != app.DefaultFXSource {
+		t.Fatalf("unexpected default FX state: options=%v rate=%+v", insResp.Options["auto_rate"], insResp.Rate)
+	}
+
+	// Security checks on refresh_fx_rate (mutating action).
+	unauthRec := httptest.NewRecorder()
+	h.ServeHTTP(unauthRec, httptest.NewRequest(http.MethodPost, "http://example.test/index.php?action=refresh_fx_rate", nil))
+	if unauthRec.Code != http.StatusForbidden {
+		t.Fatalf("unauthenticated refresh_fx_rate = %d, want 403", unauthRec.Code)
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "http://example.test/index.php?action=refresh_fx_rate", nil)
+	addAuth(getReq, true)
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, getReq)
+	if getRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET refresh_fx_rate = %d, want 405", getRec.Code)
+	}
+
+	noCSRFReq := httptest.NewRequest(http.MethodPost, "http://example.test/index.php?action=refresh_fx_rate", nil)
+	addAuth(noCSRFReq, false)
+	noCSRFRec := httptest.NewRecorder()
+	h.ServeHTTP(noCSRFRec, noCSRFReq)
+	if noCSRFRec.Code != http.StatusForbidden {
+		t.Fatalf("missing CSRF refresh_fx_rate = %d, want 403", noCSRFRec.Code)
+	}
+
+	badOriginReq := httptest.NewRequest(http.MethodPost, "http://example.test/index.php?action=refresh_fx_rate", nil)
+	addAuth(badOriginReq, true)
+	badOriginReq.Header.Set("Origin", "https://evil.example")
+	badOriginRec := httptest.NewRecorder()
+	h.ServeHTTP(badOriginRec, badOriginReq)
+	if badOriginRec.Code != http.StatusForbidden {
+		t.Fatalf("bad Origin refresh_fx_rate = %d, want 403", badOriginRec.Code)
+	}
+
+	// Successful refresh updates settings and returns formatted message & rate.
+	var failNext atomic.Bool
+	s.FXFetcher = func(ctx context.Context, now time.Time) (app.FXQuote, error) {
+		if failNext.Load() {
+			return app.FXQuote{}, errors.New("upstream unreachable")
+		}
+		return app.FXQuote{
+			Rate:   6.706,
+			Date:   "2026-12-18",
+			Source: app.FXSourceCFETS,
+		}, nil
+	}
+
+	okReq := httptest.NewRequest(http.MethodPost, "http://example.test/index.php?action=refresh_fx_rate", nil)
+	okReq.RemoteAddr = "203.0.113.10:12345"
+	addAuth(okReq, true)
+	okRec := httptest.NewRecorder()
+	h.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK {
+		t.Fatalf("refresh_fx_rate failed: %d %s", okRec.Code, okRec.Body.String())
+	}
+	var refreshResp struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+		Rate    struct {
+			USD    float64 `json:"usd"`
+			Date   string  `json:"date"`
+			Source string  `json:"source"`
+			Auto   bool    `json:"auto"`
+		} `json:"rate"`
+	}
+	if err := json.Unmarshal(okRec.Body.Bytes(), &refreshResp); err != nil {
+		t.Fatalf("unmarshal refresh_fx_rate: %v", err)
+	}
+	wantMsg := "已更新为最新官方汇率：1 USD ≈ 6.7060 CNY（中国外汇交易中心 (CFETS) · 2026-12-18）"
+	if !refreshResp.Success || refreshResp.Message != wantMsg || refreshResp.Rate.USD != 6.706 || refreshResp.Rate.Date != "2026-12-18" || refreshResp.Rate.Source != app.FXSourceCFETS || !refreshResp.Rate.Auto {
+		t.Fatalf("unexpected refresh response: %+v", refreshResp)
+	}
+	if st.GetSetting("usd_rate", "") != "6.7060" || st.GetSetting("auto_rate", "") != "1" || st.GetSetting("fx_try", "") == "" {
+		t.Fatalf("unexpected stored settings: usd=%q auto=%q try=%q", st.GetSetting("usd_rate", ""), st.GetSetting("auto_rate", ""), st.GetSetting("fx_try", ""))
+	}
+
+	// Failure returns 502 with Chinese message and preserves last valid rate.
+	failNext.Store(true)
+	failReq := httptest.NewRequest(http.MethodPost, "http://example.test/index.php?action=refresh_fx_rate", nil)
+	failReq.RemoteAddr = "203.0.113.10:12345"
+	addAuth(failReq, true)
+	failRec := httptest.NewRecorder()
+	h.ServeHTTP(failRec, failReq)
+	if failRec.Code != http.StatusBadGateway || !strings.Contains(failRec.Body.String(), "暂无法连接官方汇率源，已沿用当前参考汇率") {
+		t.Fatalf("expected 502 Chinese error, got %d %s", failRec.Code, failRec.Body.String())
+	}
+	if st.GetSetting("usd_rate", "") != "6.7060" {
+		t.Fatalf("failure mutated stored usd_rate: %q", st.GetSetting("usd_rate", ""))
+	}
+
+	// Per-IP rate limit: 6 requests/minute allowed (already used 2 on 203.0.113.10), next 4 succeed, 7th gets 429.
+	failNext.Store(false)
+	for i := 0; i < 4; i++ {
+		req := httptest.NewRequest(http.MethodPost, "http://example.test/index.php?action=refresh_fx_rate", nil)
+		req.RemoteAddr = "203.0.113.10:12345"
+		addAuth(req, true)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("call %d expected 200, got %d %s", i+3, rec.Code, rec.Body.String())
+		}
+	}
+	limitReq := httptest.NewRequest(http.MethodPost, "http://example.test/index.php?action=refresh_fx_rate", nil)
+	limitReq.RemoteAddr = "203.0.113.10:12345"
+	addAuth(limitReq, true)
+	limitRec := httptest.NewRecorder()
+	h.ServeHTTP(limitRec, limitReq)
+	if limitRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("7th call expected 429, got %d %s", limitRec.Code, limitRec.Body.String())
+	}
+}
+
+func TestSaveInsightsFXManualAndAsyncRefresh(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	s := New(st, t.TempDir(), "", "token", nil)
+
+	// Explicitly turning auto_rate off must record fx_manual=1 even if usd_rate stays default.
+	rec := httptest.NewRecorder()
+	s.saveInsights(rec, map[string]any{"auto_rate": "0", "usd_rate": "6.7088"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("saveInsights auto_rate=0 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if st.GetSetting("auto_rate", "") != "0" || st.GetSetting("fx_manual", "") != "1" {
+		t.Fatalf("expected auto_rate=0 fx_manual=1, got auto=%q manual=%q", st.GetSetting("auto_rate", ""), st.GetSetting("fx_manual", ""))
+	}
+	if s.fx()["auto"] != false {
+		t.Fatalf("expected fx().auto=false, got %v", s.fx()["auto"])
+	}
+
+	// Saving auto_rate=1 resets fx_manual=0, fx_try=0, and triggers immediate bounded background refresh.
+	refreshed := make(chan struct{}, 1)
+	s.FXFetcher = func(ctx context.Context, now time.Time) (app.FXQuote, error) {
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			t.Errorf("expected bounded timeout context in async FX refresh")
+		}
+		defer func() {
+			select {
+			case refreshed <- struct{}{}:
+			default:
+			}
+		}()
+		return app.FXQuote{
+			Rate:   6.7038,
+			Date:   "2026-12-18",
+			Source: app.FXSourceFrankfurter,
+		}, nil
+	}
+
+	rec = httptest.NewRecorder()
+	s.saveInsights(rec, map[string]any{"auto_rate": "1", "usd_rate": "7.5000"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("saveInsights auto_rate=1 failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if st.GetSetting("fx_manual", "") != "0" {
+		t.Fatalf("expected fx_manual=0, got %q", st.GetSetting("fx_manual", ""))
+	}
+
+	select {
+	case <-refreshed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async FX refresh")
+	}
+
+	// Wait briefly for the goroutine's DB write to complete after FXFetcher returns.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if st.GetSetting("usd_rate", "") == "6.7038" && st.GetSetting("fx_source", "") == app.FXSourceFrankfurter {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st.GetSetting("usd_rate", "") != "6.7038" || st.GetSetting("fx_date", "") != "2026-12-18" || st.GetSetting("fx_source", "") != app.FXSourceFrankfurter {
+		t.Fatalf("async FX refresh did not persist quote: usd=%q date=%q source=%q", st.GetSetting("usd_rate", ""), st.GetSetting("fx_date", ""), st.GetSetting("fx_source", ""))
+	}
+	// Ensure goroutine fully exits before defer st.Close().
+	for s.fxRefreshInFlight.Load() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
 	}
 }

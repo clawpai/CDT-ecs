@@ -652,7 +652,7 @@
         realtime: { label: '探针准实时兜底', cls: 'tag-live' },
         guarded: { label: '探针守护中', cls: 'tag-signal' },
         delayed: { label: '云端监控 (5–15m)', cls: 'tag-muted' },
-        risk: { label: '高带宽缓冲风险', cls: 'tag-cutoff' },
+        risk: { label: '云端监控 · 高带宽', cls: 'tag-muted' },
         notify_only: { label: '仅告警 · 不停机', cls: 'tag-warn' },
         dry_run: { label: '演练模拟中 · 未保护', cls: 'tag-warn' }
       })[grade] || { label: '常规监控', cls: 'tag-muted' };
@@ -1046,13 +1046,30 @@
       const configuredProbeCount = computed(() => instances.value.filter((i) => i.probe).length);
       const softBreakerCount = computed(() => instances.value.filter((i) => i.softBreakerState).length);
 
-      const accountTotal=computed(()=>window.ECSDashboard.monthlySpend(config.value.Accounts,instances.value));
+      const effectiveUsdRate = computed(() =>
+        Number(extra.insights.rate?.usd) ||
+        Number((config.value.Accounts || []).find((a) => a.rate?.usd > 0)?.rate?.usd) ||
+        window.ECSDashboard.referenceRate.usd
+      );
+      const accountTotal=computed(()=>window.ECSDashboard.monthlySpend(
+        config.value.Accounts,
+        instances.value,
+        null,
+        extra.insights.rate?.usd > 0 ? extra.insights.rate : null
+      ));
       const savedBillingEnabled=computed(()=>{
         try { return !!JSON.parse(configBaseline.value).enable_billing; } catch (_) { return false; }
       });
       const billingSummary = computed(() => ({
         enabled:savedBillingEnabled.value,
-        ...(activeTab.value==='dashboard'&&selectedPool.value ? window.ECSDashboard.monthlySpend(config.value.Accounts,instances.value,selectedPool.value.members) : accountTotal.value)
+        ...(activeTab.value==='dashboard'&&selectedPool.value
+          ? window.ECSDashboard.monthlySpend(
+              config.value.Accounts,
+              instances.value,
+              selectedPool.value.members,
+              extra.insights.rate?.usd > 0 ? extra.insights.rate : null
+            )
+          : accountTotal.value)
       }));
       const costLabel=window.ECSDashboard.costLabel;
       const allInstanceTags = computed(() => {
@@ -1140,7 +1157,10 @@
             const pool = rowPool(inst);
             let monthlyCostLabel = '';
             if (acc?.billing?.enabled && acc.billing.monthly_cost != null) {
-              monthlyCostLabel = formatCurrencyValue(acc.billing.monthly_cost, acc.billing.cost_currency || acc.billing.currency || ((acc.siteType || 'china') === 'china' ? 'CNY' : 'USD'));
+              const cur = acc.billing.cost_currency || acc.billing.currency || ((acc.siteType || 'china') === 'china' ? 'CNY' : 'USD');
+              const baseLabel = formatCurrencyWithCode(acc.billing.monthly_cost, cur);
+              const cnyApprox = formatCnyApprox(acc.billing.monthly_cost, cur, true);
+              monthlyCostLabel = (baseLabel && baseLabel !== '--' && cnyApprox) ? `${baseLabel} (${cnyApprox})` : baseLabel;
             }
             byKey.set(gk, {
               groupKey: gk,
@@ -1181,6 +1201,71 @@
         return d.toLocaleString('zh-CN', { hour12: false });
       };
       const formatCurrencyValue = (value, currency = 'CNY') => API.formatCurrencyValue(value, currency);
+      const formatCurrencyWithCode = (value, currency = 'CNY') => {
+        const formatted = formatCurrencyValue(value, currency);
+        if (!formatted || formatted === '--' || formatted === '—') return formatted;
+        const cur = String(currency || 'CNY').trim().toUpperCase();
+        if (!cur || formatted.toUpperCase().includes(cur)) return formatted;
+        return `${formatted} ${cur}`;
+      };
+      const formatCnyApprox = (value, currency = 'CNY', compact = false) => {
+        if (value == null || typeof value === 'boolean' || (typeof value === 'string' && !value.trim())) return '';
+        const num = Number(value);
+        if (!Number.isFinite(num)) return '';
+        if (String(currency || '').trim().toUpperCase() !== 'USD') return '';
+        const rate = Number(effectiveUsdRate.value);
+        if (!Number.isFinite(rate) || rate <= 0) return '';
+        const cny = num * rate;
+        if (Math.abs(cny) > 0 && Math.abs(cny) < 0.01) {
+          return cny < 0
+            ? (compact ? '约 -<¥0.01' : '约 -<¥0.01 人民币')
+            : (compact ? '约 <¥0.01' : '约 <¥0.01 人民币');
+        }
+        const sign = cny < 0 ? '-' : '';
+        const abs = Math.abs(cny);
+        return compact ? `约 ${sign}¥${abs.toFixed(2)}` : `约 ${sign}¥${abs.toFixed(2)} 人民币`;
+      };
+      const formatUsdApproxFromCny = (cnyVal) => {
+        if (cnyVal == null || typeof cnyVal === 'boolean' || (typeof cnyVal === 'string' && !cnyVal.trim())) return '';
+        const num = Number(cnyVal);
+        const rate = Number(effectiveUsdRate.value);
+        if (!Number.isFinite(num) || !Number.isFinite(rate) || rate <= 0) return '';
+        const usd = num / rate;
+        const sign = usd < 0 ? '-' : '';
+        return `约 ${sign}$${Math.abs(usd).toFixed(2)} USD`;
+      };
+      const refreshingFxRate = ref(false);
+      const refreshFxRateNow = async () => {
+        if (refreshingFxRate.value) return;
+        refreshingFxRate.value = true;
+        try {
+          const res = await API.postJSON('refresh_fx_rate', {});
+          const nextRate = res?.rate && Number(res.rate.usd) > 0
+            ? {
+                usd: Number(res.rate.usd),
+                date: res.rate.date || extra.insights.rate?.date || window.ECSDashboard.referenceRate.date,
+                source: res.rate.source || extra.insights.rate?.source || '官方参考汇率'
+              }
+            : null;
+          if (nextRate) {
+            extra.insights.rate = nextRate;
+            if (extra.preferences?.value && typeof extra.preferences.value === 'object') {
+              extra.preferences.value.usd_rate = String(nextRate.usd);
+            }
+            if (extra.insights.options && typeof extra.insights.options === 'object') {
+              extra.insights.options.usd_rate = String(nextRate.usd);
+            }
+            for (const acc of (config.value.Accounts || [])) {
+              acc.rate = { ...nextRate };
+            }
+          }
+          notifyToast(res?.message || '已同步最新官方参考汇率', 'success');
+        } catch (e) {
+          notifyToast(e?.message || '同步汇率失败', 'error');
+        } finally {
+          refreshingFxRate.value = false;
+        }
+      };
       const formatBillingAmount = (value, currency = 'CNY') => BillingDisplay?.amount ? BillingDisplay.amount(value, currency) : formatCurrencyValue(value, currency);
       const statusText = (s) => ({ Running: '运行中', Stopped: '已停止', Starting: '启动中', Stopping: '停止中', Releasing: '释放中', Pending: '创建中' }[s] || (privacy.value ? '未知' : s) || '未知');
       const statusBadgeClass = (s) => ({ Running: 'tag-live', Stopped: 'tag-muted', Starting: 'tag-signal', Stopping: 'tag-warn', Releasing: 'tag-cutoff' }[s] || 'tag-muted');
@@ -3609,7 +3694,7 @@
         const poolSeen = new Set();
         const dayOfMonth = Math.max(1, new Date(Date.now() + 8 * 3600 * 1000).getUTCDate());
         const curr = resolvedWizardCurrency.value;
-        const usdRate = Number(extra.insights.rate?.usd) || Number(config.value.Accounts?.find((a) => a.rate?.usd > 0)?.rate?.usd) || window.ECSDashboard.referenceRate.usd;
+        const usdRate = effectiveUsdRate.value;
         for (const inst of picked) {
           const g = accByKey.get(inst.groupKey);
           const site = g?.siteType || inst.siteType || '';
@@ -5482,7 +5567,7 @@
         // logs
         logController, LogView,
         // formatting & helpers
-        formatGB, formatPct, formatRate, formatTime, formatCountdown, formatDutyDuration, formatCurrencyValue, formatBillingAmount, formatMoneyPrecise,
+        formatGB, formatPct, formatRate, formatTime, formatCountdown, formatDutyDuration, formatCurrencyValue, formatCurrencyWithCode, formatCnyApprox, formatUsdApproxFromCny, effectiveUsdRate, refreshingFxRate, refreshFxRateNow, formatBillingAmount, formatMoneyPrecise,
         statusText, statusBadgeClass, softBreakerLabel, thresholdActionLabel, rotationModeLabel, ddnsConfigured, goConfigureDDNS, ownerBadgeText, ownerBadgeClass, healthStateLabel, healthStateClass, copyText,
         // instance actions & F5 batch & quick labeling
         syncAllInstances, runMonitorNow, updatePreferredStopMode, refreshInstance, controlInstance, rebootInstance, replaceInstanceIP, startFreshEipReplace,

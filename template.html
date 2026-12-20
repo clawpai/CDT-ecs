@@ -264,18 +264,20 @@
             <div title="按本月剩余天数（含今天，北京时间）均分距保护阈值的可用流量"><small><sticker name="cup"></sticker>{{multiPool?'日均可用合计':'日均可用'}}</small><strong>{{gb(summary.daily)}}</strong></div>
             <button v-if="billingSummary.enabled" class="cost-pair" data-share-safe @click="activeTab='accounts'" :title="billingSummary.note" :aria-description="billingSummary.note">
               <span class="bill-total" :class="{'wide-price':costLabel(billingSummary.total).length>8}">
-                <small><sticker name="cost"></sticker>本月总消费<em v-if="billingSummary.converted">折合</em></small>
+                <small><sticker name="cost"></sticker>本月总消费<em v-if="billingSummary.converted">折合人民币</em><em v-else>人民币</em></small>
                 <strong>{{billingSummary.missing?'待更新':costLabel(billingSummary.total)}}</strong>
+                <span v-if="!billingSummary.missing && billingSummary.rawSummary" class="cost-sub">{{billingSummary.rawSummary}}</span>
               </span>
               <span class="bill-average">
                 <small><sticker name="balance"></sticker>平均每台<em v-if="billingSummary.count">共 {{billingSummary.count}} 台</em></small>
                 <strong>{{costLabel(billingSummary.average)}}</strong>
+                <span v-if="!billingSummary.missing && billingSummary.avgSubLabel" class="cost-sub">{{billingSummary.avgSubLabel}}</span>
               </span>
             </button>
           </div>
           </div>
-          <div v-if="alertList.length" class="notice notice-warn overview-warning">
-            <span><strong>{{alertList.length}} 台实例需关注</strong>　{{issue(alertList[0])}}</span>
+          <div v-if="alertList.length || poolWarnings.length" class="notice notice-warn overview-warning">
+            <span><strong v-if="alertList.length">{{alertList.length}} 台实例需关注　</strong>{{poolWarnings[0] || issue(alertList[0])}}</span>
             <button v-if="alertList.length" class="link" data-share-safe @click="instanceSearch='';instanceFilter='alert';activeTab='instances'">查看实例<sticker name="next"></sticker></button>
           </div>
         </template>
@@ -723,10 +725,10 @@
                     <span v-if="rg.mode==='composite'" class="composite-ribbon-line">
                       <span v-if="rg.plan?.triggerTrafficGb > 0">流量红线 <strong class="mono">{{ rg.plan.triggerTrafficGb }} GB</strong></span>
                       <span v-if="rg.plan?.triggerDurationHours > 0">值班时长 <strong class="mono">{{ formatDutyDuration(rg.plan.triggerDurationHours) }}</strong>（已值班 {{ formatDutyDuration(rg.dutyElapsedHours || 0) }}）</span>
-                      <span v-if="rg.plan?.triggerBudgetLimit > 0">月费红线 <strong class="mono"><mosaic v-if="privacy" :seed="ri+15" label="预算红线已打码"></mosaic><template v-else>{{ formatMoneyPrecise(rg.plan.triggerBudgetLimit, rotationGroupCurrency(rg)) }}</template></strong></span>
+                      <span v-if="rg.plan?.triggerBudgetLimit > 0">月费红线 <strong class="mono"><mosaic v-if="privacy" :seed="ri+15" label="预算红线已打码"></mosaic><template v-else>{{ formatMoneyPrecise(rg.plan.triggerBudgetLimit, rotationGroupCurrency(rg)) }}<span v-if="formatCnyApprox(rg.plan.triggerBudgetLimit, rotationGroupCurrency(rg), true)" class="text-muted fw-400"> ({{ formatCnyApprox(rg.plan.triggerBudgetLimit, rotationGroupCurrency(rg), true) }})</span></template></strong></span>
                       <span>· 全员达线{{ rg.plan?.compositeExhaustedAction==='keep_lowest' ? '保业务运行' : '全组省钱停机' }}</span>
                     </span>
-                    <span v-else-if="rg.mode==='budget'">单号红线 <strong class="mono"><mosaic v-if="privacy" :seed="ri+14" label="预算红线已打码"></mosaic><template v-else>{{ formatMoneyPrecise(rg.plan?.budgetLimit, rotationGroupCurrency(rg)) }}</template></strong> · {{ rg.plan?.budgetIncludeUnposted!==false ? '含估算在途' : '仅按已出账' }} · 全员达额{{ rg.plan?.budgetExhaustedAction==='keep_lowest' ? '保业务运行' : '停机保预算' }}</span>
+                    <span v-else-if="rg.mode==='budget'">单号红线 <strong class="mono"><mosaic v-if="privacy" :seed="ri+14" label="预算红线已打码"></mosaic><template v-else>{{ formatMoneyPrecise(rg.plan?.budgetLimit, rotationGroupCurrency(rg)) }}<span v-if="formatCnyApprox(rg.plan?.budgetLimit, rotationGroupCurrency(rg), true)" class="text-muted fw-400"> ({{ formatCnyApprox(rg.plan?.budgetLimit, rotationGroupCurrency(rg), true) }})</span></template></strong> · {{ rg.plan?.budgetIncludeUnposted!==false ? '含估算在途' : '仅按已出账' }} · 全员达额{{ rg.plan?.budgetExhaustedAction==='keep_lowest' ? '保业务运行' : '停机保预算' }}</span>
                     <span v-else-if="rg.mode==='runtime'">运行时长相差 {{rg.shiftHours}} 小时时优先切换至运行较少的节点</span>
                     <span v-else-if="rg.mode === 'shift' && (rg.cycle||rg.plan?.cycle)==='month'">按月 1–31 日排班<template v-if="rg.windowStart||rg.windowEnd"> · 每日窗口 {{rg.windowStart||'00:00'}}–{{rg.windowEnd||'24:00'}}</template></span>
                     <span v-else-if="rg.mode === 'shift' && (rg.members||[]).some(m=>m.startTime||m.endTime)">按 24 小时时刻表自动值守换班</span>
@@ -760,8 +762,8 @@
                     <div class="mono fw-600 text-sm">
                       <mosaic v-if="privacy" :seed="ri+22" label="金额已打码"></mosaic>
                       <template v-else>
-                        已花 {{ formatMoneyPrecise(rg.poolSummary.totalSpent, rg.poolSummary.budgetCurrency) }}<template v-if="rg.poolSummary.totalBudgetCap > 0"> <small class="text-muted">/ {{ formatMoneyPrecise(rg.poolSummary.totalBudgetCap, rg.poolSummary.budgetCurrency) }}</small></template>
-                        <small v-if="rg.poolSummary.budgetCurrency === 'USD' && rg.poolSummary.totalRoundDown" class="text-muted"> · 官方抹零 {{ formatMoneyPrecise(rg.poolSummary.totalRoundDown, rg.poolSummary.budgetCurrency) }}</small>
+                        已花 {{ formatMoneyPrecise(rg.poolSummary.totalSpent, rg.poolSummary.budgetCurrency) }}<template v-if="rg.poolSummary.totalBudgetCap > 0"> <small class="text-muted cny-inline">/ {{ formatMoneyPrecise(rg.poolSummary.totalBudgetCap, rg.poolSummary.budgetCurrency) }}</small></template><small v-if="formatCnyApprox(rg.poolSummary.totalSpent, rg.poolSummary.budgetCurrency, true)" class="text-muted cny-inline"> ({{ formatCnyApprox(rg.poolSummary.totalSpent, rg.poolSummary.budgetCurrency, true) }})</small>
+                        <small v-if="rg.poolSummary.budgetCurrency === 'USD' && rg.poolSummary.totalRoundDown" class="text-muted cny-inline"> · 官方抹零 {{ formatMoneyPrecise(rg.poolSummary.totalRoundDown, rg.poolSummary.budgetCurrency) }}</small>
                       </template>
                     </div>
                   </div>
@@ -795,7 +797,7 @@
                         <span v-if="rg.mode==='budget' || (rg.mode==='composite' && rg.plan?.triggerBudgetLimit > 0)" class="mono">
                           <mosaic v-if="privacy" :seed="idx+8" label="费用已打码"></mosaic>
                           <template v-else-if="m.costAvailable">
-                            本月 <strong>{{ formatMoneyPrecise(m.accountSpent, m.costCurrency) }}</strong><template v-if="m.accountUnpostedEst > 0.0005"> (+估 {{ formatMoneyPrecise(m.accountUnpostedEst, m.costCurrency) }})</template><template v-if="isInternationalSite(m.siteType, m.costCurrency) && m.accountRoundDown"> · 官方抹零 {{ formatMoneyPrecise(m.accountRoundDown, m.costCurrency) }}</template><template v-if="m.accountDaysLeft != null"> · 余约 {{ Math.max(0, Math.floor(m.accountDaysLeft)) }} 天</template>
+                            本月 <strong>{{ formatMoneyPrecise(m.accountSpent, m.costCurrency) }}</strong><template v-if="formatCnyApprox(m.accountSpent, m.costCurrency, true)"> <span class="text-muted">({{ formatCnyApprox(m.accountSpent, m.costCurrency, true) }})</span></template><template v-if="m.accountUnpostedEst > 0.0005"> (+估 {{ formatMoneyPrecise(m.accountUnpostedEst, m.costCurrency) }})</template><template v-if="isInternationalSite(m.siteType, m.costCurrency) && m.accountRoundDown"> · 官方抹零 {{ formatMoneyPrecise(m.accountRoundDown, m.costCurrency) }}</template><template v-if="m.accountDaysLeft != null"> · 余约 {{ Math.max(0, Math.floor(m.accountDaysLeft)) }} 天</template>
                           </template>
                           <template v-else>账单待采集（点击刷新账单）</template>
                         </span>
@@ -1049,10 +1051,29 @@
 
       <template v-if="activeTab === 'accounts'">
         <section class="account-ribbon bento-card" v-if="billingSummary.enabled">
-          <div><small>本月总消费<span class="wide-label"> · 折合人民币</span></small><strong>{{accountTotal.missing?'待更新':costLabel(accountTotal.total)}}</strong></div>
-          <div><small>平均每台<span> · 共 {{accountTotal.count}} 台</span></small><strong>{{ costLabel(accountTotal.average) }}</strong></div>
-          <div><small>预计月底</small><strong>{{costLabel(projectedCost)}}</strong></div>
-          <div class="exchange"><small>{{insights.rate.source}} {{insights.rate.date}}</small><b>{{insights.rate.usd?'1 USD ≈ '+insights.rate.usd+' CNY':'汇率待更新'}}</b></div>
+          <div>
+            <small>本月总消费<span class="wide-label"> · 折合人民币</span></small>
+            <strong>{{accountTotal.missing?'待更新':costLabel(accountTotal.total)}}</strong>
+            <small v-if="!accountTotal.missing && accountTotal.rawSummary" class="cost-sub">{{ accountTotal.rawSummary }}</small>
+          </div>
+          <div>
+            <small>平均每台<span> · 共 {{accountTotal.count}} 台</span></small>
+            <strong>{{ costLabel(accountTotal.average) }}</strong>
+            <small v-if="!accountTotal.missing && accountTotal.avgSubLabel" class="cost-sub">{{ accountTotal.avgSubLabel }}</small>
+          </div>
+          <div>
+            <small>预计月底</small>
+            <strong>{{costLabel(projectedCost)}}</strong>
+            <small v-if="projectedCost != null && accountTotal.pureUSD" class="cost-sub">{{ formatUsdApproxFromCny(projectedCost) }}</small>
+            <small v-else-if="projectedCost != null && !accountTotal.missing" class="cost-sub">按本月日均{{ accountTotal.converted ? '折合人民币' : '估算' }}</small>
+          </div>
+          <div class="exchange">
+            <div class="exchange-meta">
+              <small>{{ insights.rate.source || accountTotal.rate?.source || '参考中间价' }} · {{ insights.rate.date || accountTotal.rate?.date }}</small>
+              <b>1 USD ≈ {{ Number(effectiveUsdRate).toFixed(4) }} CNY</b>
+            </div>
+            <button type="button" class="btn btn-xs exchange-refresh-btn" :disabled="refreshingFxRate" data-share-safe @click="refreshFxRateNow" aria-label="立即更新最新官方汇率"><sticker name="sync"></sticker>{{ refreshingFxRate ? '更新中...' : '刷新汇率' }}</button>
+          </div>
         </section>
         <div class="notice notice-warn" v-if="ownerConflicts">{{ownerConflicts}} 个主账号使用了多组密钥。首页账单已去重，请核对共享额度和重复实例。</div>
         <section class="bento-card account-book">
@@ -1099,15 +1120,17 @@
               </div>
               <div role="cell" class="book-money">
                 <small>账户余额</small>
-                <strong>{{acc.billing?.enabled?formatCurrencyValue(acc.billing.balance,acc.billing.currency):'—'}}</strong>
-                <small v-if="acc.balanceAlertThreshold>0" class="budget-hint">预警 {{acc.balanceAlertThreshold}}</small>
+                <strong>{{acc.billing?.enabled?formatCurrencyWithCode(acc.billing.balance,acc.billing.currency):'—'}}</strong>
+                <small v-if="acc.billing?.enabled && formatCnyApprox(acc.billing.balance, acc.billing.currency)" class="budget-hint cny-equiv">{{ formatCnyApprox(acc.billing.balance, acc.billing.currency) }}</small>
+                <small v-if="acc.balanceAlertThreshold>0" class="budget-hint">预警 {{ formatCurrencyWithCode(acc.balanceAlertThreshold, acc.billing?.currency || siteDefaultCurrency(acc.siteType)) }}</small>
               </div>
               <div role="cell" class="book-money book-spend">
                 <small>本月消费</small>
-                <strong>{{acc.billing?.enabled?formatCurrencyValue(acc.billing.monthly_cost,acc.billing.cost_currency||acc.billing.currency):'—'}}</strong>
+                <strong>{{acc.billing?.enabled?formatCurrencyWithCode(acc.billing.monthly_cost,acc.billing.cost_currency||acc.billing.currency):'—'}}</strong>
+                <small v-if="acc.billing?.enabled && formatCnyApprox(acc.billing.monthly_cost, acc.billing.cost_currency||acc.billing.currency)" class="budget-hint cny-equiv">{{ formatCnyApprox(acc.billing.monthly_cost, acc.billing.cost_currency||acc.billing.currency) }}</small>
                 <small v-if="acc.siteType==='international' && acc.billing?.enabled && acc.billing.round_down_discount" class="budget-hint">官方抹零 {{formatMoneyPrecise(acc.billing.round_down_discount, acc.billing.cost_currency||acc.billing.currency)}}</small>
                 <small v-if="acc.billing?.enabled && acc.billing.outstanding_amount>0" class="budget-hint">待付 {{formatMoneyPrecise(acc.billing.outstanding_amount, acc.billing.cost_currency||acc.billing.currency)}}</small>
-                <small v-if="acc.monthlyBudgetLimit>0" class="budget-hint">预算 {{acc.monthlyBudgetLimit}} <template v-if="acc.billing?.monthly_cost!=null">(余 {{Math.max(0, Number(acc.monthlyBudgetLimit)-Number(acc.billing.monthly_cost)).toFixed(2)}})</template></small>
+                <small v-if="acc.monthlyBudgetLimit>0" class="budget-hint">预算 {{ formatCurrencyWithCode(acc.monthlyBudgetLimit, acc.billing?.cost_currency||acc.billing?.currency||siteDefaultCurrency(acc.siteType)) }}<template v-if="formatCnyApprox(acc.monthlyBudgetLimit, acc.billing?.cost_currency||acc.billing?.currency||siteDefaultCurrency(acc.siteType), true)"> ({{ formatCnyApprox(acc.monthlyBudgetLimit, acc.billing?.cost_currency||acc.billing?.currency||siteDefaultCurrency(acc.siteType), true) }})</template><template v-if="acc.billing?.monthly_cost!=null"> · 余 {{ formatCurrencyValue(Math.max(0, Number(acc.monthlyBudgetLimit)-Number(acc.billing.monthly_cost)), acc.billing?.cost_currency||acc.billing?.currency||siteDefaultCurrency(acc.siteType)) }}</template></small>
                 <small v-if="acc.billing?.error" :title="privacy?null:acc.billing.error" class="warn budget-hint">账单待更新</small>
               </div>
               <div class="book-actions" role="cell">
@@ -1157,7 +1180,7 @@
                 <div v-if="ag.coupons.length" class="filter-wrap" style="gap:6px">
                   <span v-for="(cp, ci) in ag.coupons" :key="cp.cashCouponNo" class="tag tag-signal mono">
                     <mosaic v-if="privacy" :seed="ci+61" label="代金券余额与有效期已打码"></mosaic>
-                    <template v-else>券余 {{ formatMoneyPrecise(cp.balance, cp.currency || (ag.siteType === 'international' ? 'USD' : 'CNY')) }} / {{ formatMoneyPrecise(cp.nominalValue, cp.currency || (ag.siteType === 'international' ? 'USD' : 'CNY')) }} · 至 {{ (cp.expiryTime || '').slice(0,10) }}</template>
+                    <template v-else>券余 {{ formatMoneyPrecise(cp.balance, cp.currency || (ag.siteType === 'international' ? 'USD' : 'CNY')) }} / {{ formatMoneyPrecise(cp.nominalValue, cp.currency || (ag.siteType === 'international' ? 'USD' : 'CNY')) }}<span v-if="formatCnyApprox(cp.balance, cp.currency || (ag.siteType === 'international' ? 'USD' : 'CNY'), true)" style="margin-left:4px">({{ formatCnyApprox(cp.balance, cp.currency || (ag.siteType === 'international' ? 'USD' : 'CNY'), true) }})</span> · 至 {{ (cp.expiryTime || '').slice(0,10) }}</template>
                   </span>
                 </div>
                 <div v-if="ag.packages.length" class="filter-wrap" style="gap:6px">
@@ -1195,7 +1218,7 @@
                   <span class="text-xs text-muted" style="margin-left:8px">扫描于 {{ formatTime(orphanAudit.scannedAt) }}</span>
                 </div>
                 <div class="row" style="gap:8px">
-                  <span v-for="(val, cur) in orphanAudit.wasteByCurrency" :key="cur" class="tag tag-warn mono">估算月损约 {{ formatMoneyPrecise(val, cur) }} {{ cur }}</span>
+                  <span v-for="(val, cur) in orphanAudit.wasteByCurrency" :key="cur" class="tag tag-warn mono">估算月损约 {{ formatMoneyPrecise(val, cur) }} {{ cur }}<template v-if="formatCnyApprox(val, cur, true)"> ({{ formatCnyApprox(val, cur, true) }})</template></span>
                 </div>
               </div>
               <div class="table-scroll">
@@ -1207,7 +1230,7 @@
                       <td class="mono fw-600"><mosaic v-if="privacy" :seed="idx+41" label="资源已打码"></mosaic><template v-else>{{ it.name }}<div class="text-xs text-muted">{{ it.resourceId }}</div></template></td>
                       <td class="text-xs"><mosaic v-if="privacy" :seed="idx+43" label="账号已打码"></mosaic><template v-else>{{ it.groupRemark }} · {{ it.regionId }}</template></td>
                       <td class="text-xs text-muted"><mosaic v-if="privacy" :seed="idx+45" label="详情已打码"></mosaic><template v-else>{{ it.detail }}</template></td>
-                      <td class="mono fw-600">{{ formatMoneyPrecise(it.estMonthlyWaste, it.currency) }}</td>
+                      <td class="mono fw-600">{{ formatMoneyPrecise(it.estMonthlyWaste, it.currency) }}<small v-if="formatCnyApprox(it.estMonthlyWaste, it.currency, true)" class="text-xs text-muted cny-equiv">{{ formatCnyApprox(it.estMonthlyWaste, it.currency, true) }}</small></td>
                       <td style="text-align:right">
                         <button v-if="it.canCleanup" class="btn btn-xs" :class="it.kind==='keep_charging_stopped'?'btn-primary':'btn-danger'" :disabled="orphanAudit.cleaningKey === (it.kind+':'+it.resourceId)" @click="cleanupOrphanItem(it)">
                           {{ orphanAudit.cleaningKey === (it.kind+':'+it.resourceId) ? '处理中...' : it.cleanupLabel }}
@@ -1235,7 +1258,7 @@
             </div>
             <div v-for="m of monthly.filter(x=>x.spent!=null)" class="row ledger-parts"><b>{{m.month}}</b><span v-for="(v,k) in m.parts">{{k}} {{costLabel(v)}}</span></div>
             <small>预计月底按关联账号本月消费和已过天数线性推算。表中金额按已采集日账单和当前参考汇率折算，月出站取各实例当月最后可用累计值。数据未齐时仅供参考。停机估省按观测到的停止时长与自填单价估算。</small>
-            <details v-if="insights.costs.length"><summary>每日原币账单</summary><div class="table-scroll daily-cost"><table class="data-table"><tbody><tr v-for="c in insights.costs"><td>{{c.day}}</td><td>{{c.amount.toFixed(4)}} {{c.currency}}</td><td>{{Object.keys(c.parts || {}).join('、')}}</td></tr></tbody></table></div></details>
+            <details v-if="insights.costs.length"><summary>每日原币账单</summary><div class="table-scroll daily-cost"><table class="data-table"><tbody><tr v-for="c in insights.costs"><td>{{c.day}}</td><td>{{c.amount.toFixed(4)}} {{c.currency}}<span v-if="formatCnyApprox(c.amount, c.currency, true)" class="text-xs text-muted" style="margin-left:6px">({{ formatCnyApprox(c.amount, c.currency, true) }})</span></td><td>{{Object.keys(c.parts || {}).join('、')}}</td></tr></tbody></table></div></details>
           </div>
         </details>
       </template>
@@ -1403,9 +1426,16 @@
             <label class="row-between"><span>模拟自动控制<small>暂停自动启停、重建、网络保护和换班，继续采集。手动操作仍生效，可能产生费用。</small></span><input type="checkbox" v-model="preferences.dry_run" true-value="1" false-value="0"></label>
             <div class="form-grid">
               <label class="field">出站突增提醒（Mbps）<input class="input" type="number" min="0" v-model="preferences.burst_mbps"><small>连续两次突增时提醒，0 关闭。不会调整带宽。</small></label>
-              <label class="field">美元兑人民币参考汇率<input class="input" type="number" min="1" max="20" step="0.0001" :disabled="preferences.auto_rate==='1'" v-model="preferences.usd_rate"><small>{{insights.rate.source}} · {{insights.rate.date}}</small></label>
+              <div class="field">
+                <label class="field-label" for="fx-usd-rate-input">美元兑人民币参考汇率</label>
+                <div class="row inline-pair fx-rate-pair" style="gap:6px">
+                  <input id="fx-usd-rate-input" class="input mono" type="number" min="1" max="20" step="0.0001" :disabled="preferences.auto_rate==='1'" v-model="preferences.usd_rate">
+                  <button type="button" class="btn btn-xs" :disabled="refreshingFxRate" @click="refreshFxRateNow"><sticker name="sync"></sticker>{{ refreshingFxRate ? '获取中...' : '立即获取最新报价' }}</button>
+                </div>
+                <small>{{ insights.rate.source || accountTotal.rate?.source || '参考中间价' }} · {{ insights.rate.date || accountTotal.rate?.date }}（1 USD ≈ {{ Number(effectiveUsdRate).toFixed(4) }} CNY）</small>
+              </div>
               <label class="field">停机节省估算单价（元 / 台时）<input class="input" type="number" min="0" step="0.001" v-model="preferences.hour_price"><small>仅用于估算，填 0 不显示。</small></label>
-              <label class="row"><input type="checkbox" v-model="preferences.auto_rate" true-value="1" false-value="0">从 Frankfurter 更新参考汇率</label>
+              <label class="row"><input type="checkbox" v-model="preferences.auto_rate" true-value="1" false-value="0">自动同步官方参考汇率（中国外汇交易中心 CFETS / 欧洲央行 ECB / 多源容灾）</label>
               <label class="row"><input type="checkbox" v-model="preferences.monitor_alerts" true-value="1" false-value="0">连续三轮采集异常及恢复提醒</label>
               <label class="row"><input type="checkbox" v-model="preferences.spot_notice" true-value="1" false-value="0" @change="!$event.target.checked && (preferences.spot_failover='0')">抢占式回收预警</label>
               <label class="row"><input type="checkbox" v-model="preferences.spot_failover" true-value="1" false-value="0" :disabled="preferences.spot_notice!=='1'">待回收时提前换班（仅启用的组）</label>
@@ -2456,7 +2486,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
             <div v-if="priceQuote.error" class="text-xs text-muted">{{ priceQuote.error }}</div>
             <div v-if="priceQuote.data" class="filter-wrap" style="gap:8px">
               <span class="tag tag-live mono">官方折后 {{ formatMoneyPrecise(priceQuote.data.tradePrice, priceQuote.data.currency) }} {{ priceQuote.data.currency }}/小时</span>
-              <span class="text-xs text-muted mono">原价 {{ formatMoneyPrecise(priceQuote.data.originalPrice, priceQuote.data.currency) }} · 约合 {{ formatMoneyPrecise(priceQuote.data.tradePrice * 24, priceQuote.data.currency) }}/天</span>
+              <span class="text-xs text-muted mono">原价 {{ formatMoneyPrecise(priceQuote.data.originalPrice, priceQuote.data.currency) }} · 约合 {{ formatMoneyPrecise(priceQuote.data.tradePrice * 24, priceQuote.data.currency) }}/天<template v-if="formatCnyApprox(priceQuote.data.tradePrice * 24, priceQuote.data.currency, true)"> ({{ formatCnyApprox(priceQuote.data.tradePrice * 24, priceQuote.data.currency, true) }}/天)</template></span>
             </div>
             <div v-if="spotRadar.error" class="text-xs warn">{{ spotRadar.error }}</div>
             <div v-if="spotRadar.items.length" class="filter-wrap" style="gap:6px">
@@ -2786,6 +2816,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
                       <option value="CNY">CNY</option>
                     </select>
                   </div>
+                  <small v-if="resolvedRotationCurrency === 'USD' && rotationModal.form.triggerBudgetLimit > 0" class="cny-equiv">≈ ¥{{ (Number(rotationModal.form.triggerBudgetLimit) * effectiveUsdRate).toFixed(2) }} 人民币（按 1 USD ≈ {{ Number(effectiveUsdRate).toFixed(4) }} CNY）</small>
                   <div class="row-between" style="gap:6px;flex-wrap:wrap">
                     <div class="filter-wrap" style="gap:4px">
                       <button v-for="bp in (resolvedRotationCurrency==='CNY'?[1,5,10]:[0.40,0.42,0.45])" :key="'cbp-'+bp" type="button" class="btn btn-xs" :class="{'btn-primary':rotationModal.form.triggerBudgetLimit===bp}" @click="rotationModal.form.triggerBudgetLimit=bp">{{ bp }}</button>
@@ -2826,6 +2857,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
                 </span>
               </div>
               <input class="input mono" type="number" min="0.01" step="0.01" v-model.number="rotationModal.form.budgetLimit">
+              <small v-if="resolvedRotationCurrency === 'USD' && rotationModal.form.budgetLimit > 0" class="cny-equiv">≈ ¥{{ (Number(rotationModal.form.budgetLimit) * effectiveUsdRate).toFixed(2) }} 人民币（按 1 USD ≈ {{ Number(effectiveUsdRate).toFixed(4) }} CNY）</small>
               <small class="text-muted"><template v-if="resolvedRotationCurrency === 'USD'">推荐国际站设 0.40–0.45 USD（预留 1–3h BSS 出账延迟缓冲）；</template><template v-else>建议结合按量实例日均消费预留 1–3h BSS 出账延迟缓冲；</template>次月北京时间 1 日自动重置解除。</small>
             </div>
             <div class="field">
@@ -3131,7 +3163,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
             <div class="text-sm">
               已选 <strong>{{ wizardCoverageEstimate.count }}</strong> 台（<strong>{{ wizardCoverageEstimate.uniqueAccs }}</strong> 个独立计费账号）
               <template v-if="wizardModal.form.mode==='budget'">
-                · 全组月度预算池上限 <strong class="mono">{{ formatMoneyPrecise(wizardCoverageEstimate.totalCap, wizardCoverageEstimate.curr) }} {{ wizardCoverageEstimate.curr }}</strong>
+                · 全组月度预算池上限 <strong class="mono">{{ formatMoneyPrecise(wizardCoverageEstimate.totalCap, wizardCoverageEstimate.curr) }} {{ wizardCoverageEstimate.curr }}</strong><template v-if="formatCnyApprox(wizardCoverageEstimate.totalCap, wizardCoverageEstimate.curr, true)"> ({{ formatCnyApprox(wizardCoverageEstimate.totalCap, wizardCoverageEstimate.curr, true) }})</template>
               </template>
               <template v-else-if="wizardCoverageEstimate.totalTrafficRemain > 0">
                 · 合计剩余流量池 <strong class="mono">{{ formatGB(wizardCoverageEstimate.totalTrafficRemain) }}</strong>
@@ -3201,6 +3233,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
                           <option value="CNY">CNY</option>
                         </select>
                       </div>
+                      <small v-if="resolvedWizardCurrency === 'USD' && wizardModal.form.triggerBudgetLimit > 0" class="cny-equiv">≈ ¥{{ (Number(wizardModal.form.triggerBudgetLimit) * effectiveUsdRate).toFixed(2) }} 人民币（按 1 USD ≈ {{ Number(effectiveUsdRate).toFixed(4) }} CNY）</small>
                       <div class="filter-wrap" style="gap:4px">
                         <button v-for="bp in (resolvedWizardCurrency==='CNY'?[1,5,10]:[0.40,0.42,0.45])" :key="'wcbp-'+bp" type="button" class="btn btn-xs" :class="{'btn-primary':wizardModal.form.triggerBudgetLimit===bp}" @click="wizardModal.form.triggerBudgetLimit=bp">{{ bp }}</button>
                       </div>
@@ -3231,6 +3264,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
                   </span>
                 </div>
                 <input class="input mono" type="number" min="0.01" step="0.01" v-model.number="wizardModal.form.budgetLimit">
+                <small v-if="resolvedWizardCurrency === 'USD' && wizardModal.form.budgetLimit > 0" class="cny-equiv">≈ ¥{{ (Number(wizardModal.form.budgetLimit) * effectiveUsdRate).toFixed(2) }} 人民币（按 1 USD ≈ {{ Number(effectiveUsdRate).toFixed(4) }} CNY）</small>
               </div>
               <div class="field">
                 <label class="field-label">预算币种与接力方式</label>
@@ -3297,7 +3331,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
           <div class="sub-glass form-grid">
             <div><span class="text-xs text-muted">编排组名称与模式</span><div class="fw-700">{{ wizardModal.form.name }} · {{ rotationModeLabel(wizardModal.form.mode) }}</div></div>
             <div><span class="text-xs text-muted">参轮服务器</span><div class="fw-700">{{ wizardCoverageEstimate.count }} 台（{{ wizardCoverageEstimate.uniqueAccs }} 个独立计费账号）</div></div>
-            <div v-if="wizardModal.form.mode==='budget'"><span class="text-xs text-muted">单号切换红线 / 全组上限</span><div class="mono fw-700">{{ formatMoneyPrecise(wizardModal.form.budgetLimit, wizardCoverageEstimate.curr) }} / 共 {{ formatMoneyPrecise(wizardCoverageEstimate.totalCap, wizardCoverageEstimate.curr) }}</div></div>
+            <div v-if="wizardModal.form.mode==='budget'"><span class="text-xs text-muted">单号切换红线 / 全组上限</span><div class="mono fw-700">{{ formatMoneyPrecise(wizardModal.form.budgetLimit, wizardCoverageEstimate.curr) }} / 共 {{ formatMoneyPrecise(wizardCoverageEstimate.totalCap, wizardCoverageEstimate.curr) }}<span v-if="formatCnyApprox(wizardCoverageEstimate.totalCap, wizardCoverageEstimate.curr, true)" class="text-xs text-muted fw-400"> (全组 {{ formatCnyApprox(wizardCoverageEstimate.totalCap, wizardCoverageEstimate.curr, true) }})</span></div></div>
             <div v-if="wizardModal.form.mode==='composite'" class="field full"><span class="text-xs text-muted">复合触发条件</span><div class="text-sm fw-600">{{ wizardCompositeRuleSummary }}</div></div>
             <div><span class="text-xs text-muted">共享域名与缓冲</span><div class="mono fw-600"><mosaic v-if="privacy && wizardModal.form.domainRecord" :seed="31" label="共享域名已打码"></mosaic><template v-else>{{ wizardModal.form.domainRecord || '未绑定（稍后可补绑）' }}</template> · 缓冲 {{ wizardModal.form.grace }}s</div></div>
           </div>
@@ -3409,15 +3443,20 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
         </div>
 
         <div class="sub-glass form-grid">
-          <div class="field"><label class="field-label">余额低告警阈值（0 关闭）</label><input class="input mono" type="number" min="0" step="0.01" v-model.number="accountModal.form.balanceAlertThreshold"></div>
+          <div class="field">
+            <label class="field-label">余额低告警阈值（{{ siteDefaultCurrency(accountModal.form.siteType) }} · 0 关闭）</label>
+            <input class="input mono" type="number" min="0" step="0.01" v-model.number="accountModal.form.balanceAlertThreshold">
+            <small v-if="accountModal.form.siteType==='international' && accountModal.form.balanceAlertThreshold > 0" class="cny-equiv">{{ formatCnyApprox(accountModal.form.balanceAlertThreshold, 'USD') }}</small>
+          </div>
           <div class="field">
             <div class="row-between">
-              <label class="field-label">月度消费预算上限（0 关闭，支持小数）</label>
+              <label class="field-label">月度消费预算上限（{{ siteDefaultCurrency(accountModal.form.siteType) }} · 0 关闭）</label>
               <span class="row" style="gap:4px">
                 <button v-for="p in (accountModal.form.siteType==='international'?[0.42,0.45,1]:[1,5,10])" :key="'mb-'+p" type="button" class="btn btn-xs" @click="accountModal.form.monthlyBudgetLimit=p">{{ p }}</button>
               </span>
             </div>
             <input class="input mono" type="number" min="0" step="0.01" v-model.number="accountModal.form.monthlyBudgetLimit">
+            <small v-if="accountModal.form.siteType==='international' && accountModal.form.monthlyBudgetLimit > 0" class="cny-equiv">{{ formatCnyApprox(accountModal.form.monthlyBudgetLimit, 'USD') }}</small>
           </div>
           <div class="field"><label class="field-label">超预算动作</label><select class="select" v-model="accountModal.form.budgetAction"><option value="notify_only">仅发送预算告警</option><option value="stop_and_notify">停机该账号组实例</option><option v-if="['unbind_eip_and_notify','block_sg_and_notify'].includes(accountModal.form.budgetAction)" :value="accountModal.form.budgetAction">旧网络策略（仅提醒，需重新选择）</option><option value="budget_unbind_eip">解绑已核实的 EIP 并通知</option><option value="budget_block_sg">独占安全组拦截出站并通知</option></select></div>
           <div class="field" style="justify-content:center"><label class="switch"><input type="checkbox" v-model="accountModal.form.budgetExtrapolate"><span class="switch-track"></span><span>按月度线性外推预测超支</span></label></div>
@@ -3436,7 +3475,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
       <div class="modal-head">
         <div>
           <h3 class="modal-title">账单明细：<mosaic v-if="privacy" :seed="8" label="隐私内容已打码"></mosaic><template v-else>{{ billingModalAcc?.remark || billingModalAcc?.AccessKeyId }}</template></h3>
-          <div class="meta-inline" v-if="billingModal.data"><span class="mono">{{ billingModal.data.from }} 至 {{ billingModal.data.to }}</span><span>合计 <strong class="mono">{{ formatBillingAmount(billingModal.data.total, billingModal.data.currency) }}</strong></span></div>
+          <div class="meta-inline" v-if="billingModal.data"><span class="mono">{{ billingModal.data.from }} 至 {{ billingModal.data.to }}</span><span>合计 <strong class="mono">{{ formatBillingAmount(billingModal.data.total, billingModal.data.currency) + (['USD','CNY'].includes(String(billingModal.data.currency || '').toUpperCase()) ? ' ' + String(billingModal.data.currency).toUpperCase() : '') }}</strong><span v-if="String(billingModal.data.currency || '').toUpperCase() === 'USD' && formatCnyApprox(billingModal.data.total, 'USD')" class="text-xs text-muted" style="margin-left:6px">({{ formatCnyApprox(billingModal.data.total, 'USD') }} · 1 USD ≈ {{ Number(effectiveUsdRate).toFixed(4) }} CNY)</span></span></div>
         </div>
         <div class="row">
           <div class="seg-group">
@@ -3450,12 +3489,33 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
       </div>
       <div class="modal-body stack">
         <div v-if="billingModalAcc?.billing?.enabled" class="sub-glass bill-overview-strip">
-          <div><span class="text-xs text-muted">本月税前应付</span><strong class="mono">{{ formatMoneyPrecise(billingModalAcc.billing.monthly_cost, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }}</strong></div>
-          <div><span class="text-xs text-muted">目录折前</span><strong class="mono">{{ billingModalAcc.billing.pretax_gross != null ? formatMoneyPrecise(billingModalAcc.billing.pretax_gross, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) : '—' }}</strong></div>
-          <div><span class="text-xs text-muted">优惠与代金券</span><strong class="mono">{{ (billingModalAcc.billing.invoice_discount || billingModalAcc.billing.deducted_by_coupons) ? formatMoneyPrecise((Number(billingModalAcc.billing.invoice_discount)||0)+(Number(billingModalAcc.billing.deducted_by_coupons)||0), billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) : '—' }}</strong></div>
-          <div v-if="billingModalAcc.siteType==='international'"><span class="text-xs text-muted">官方抹零</span><strong class="mono">{{ formatMoneyPrecise(billingModalAcc.billing.round_down_discount || 0, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }}</strong></div>
-          <div><span class="text-xs text-muted">已付 / 待付</span><strong class="mono">{{ formatMoneyPrecise(billingModalAcc.billing.payment_amount || 0, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }} / {{ formatMoneyPrecise(billingModalAcc.billing.outstanding_amount || 0, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }}</strong></div>
+          <div>
+            <span class="text-xs text-muted">本月税前应付</span>
+            <strong class="mono">{{ formatMoneyPrecise(billingModalAcc.billing.monthly_cost, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) + (['USD','CNY'].includes(String(billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency || '').toUpperCase()) ? ' ' + String(billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency).toUpperCase() : '') }}</strong>
+            <small v-if="formatCnyApprox(billingModalAcc.billing.monthly_cost, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency)" class="text-xs text-muted cny-equiv">{{ formatCnyApprox(billingModalAcc.billing.monthly_cost, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }}</small>
+          </div>
+          <div>
+            <span class="text-xs text-muted">目录折前</span>
+            <strong class="mono">{{ billingModalAcc.billing.pretax_gross != null ? formatMoneyPrecise(billingModalAcc.billing.pretax_gross, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) : '—' }}</strong>
+            <small v-if="billingModalAcc.billing.pretax_gross != null && formatCnyApprox(billingModalAcc.billing.pretax_gross, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency)" class="text-xs text-muted cny-equiv">{{ formatCnyApprox(billingModalAcc.billing.pretax_gross, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }}</small>
+          </div>
+          <div>
+            <span class="text-xs text-muted">优惠与代金券</span>
+            <strong class="mono">{{ (billingModalAcc.billing.invoice_discount || billingModalAcc.billing.deducted_by_coupons) ? formatMoneyPrecise((Number(billingModalAcc.billing.invoice_discount)||0)+(Number(billingModalAcc.billing.deducted_by_coupons)||0), billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) : '—' }}</strong>
+            <small v-if="(billingModalAcc.billing.invoice_discount || billingModalAcc.billing.deducted_by_coupons) && formatCnyApprox((Number(billingModalAcc.billing.invoice_discount)||0)+(Number(billingModalAcc.billing.deducted_by_coupons)||0), billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency)" class="text-xs text-muted cny-equiv">{{ formatCnyApprox((Number(billingModalAcc.billing.invoice_discount)||0)+(Number(billingModalAcc.billing.deducted_by_coupons)||0), billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }}</small>
+          </div>
+          <div v-if="billingModalAcc.siteType==='international'">
+            <span class="text-xs text-muted">官方抹零</span>
+            <strong class="mono">{{ formatMoneyPrecise(billingModalAcc.billing.round_down_discount || 0, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }}</strong>
+            <small v-if="formatCnyApprox(billingModalAcc.billing.round_down_discount || 0, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency)" class="text-xs text-muted cny-equiv">{{ formatCnyApprox(billingModalAcc.billing.round_down_discount || 0, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }}</small>
+          </div>
+          <div>
+            <span class="text-xs text-muted">已付 / 待付</span>
+            <strong class="mono">{{ formatMoneyPrecise(billingModalAcc.billing.payment_amount || 0, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }} / {{ formatMoneyPrecise(billingModalAcc.billing.outstanding_amount || 0, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency) }}</strong>
+            <small v-if="billingModalAcc.billing.outstanding_amount > 0 && formatCnyApprox(billingModalAcc.billing.outstanding_amount, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency, true)" class="text-xs text-muted cny-equiv">待付 {{ formatCnyApprox(billingModalAcc.billing.outstanding_amount, billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency, true) }}</small>
+          </div>
           <div class="bill-overview-action">
+            <span class="text-xs text-muted">{{ String(billingModalAcc.billing.cost_currency || billingModalAcc.billing.currency || '').toUpperCase() === 'USD' ? ('参考汇率：' + (insights.rate.source || accountTotal.rate?.source || '官方参考中间价') + ' 1 USD ≈ ' + Number(effectiveUsdRate).toFixed(4) + ' CNY') : '币种：人民币 (CNY)' }}</span>
             <button type="button" class="btn btn-xs" :disabled="refreshingBilling" @click="refreshAllBilling(billingModalAcc.groupKey)"><sticker name="sync"></sticker>{{ refreshingBilling ? '刷新中...' : '刷新总览' }}</button>
           </div>
           <div v-if="billingModalAcc.billing.by_product && Object.keys(billingModalAcc.billing.by_product).length" class="filter-wrap" style="grid-column:1/-1;gap:6px;padding-top:4px;border-top:1px solid var(--border)">
@@ -3470,7 +3530,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
           <div v-for="day in billingGroupedDays" :key="day.date" class="sub-glass" style="padding:0;overflow:hidden">
             <div class="row-between" style="padding:10px 14px;border-bottom:1px solid var(--border)">
               <strong class="mono">{{ day.date }}</strong>
-              <strong class="mono">{{ formatBillingAmount(day.total, billingModal.data.currency) }}</strong>
+              <strong class="mono">{{ formatBillingAmount(day.total, billingModal.data.currency) }}<small v-if="formatCnyApprox(day.total, billingModal.data.currency, true)" class="text-xs text-muted cny-inline" style="margin-left:6px;font-weight:400">({{ formatCnyApprox(day.total, billingModal.data.currency, true) }})</small></strong>
             </div>
             <table class="data-table">
               <tbody>
@@ -3680,9 +3740,9 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
               <tbody>
                 <tr v-for="st in budgetSim.data.steps" :key="st.accountId">
                   <td class="fw-600">{{ st.label }}</td>
-                  <td class="mono">{{ formatMoneyPrecise(st.currentCost, budgetSim.data.currency) }}</td>
-                  <td class="mono">{{ formatMoneyPrecise(st.budgetLimit, budgetSim.data.currency) }}</td>
-                  <td class="mono">{{ formatMoneyPrecise(st.remaining, budgetSim.data.currency) }}</td>
+                  <td class="mono">{{ formatMoneyPrecise(st.currentCost, budgetSim.data.currency) }}<small v-if="formatCnyApprox(st.currentCost, budgetSim.data.currency, true)" class="text-xs text-muted cny-equiv">{{ formatCnyApprox(st.currentCost, budgetSim.data.currency, true) }}</small></td>
+                  <td class="mono">{{ formatMoneyPrecise(st.budgetLimit, budgetSim.data.currency) }}<small v-if="formatCnyApprox(st.budgetLimit, budgetSim.data.currency, true)" class="text-xs text-muted cny-equiv">{{ formatCnyApprox(st.budgetLimit, budgetSim.data.currency, true) }}</small></td>
+                  <td class="mono">{{ formatMoneyPrecise(st.remaining, budgetSim.data.currency) }}<small v-if="formatCnyApprox(st.remaining, budgetSim.data.currency, true)" class="text-xs text-muted cny-equiv">{{ formatCnyApprox(st.remaining, budgetSim.data.currency, true) }}</small></td>
                   <td class="mono">本月 {{ st.startDayOfMonth }} 日 → {{ st.endDayOfMonth }} 日</td>
                   <td><span class="tag" :class="st.willExhaust ? 'tag-warn' : 'tag-live'">约 {{ st.projectedDays }} 天</span></td>
                 </tr>

@@ -50,23 +50,43 @@
  // Fixed CFETS central parity, 2026-12-11. Only the overview uses this estimate.
  const referenceRate=Object.freeze({usd:6.7088,date:'2026-12-11'});
  const yuan=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
+ function fmtUSD(value){
+   const n=Number(value);
+   if(!Number.isFinite(n))return '$0.00';
+   const sign=n<0?'-':'';
+   const abs=Math.abs(n);
+   if(abs>0&&abs<0.01){
+     const s=abs.toFixed(4).replace(/(\.\d*?[1-9])0+$|\.0+$/,'$1');
+     return Number(s)===0?(sign+'<$0.01'):(sign+'$'+s);
+   }
+   return sign+'$'+abs.toFixed(2);
+ }
  function costLabel(value){
    if(!Number.isFinite(value))return '—';
    if(value!==0&&Math.abs(value)<0.005)return value<0?'−<¥0.01':'<¥0.01';
    return '¥'+yuan.format(value);
  }
- function monthlySpend(accounts,instances,members=null){
+ function monthlySpend(accounts,instances,members=null,liveRate=null){
    // Bill overview is account-wide. Never include it twice when regions repeat.
+   const accList=Array.isArray(accounts)?accounts:[];
+   const instList=Array.isArray(instances)?instances:[];
    const selected=members?new Set(members):null;
    const matches=entry=>!selected||selected.has(entry.groupKey);
-   const rateInfo=accounts.find(a=>a.rate?.usd>0)?.rate||referenceRate;
+   const rawRate=(liveRate&&Number.isFinite(Number(liveRate.usd))&&Number(liveRate.usd)>0?liveRate:null)
+     ||accList.find(a=>Number.isFinite(Number(a.rate?.usd))&&Number(a.rate.usd)>0)?.rate
+     ||referenceRate;
+   const rateInfo={
+     usd:Number(rawRate.usd),
+     date:rawRate.date||referenceRate.date,
+     source:rawRate.source||''
+   };
    const identity=a=>a.ownerKey||((a.siteType||'china')+'|'+(a.AccessKeyId||a.groupKey||''));
-   const keys=new Set(accounts.filter(matches).map(identity));
-   const included=new Set(accounts.filter(a=>keys.has(identity(a))).map(a=>a.groupKey));
-   const rows=instances.filter(i=>i.cloudPresence!=='missing'&&(!selected||included.has(i.groupKey)));
+   const keys=new Set(accList.filter(matches).map(identity));
+   const included=new Set(accList.filter(a=>keys.has(identity(a))).map(a=>a.groupKey));
+   const rows=instList.filter(i=>i.cloudPresence!=='missing'&&(!selected||included.has(i.groupKey)));
    const count=new Set(rows.map((i,index)=>i.instanceId?[i.regionId,i.instanceId].join('|'):'row'+index)).size;
    const grouped=new Map();
-   for(const a of accounts.filter(a=>keys.has(identity(a)))){
+   for(const a of accList.filter(a=>keys.has(identity(a)))){
      const site=a.siteType||'china';
      const key=identity(a);
      const prev=grouped.get(key);
@@ -76,17 +96,34 @@
        (site==='international'?'USD':'CNY')).trim().toUpperCase();
      const valid=(typeof raw==='number'||(typeof raw==='string'&&raw.trim()!==''))&&Number.isFinite(Number(raw));
      const rate=code==='USD'?rateInfo.usd:code==='CNY'?1:null;
-     grouped.set(key,valid&&rate!=null?{value:Number(raw)*rate,code}:null);
+     grouped.set(key,valid&&rate!=null?{value:Number(raw)*rate,raw:Number(raw),code}:null);
    }
    const bills=[...grouped.values()];
    const missing=bills.filter(b=>!b).length;
-   const converted=bills.some(b=>b?.code==='USD');
+   const validBills=bills.filter(Boolean);
+   const rawUSD=validBills.filter(b=>b.code==='USD').reduce((sum,b)=>sum+b.raw,0);
+   const rawCNY=validBills.filter(b=>b.code==='CNY').reduce((sum,b)=>sum+b.raw,0);
+   const hasUSD=validBills.some(b=>b.code==='USD');
+   const hasCNY=validBills.some(b=>b.code==='CNY');
+   const pureUSD=hasUSD&&!hasCNY;
+   const converted=hasUSD;
    const total=missing||!bills.length?null:bills.reduce((sum,b)=>sum+b.value,0);
    const average=total==null||!count?null:total/count;
+   const avgUSD=pureUSD&&!missing&&bills.length&&count>0?rawUSD/count:null;
+   const rawSummary=(missing||!bills.length)?'':
+     pureUSD?('原币 '+fmtUSD(rawUSD)+' USD'):
+     (hasUSD&&hasCNY)?('含 '+fmtUSD(rawUSD)+' USD + ¥'+yuan.format(rawCNY)+' CNY'):
+     '人民币原币 (CNY)';
+   const avgSubLabel=(missing||!bills.length)?'':
+     (pureUSD&&avgUSD!=null)?('约 '+fmtUSD(avgUSD)+' USD/台 · 1$≈¥'+Number(rateInfo.usd).toFixed(2)):
+     converted?('按 1 USD ≈ '+Number(rateInfo.usd).toFixed(2)+' CNY 折算'):
+     '人民币/台 (CNY)';
+   const rateText='1 USD ≈ '+Number(rateInfo.usd).toFixed(4)+' CNY';
+   const rate={usd:rateInfo.usd,date:rateInfo.date,source:rateInfo.source||'参考汇率'};
    const note=missing?'有 '+missing+' 个账号的消费数据不完整，暂不汇总。':
      '按关联主账号的完整月账单汇总，按这些账号下全部 '+count+' 台实例均摊（含停机）。'+
      (converted?'美元按 '+rateInfo.date+' '+(rateInfo.source||'参考汇率')+' 1 USD = '+rateInfo.usd+' CNY 折算，仅供参考。':'');
-   return {count,total,average,converted,missing,note};
+   return {count,total,average,converted,missing,note,rate,rawUSD,rawCNY,hasUSD,hasCNY,pureUSD,avgUSD,rawSummary,avgSubLabel,rateText};
  }
  function poolIndexByMember(pools,instances){
    const out=new Map(),counts=new Map();

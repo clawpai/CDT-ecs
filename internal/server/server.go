@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/clawpai/CDT-ecs/internal/app"
@@ -66,6 +67,8 @@ type Server struct {
 	ReleaseGHCRBaseURL      string
 	ReleaseGitHubAPIBaseURL string
 	ReleaseHTTPClient       *http.Client
+	FXFetcher               func(context.Context, time.Time) (app.FXQuote, error)
+	fxRefreshInFlight       atomic.Bool
 }
 
 type cachedAsset struct {
@@ -864,6 +867,8 @@ func (s *Server) authenticatedAction(w http.ResponseWriter, r *http.Request, act
 		s.insights(w, r)
 	case "save_insights":
 		s.saveInsights(w, data)
+	case "refresh_fx_rate":
+		s.refreshFXRate(w, r)
 	case "set_maintenance":
 		s.maintenance(w, data)
 	case "recent_tasks":
@@ -3845,7 +3850,7 @@ func (s *Server) csrfOK(w http.ResponseWriter, r *http.Request) bool {
 }
 func (s *Server) mutating(a string) bool {
 	switch a {
-	case "save_insights", "set_maintenance", "upload_backup", "discover_regions", "simulate_traffic", "save_config", "upload_logo", "clear_logs", "logout", "create_ecs", "consume_ecs_create_task", "fetch_instances", "test_account", "preview_ecs_create", "get_bill_details", "get_vnc_url", "get_ecs_disk_options", "control_instance", "reboot_instance", "modify_bandwidth", "restore_throttled_bandwidth", "recover_soft_breaker", "delete_instance", "replace_instance_ip", "refresh_account", "sync_account_group", "sync_instances", "restore_schedule_block", "send_test_email", "send_test_telegram", "send_test_webhook", "send_test_bark", "passkey_register_start", "passkey_register_finish", "rename_passkey", "delete_passkey", "create_backup", "restore_backup", "preview_backup", "create_probe_token", "set_probe_mode", "delete_probe", "calibrate_probe", "save_spot_template", "delete_spot_template", "trigger_spot_rebuild", "save_rotation_group", "delete_rotation_group", "switch_rotation_group", "balance_rotation_group", "budget_rotation_group", "probe_rotation_health", "rotation_wizard_preflight", "apply_rotation_wizard", "refresh_billing", "scan_orphan_resources", "cleanup_orphan_resource", "test_dns_connection", "verify_dns_record", "batch_instance_action", "create_api_key", "revoke_api_key", "revoke_session", "revoke_other_sessions", "start_eip_replace", "rollback_eip_replace", "retry_eip_replace", "release_old_eip", "save_keepalive", "delete_keepalive", "set_preferred_stop_mode", "reorder_instances", "save_dns_record", "bind_dns_record", "delete_dns_record", "reorder_dns_records", "sync_dns_record", "sync_all_dns_records", "run_monitor_now", "get_account_assets", "estimate_ecs_price", "get_spot_price_radar", "get_security_group_rules", "add_security_group_rule", "revoke_security_group_rule", "modify_instance_attr", "set_auto_release_time", "list_instance_snapshots", "create_temp_snapshot", "reset_disk_snapshot", "replace_system_disk", "cloud_assistant_status", "cloud_assistant_exec", "get_instance_metrics", "simulate_budget_rotation", "batch_test_accounts", "save_logo_preset", "save_instance_label", "batch_label_instances", "save_account_group_label":
+	case "save_insights", "refresh_fx_rate", "set_maintenance", "upload_backup", "discover_regions", "simulate_traffic", "save_config", "upload_logo", "clear_logs", "logout", "create_ecs", "consume_ecs_create_task", "fetch_instances", "test_account", "preview_ecs_create", "get_bill_details", "get_vnc_url", "get_ecs_disk_options", "control_instance", "reboot_instance", "modify_bandwidth", "restore_throttled_bandwidth", "recover_soft_breaker", "delete_instance", "replace_instance_ip", "refresh_account", "sync_account_group", "sync_instances", "restore_schedule_block", "send_test_email", "send_test_telegram", "send_test_webhook", "send_test_bark", "passkey_register_start", "passkey_register_finish", "rename_passkey", "delete_passkey", "create_backup", "restore_backup", "preview_backup", "create_probe_token", "set_probe_mode", "delete_probe", "calibrate_probe", "save_spot_template", "delete_spot_template", "trigger_spot_rebuild", "save_rotation_group", "delete_rotation_group", "switch_rotation_group", "balance_rotation_group", "budget_rotation_group", "probe_rotation_health", "rotation_wizard_preflight", "apply_rotation_wizard", "refresh_billing", "scan_orphan_resources", "cleanup_orphan_resource", "test_dns_connection", "verify_dns_record", "batch_instance_action", "create_api_key", "revoke_api_key", "revoke_session", "revoke_other_sessions", "start_eip_replace", "rollback_eip_replace", "retry_eip_replace", "release_old_eip", "save_keepalive", "delete_keepalive", "set_preferred_stop_mode", "reorder_instances", "save_dns_record", "bind_dns_record", "delete_dns_record", "reorder_dns_records", "sync_dns_record", "sync_all_dns_records", "run_monitor_now", "get_account_assets", "estimate_ecs_price", "get_spot_price_radar", "get_security_group_rules", "add_security_group_rule", "revoke_security_group_rule", "modify_instance_attr", "set_auto_release_time", "list_instance_snapshots", "create_temp_snapshot", "reset_disk_snapshot", "replace_system_disk", "cloud_assistant_status", "cloud_assistant_exec", "get_instance_metrics", "simulate_budget_rotation", "batch_test_accounts", "save_logo_preset", "save_instance_label", "batch_label_instances", "save_account_group_label":
 		return true
 	}
 	return false

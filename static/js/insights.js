@@ -73,21 +73,24 @@ async function exportSnapshot(rows,summary,bill,dark,pools,portrait){
 function setup({API,activeTab,loggedIn,notifyToast,askConfirm,fetchConfig,fetchStatusData,summary,billingSummary,scopeInstances,isDark,config,pools,privacy}){
  const {ref,reactive,computed,watch}=root.Vue;
  const insights=reactive({days:90,traffic:[],costs:[],options:{},rate:{},pending:0,failed:0,loaded:false,loading:false,error:''});
- const preferences=ref({}),maintenanceTime=ref(30),exportShape=ref(false);
+ const preferences=ref({auto_rate:'1'}),maintenanceTime=ref(30),exportShape=ref(false);
  let serial=0;
  async function loadInsights(reset=false){
    const id=++serial;insights.loading=true;insights.error='';
    try{
     const res=await API.getJSON('get_insights',{days:insights.days});
     if(id!==serial||!loggedIn.value||!res.options)return;
-    if(reset||!insights.loaded)preferences.value={...res.options};
-    Object.assign(insights,res,{loaded:true});
+    const nextOptions={auto_rate:'1',...res.options};
+    if(nextOptions.auto_rate==null||nextOptions.auto_rate==='')nextOptions.auto_rate='1';
+    const nextRate=(res.rate&&typeof res.rate==='object')?{...res.rate}:{};
+    if(reset||!insights.loaded)preferences.value={...nextOptions};
+    Object.assign(insights,res,{options:nextOptions,rate:nextRate,loaded:true});
    }catch(e){insights.error=e.message}finally{if(id===serial)insights.loading=false}
  }
  watch(loggedIn,logged=>{
     if(!logged){
       serial++;
-      preferences.value={};
+      preferences.value={auto_rate:'1'};
       Object.assign(insights,{traffic:[],costs:[],options:{},rate:{},loaded:false,loading:false,error:''});
     }
  });
@@ -96,7 +99,7 @@ function setup({API,activeTab,loggedIn,notifyToast,askConfirm,fetchConfig,fetchS
    const spend=billingSummary.value.total;
    return elapsed>=2&&Number.isFinite(spend)?spend*new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,0)).getUTCDate()/elapsed:null;
  });
- const monthly=computed(()=>months(insights,insights.rate.usd||6.7088));
+ const monthly=computed(()=>months(insights,Number(insights.rate?.usd)||root.ECSDashboard?.referenceRate?.usd||6.7088));
  const ownerConflicts=computed(()=>{
    const owners=new Map();
    for(const g of config.value.Accounts)if(g.ownerKey){if(!owners.has(g.ownerKey))owners.set(g.ownerKey,new Set());owners.get(g.ownerKey).add(g.AccessKeyId)}

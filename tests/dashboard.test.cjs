@@ -143,3 +143,67 @@ test('pool thresholds never use the dashboard total as a stop line',()=>{
  assert.equal(ui.issue({trafficStop:'failed',scheduleBlockedByTraffic:true}),'停机未确认');
  assert.equal(ui.issue({trafficStop:'overdue'}),'停机超时');
 });
+
+test('monthlySpend returns rawUSD/rawCNY summaries, sub-cent precision and live rate overrides',()=>{
+ // Pure USD with sub-cent total and per-instance average
+ const tiny=ui.monthlySpend([bill('u1','USD',0.0042)],[{groupKey:'u1',instanceId:'i-1',regionId:'cn-hongkong'}]);
+ assert.equal(tiny.pureUSD,true);
+ assert.equal(tiny.hasUSD,true);
+ assert.equal(tiny.hasCNY,false);
+ assert.equal(tiny.rawUSD,0.0042);
+ assert.equal(tiny.rawCNY,0);
+ assert.equal(tiny.avgUSD,0.0042);
+ assert.equal(tiny.rawSummary,'原币 $0.0042 USD');
+ assert.equal(tiny.avgSubLabel,'约 $0.0042 USD/台 · 1$≈¥6.71');
+ assert.equal(tiny.rateText,'1 USD ≈ 6.7088 CNY');
+ assert.equal(tiny.rate.usd,6.7088);
+
+ // Pure USD with liveRate override overriding account-embedded rate
+ const withAccRate={...bill('u2','USD',2.09),rate:{usd:6.5,date:'2026-01-01',source:'旧汇率'}};
+ const live=ui.monthlySpend(
+   [withAccRate],
+   [{groupKey:'u2',instanceId:'i-1',regionId:'ap-southeast-1'},{groupKey:'u2',instanceId:'i-2',regionId:'ap-southeast-1'}],
+   null,
+   {usd:7.2345,date:'2026-12-20',source:'CFETS 中间价'}
+ );
+ assert.equal(live.total,2.09*7.2345);
+ assert.equal(live.average,(2.09*7.2345)/2);
+ assert.equal(live.rawUSD,2.09);
+ assert.equal(live.avgUSD,1.045);
+ assert.equal(live.rawSummary,'原币 $2.09 USD');
+ assert.equal(live.avgSubLabel,'约 $1.04 USD/台 · 1$≈¥7.23');
+ assert.equal(live.rateText,'1 USD ≈ 7.2345 CNY');
+ assert.deepEqual(live.rate,{usd:7.2345,date:'2026-12-20',source:'CFETS 中间价'});
+ assert.match(live.note,/CFETS 中间价/);
+
+ // Mixed USD + CNY deduplicated across duplicate owner accounts
+ const mixed=ui.monthlySpend(
+   [bill('c1','CNY',10),bill('u3','USD',2,'u3a'),bill('u3','USD',2,'u3b')],
+   [{groupKey:'c1'},{groupKey:'u3a'},{groupKey:'u3b'}]
+ );
+ assert.equal(mixed.pureUSD,false);
+ assert.equal(mixed.hasUSD,true);
+ assert.equal(mixed.hasCNY,true);
+ assert.equal(mixed.rawUSD,2);
+ assert.equal(mixed.rawCNY,10);
+ assert.equal(mixed.avgUSD,null);
+ assert.equal(mixed.rawSummary,'含 $2.00 USD + ¥10.00 CNY');
+ assert.equal(mixed.avgSubLabel,'按 1 USD ≈ 6.71 CNY 折算');
+
+ // Pure CNY
+ const cnyOnly=ui.monthlySpend([bill('c2','CNY',18.5)],[{groupKey:'c2'}]);
+ assert.equal(cnyOnly.pureUSD,false);
+ assert.equal(cnyOnly.hasUSD,false);
+ assert.equal(cnyOnly.hasCNY,true);
+ assert.equal(cnyOnly.rawCNY,18.5);
+ assert.equal(cnyOnly.avgUSD,null);
+ assert.equal(cnyOnly.rawSummary,'人民币原币 (CNY)');
+ assert.equal(cnyOnly.avgSubLabel,'人民币/台 (CNY)');
+
+ // Missing bill clears summary labels
+ const incomplete=ui.monthlySpend([bill('u4','USD',null)],[{groupKey:'u4'}]);
+ assert.equal(incomplete.missing,1);
+ assert.equal(incomplete.rawSummary,'');
+ assert.equal(incomplete.avgSubLabel,'');
+ assert.equal(incomplete.avgUSD,null);
+});
