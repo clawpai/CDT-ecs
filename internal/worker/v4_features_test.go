@@ -420,8 +420,6 @@ func TestSWASMonitorZeroCallsWhenEmptyAndAutoStopGuard(t *testing.T) {
 		rw.WriteHeader(200)
 	}))
 	defer whSrv.Close()
-	app.SetAllowLoopbackForTest(true)
-	defer app.SetAllowLoopbackForTest(false)
 	_ = st.SetSettings(map[string]string{
 		"notify_wh_enabled": "1",
 		"notify_wh_url":     whSrv.URL,
@@ -570,8 +568,6 @@ func TestStockWatchEvaluationAndCooldownAlerts(t *testing.T) {
 		rw.WriteHeader(200)
 	}))
 	defer whSrv.Close()
-	app.SetAllowLoopbackForTest(true)
-	defer app.SetAllowLoopbackForTest(false)
 	_ = st.SetSettings(map[string]string{
 		"notify_wh_enabled": "1",
 		"notify_wh_url":     whSrv.URL,
@@ -670,12 +666,12 @@ func TestStockWatchEvaluationAndCooldownAlerts(t *testing.T) {
 
 type costGuardCloud struct {
 	fakeCloud
-	mu           sync.Mutex
-	bwCalls      []int
-	stopCalls    []string
-	stopModes    []string
-	modifyErr    error
-	stopErr      error
+	mu        sync.Mutex
+	bwCalls   []int
+	stopCalls []string
+	stopModes []string
+	modifyErr error
+	stopErr   error
 }
 
 func (c *costGuardCloud) StopInstanceWithOptions(_ context.Context, _, id, mode string, _ bool) error {
@@ -698,9 +694,13 @@ func (c *costGuardCloud) ModifyBandwidth(_ context.Context, _, _, _, _ string, b
 	c.bwCalls = append(c.bwCalls, bw)
 	return nil
 }
-func (c *costGuardCloud) DescribeInstanceVncURL(context.Context, string, string) (string, error) { return "", nil }
-func (c *costGuardCloud) BlockSecurityGroupEgress(context.Context, string, string) error         { return nil }
-func (c *costGuardCloud) UnblockSecurityGroupEgress(context.Context, string, string) error       { return nil }
+func (c *costGuardCloud) DescribeInstanceVncURL(context.Context, string, string) (string, error) {
+	return "", nil
+}
+func (c *costGuardCloud) BlockSecurityGroupEgress(context.Context, string, string) error { return nil }
+func (c *costGuardCloud) UnblockSecurityGroupEgress(context.Context, string, string) error {
+	return nil
+}
 func (c *costGuardCloud) WaitEIPStatus(context.Context, string, string, string, time.Duration) error {
 	return nil
 }
@@ -738,8 +738,6 @@ func TestDailyCostGuardThrottleStopDryRunAndAlertOnce(t *testing.T) {
 		rw.WriteHeader(200)
 	}))
 	defer whSrv.Close()
-	app.SetAllowLoopbackForTest(true)
-	defer app.SetAllowLoopbackForTest(false)
 
 	cli := &costGuardCloud{}
 	w := &Worker{Store: st, Cloud: cli}
@@ -855,10 +853,10 @@ func TestInTimeWindowHHMMAndReconcileBandwidthSchedules(t *testing.T) {
 		return time.Date(2026, 8, 10, h, m, 0, 0, app.BeijingLocation)
 	}
 	cases := []struct {
-		t           time.Time
-		start, end  string
-		wantIn      bool
-		wantValid   bool
+		t          time.Time
+		start, end string
+		wantIn     bool
+		wantValid  bool
 	}{
 		{mkBJ(0, 59), "01:00", "07:00", false, true},
 		{mkBJ(1, 0), "01:00", "07:00", true, true},
@@ -1074,8 +1072,12 @@ func (c *tgEIPCloud) InspectEIPProfile(_ context.Context, region, allocID string
 func (c *tgEIPCloud) AllocateEIPWithOptions(context.Context, string, cloud.EIPAllocateOptions) (string, string, error) {
 	return "eip-new-99", "203.0.113.99", nil
 }
-func (c *tgEIPCloud) AddCommonBandwidthPackageIP(context.Context, string, string, string) error    { return nil }
-func (c *tgEIPCloud) RemoveCommonBandwidthPackageIP(context.Context, string, string, string) error { return nil }
+func (c *tgEIPCloud) AddCommonBandwidthPackageIP(context.Context, string, string, string) error {
+	return nil
+}
+func (c *tgEIPCloud) RemoveCommonBandwidthPackageIP(context.Context, string, string, string) error {
+	return nil
+}
 func (c *tgEIPCloud) DescribeInstance(_ context.Context, _, id string) (*cloud.Instance, error) {
 	return &cloud.Instance{
 		ID: id, Name: "tg-node", Status: "Running", PublicIP: "203.0.113.90",
@@ -1685,7 +1687,15 @@ func TestTrack5AStockWatchSpotPriceFetchAndPreservation(t *testing.T) {
 		case "DescribeAvailableResource":
 			_ = json.NewEncoder(rw).Encode(map[string]any{
 				"AvailableZones": map[string]any{
-					"AvailableZone": []any{map[string]any{"ZoneId": "cn-hongkong-b", "Status": "Available", "StatusCategory": "WithStock"}},
+					"AvailableZone": []any{map[string]any{
+						"ZoneId": "cn-hongkong-b", "Status": "Available", "StatusCategory": "WithStock",
+						"AvailableResources": map[string]any{"AvailableResource": []any{map[string]any{
+							"Type": "InstanceType",
+							"SupportedResources": map[string]any{"SupportedResource": []any{map[string]any{
+								"Value": "ecs.t6-c1m1.large", "Status": "Available", "StatusCategory": "WithStock",
+							}}},
+						}}},
+					}},
 				},
 			})
 		case "DescribeSpotPriceHistory":

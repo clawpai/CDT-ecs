@@ -60,12 +60,12 @@
     instances.delete(el);
   };
 
-  const renderTrafficTrend = (el, points, mode = '24h', isDark = true, uiStyle = '') => {
+  const renderTrafficTrend = (el, points, mode = '24h', isDark = true, uiStyle = '', markers = []) => {
     if (!el) return;
     if (!el.clientWidth || !el.clientHeight) {
       if (typeof ResizeObserver !== 'undefined') {
         const existing = pending.get(el);
-        const args = [points, mode, isDark, uiStyle];
+        const args = [points, mode, isDark, uiStyle, markers];
         if (existing) {
           existing.args = args;
         } else {
@@ -94,12 +94,24 @@
       ? c.fillTop
       : { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: c.fillTop }, { offset: 1, color: c.fillBottom }] };
 
+    // Reserve a label row above the data. Nearby events keep their line
+    // and stay in the event list even if both captions would not fit.
+    const occupied = [];
+    const marks = markers.map(mark => {
+      const col = mark.xAxis / Math.max(1,values.length - 1);
+      const width = Math.max(0,el.clientWidth-88);
+      const span = mark.name.length*12+12;
+      const left = col*width - (col>.83 ? span : col<.17 ? 0 : span/2);
+      const show = width>=span && !occupied.some(([a,b])=>left<b+6 && left+span+6>a);
+      if(show)occupied.push([left,left+span]);
+      return {...mark,label:{show,align:col>.83?'right':col<.17?'left':'center'}};
+    });
     chart.setOption({
       animation: !root.matchMedia?.('(prefers-reduced-motion: reduce)').matches && !root.document?.querySelector('.no-motion'),
       animationDuration: resolved === 'cyber' ? 220 : 380,
       animationDurationUpdate: 280,
       animationEasing: 'cubicOut',
-      grid: { left: 8, right: 14, top: 16, bottom: 5, containLabel: true },
+      grid: { left: 8, right: 19, top: marks.length ? 28 : 16, bottom: 5, containLabel: true },
       xAxis: { type: 'category', data: labels, boundaryGap: false, axisLine: { show: resolved === 'minimal' || resolved === 'shadcn', lineStyle: { color: c.grid } }, axisTick: { show: false }, axisLabel: { color: c.text, fontSize: 11, hideOverlap: true, margin: 12 } },
       yAxis: { type: 'value', scale: true, splitNumber: 4, axisLabel: { color: c.text, fontSize: 11, formatter: '{value} GB' }, splitLine: { lineStyle: { color: c.grid, type: c.splitType } } },
       tooltip: {
@@ -110,6 +122,9 @@
         valueFormatter: (v) => (v == null ? '—' : v + ' GB')
       },
       series: [{
+        id:'traffic',
+        markLine:{silent:true,animation:false,symbol:'none',lineStyle:{color:c.point,opacity:.85,type:'dashed'},
+          label:{show:true,formatter:'{b}',position:'end',rotate:0,distance:7,color:c.ink,fontSize:11,fontWeight:600},data:marks},
         name: '本月累计出站', type: 'line', data: values, showSymbol: values.length < 9,
         smooth: c.smooth, symbol: c.symbol, symbolSize: c.symbolSize,
         emphasis: { scale: 1.35 },

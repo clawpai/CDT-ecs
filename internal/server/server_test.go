@@ -387,8 +387,31 @@ func TestNotificationSwitchesPersistAndReadBack(t *testing.T) {
 	})
 	legacyTelegram := legacy["telegram"].(map[string]any)
 	legacyWebhook := legacy["webhook"].(map[string]any)
-	if legacy["email_enabled"] != false || legacyTelegram["enabled"] != true || legacyWebhook["enabled"] != false {
+	if legacyTelegram["control"] != true || legacy["email_enabled"] != false || legacyTelegram["enabled"] != true || legacyWebhook["enabled"] != false {
 		t.Fatalf("legacy notification switches were not interpreted: %#v", legacy)
+	}
+	fields := config["Notification"].(map[string]any)["telegram"].(map[string]any)
+	fields["control"] = false
+	if err := srv.saveConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "control")
+	if err := srv.saveConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	tg := notificationSettings(st.Settings())["telegram"].(map[string]any)
+	if tg["enabled"] != true || tg["control"] != false {
+		t.Fatal("notification-only mode was lost")
+	}
+	if err := st.SetSetting("notify_tg_control_since", "123"); err != nil {
+		t.Fatal(err)
+	}
+	fields["control"] = true
+	if err := srv.saveConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	if since := st.GetSetting("notify_tg_control_since", ""); since == "" || since == "123" {
+		t.Fatal("re-enabled poller could replay stale updates")
 	}
 }
 

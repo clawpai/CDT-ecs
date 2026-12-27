@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -98,6 +99,8 @@ func boolField(v any) bool {
 		return x
 	case string:
 		return strings.EqualFold(strings.TrimSpace(x), "true") || strings.TrimSpace(x) == "1"
+	case json.Number:
+		return x.String() == "1"
 	case float64:
 		return x != 0
 	default:

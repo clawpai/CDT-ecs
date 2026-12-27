@@ -5,7 +5,7 @@
 })(globalThis, function(){
  'use strict';
  const regions=(id)=>id.startsWith('cn-')&&id!=='cn-hongkong'?20:200;
- const issue=(i)=>i.trafficStop==='failed'?'停机未确认':i.trafficStop==='overdue'?'停机超时':i.trafficStop?'停机待确认':i.sample?.reclaim?'即将回收':i.sample?.burst?'出站突增':i.stale?'采样过期':i.softBreakerState?'已断网保护':i.cloudPresence==='missing'?'云端缺失':i.protectionSuspended?'保护已暂停':i.healthStatus==='error'?'状态查询失败':i.trafficStatus==='error'?'流量数据延迟':i.scheduleBlockedByTraffic?'自动开机已暂停':i.rate95?'已达阈值':i.probe?.enabled!==false&&i.probe&&!i.probe.online?'探针离线':'';
+ const issue=(i)=>i.trafficStop==='failed'?'停机未确认':i.trafficStop==='overdue'?'停机超时':i.trafficStop?'停机待确认':i.sample?.reclaim?'即将回收':i.sample?.burst?'出站突增':i.stale?'采样过期':i.softBreakerState==='sg_pending'?'安全组待复核':i.softBreakerState==='sg_blocked'?'出站拦截':i.softBreakerState?'EIP 已解绑':i.cloudPresence==='missing'?'云端缺失':i.protectionSuspended?'保护已暂停':i.healthStatus==='error'?'状态查询失败':i.trafficStatus==='error'?'流量数据延迟':i.scheduleBlockedByTraffic?'自动开机已暂停':i.rate95?'已达阈值':i.probe?.enabled!==false&&i.probe&&!i.probe.online?'探针离线':'';
  function summary(pools){
    const valid=pools.length>0&&pools.every(b=>b.available!==false&&b.max>0);
    const sum=k=>valid&&pools.every(b=>Number.isFinite(b[k]))?pools.reduce((n,b)=>n+b[k],0):null;

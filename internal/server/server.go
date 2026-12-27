@@ -39,26 +39,27 @@ import (
 )
 
 type Server struct {
-	Store          *store.Store
-	Cloud          cloud.Client
-	CloudFactory   func(app.Account) cloud.Client
-	DataDir        string
-	Template       string
-	SetupToken     string
-	CookieSecure   bool
-	Log            *log.Logger
-	mu             sync.Mutex
-	backupMu       sync.Mutex
-	proxyMu        sync.RWMutex
+	cdtLocks             [32]sync.Mutex
+	Store                *store.Store
+	Cloud                cloud.Client
+	CloudFactory         func(app.Account) cloud.Client
+	DataDir              string
+	Template             string
+	SetupToken           string
+	CookieSecure         bool
+	Log                  *log.Logger
+	mu                   sync.Mutex
+	backupMu             sync.Mutex
+	proxyMu              sync.RWMutex
 	rateMu               sync.Mutex
 	rateBuckets          map[string][]int64
 	rateOps              uint64
 	lastRateSweepAt      int64
 	probeEnforceInFlight sync.Map
 	assetMu              sync.RWMutex
-	assetCache     map[string]cachedAsset
-	previews       map[string]map[string]any
-	trustedProxies []*net.IPNet
+	assetCache           map[string]cachedAsset
+	previews             map[string]map[string]any
+	trustedProxies       []*net.IPNet
 
 	releaseMu               sync.Mutex
 	releaseCache            *ReleaseStatus
@@ -855,7 +856,7 @@ func (s *Server) authenticatedAction(w http.ResponseWriter, r *http.Request, act
 		return
 	}
 	data, decodeErr := readJSON(r)
-	if decodeErr != nil && s.mutating(action) {
+	if decodeErr != nil && (s.mutating(action) || action == "generate_ram_policy") {
 		s.error(w, 400, decodeErr.Error())
 		return
 	}
@@ -937,7 +938,7 @@ func (s *Server) authenticatedAction(w http.ResponseWriter, r *http.Request, act
 	case "simulate_budget_rotation":
 		s.simulateBudgetRotation(w, r, data)
 	case "batch_test_accounts":
-		s.batchTestAccounts(w, r)
+		s.batchTestAccounts(w, r, stringValue(data["goal"]))
 	case "save_logo_preset":
 		s.saveLogoPreset(w, data)
 	case "save_instance_label":
@@ -1608,7 +1609,9 @@ func (s *Server) billDetails(w http.ResponseWriter, r *http.Request, data map[st
 			if owner == "" {
 				owner = store.Fingerprint("key:" + group.AccessKeyID)
 			}
-			_ = s.helperWorker().SaveCostDay(r.Context(), billDate, owner, details)
+			if saveErr := s.helperWorker().ArchiveCostDay(r.Context(), billDate, owner, details); saveErr != nil {
+				s.Store.AddLog("warning", "账单明细归档失败："+app.RedactLogMessage(saveErr.Error()))
+			}
 		}
 		for _, detail := range details {
 			if detail.Date == "" || (detail.Date >= from && detail.Date <= to) {
@@ -1712,6 +1715,10 @@ func laterTimestamp(current, candidate string) string {
 }
 
 func (s *Server) status(w http.ResponseWriter) {
+	s.writeStatus(w, false)
+}
+
+func (s *Server) writeStatus(w http.ResponseWriter, external bool) {
 	accounts, _ := s.Store.LoadAccounts(false)
 	groups, _ := s.Store.LoadGroups()
 	groupByKey := make(map[string]app.AccountGroup, len(groups))
@@ -1857,6 +1864,10 @@ func (s *Server) status(w http.ResponseWriter) {
 		if resetDay < 1 || resetDay > 28 {
 			resetDay = 1
 		}
+		groupKey := a.GroupKey
+		if external {
+			groupKey = externalGroupKey(groupKey)
+		}
 		data = append(data, map[string]any{
 			"trafficStop": attempt.Phase,
 			"id":          a.ID, "accountId": a.ID, "instanceId": a.InstanceID, "instanceName": a.InstanceName,
@@ -1872,7 +1883,7 @@ func (s *Server) status(w http.ResponseWriter) {
 			"keepChargingWarning": a.InstanceStatus == "Stopped" && a.StoppedMode == "KeepCharging",
 			"owner":               owner, "keepalive": kaInfo, "eipTask": eipInfo, "boundDomains": domains,
 			"publicIp": a.PublicIP, "publicIpv6": a.PublicIPv6, "privateIp": a.PrivateIP,
-			"internetChargeType": a.InternetChargeType, "trafficResetDay": resetDay,
+			"internetChargeType": a.InternetChargeType, "trafficResetDay": resetDay, "bandwidthLimit": cloud.BandwidthLimit(a),
 			"bwScheduleEnabled": a.BwScheduleEnabled, "bwScheduleLowStart": a.BwScheduleLowStart, "bwScheduleLowEnd": a.BwScheduleLowEnd,
 			"bwScheduleLowMbps": a.BwScheduleLowMbps, "bwScheduleNormalMbps": a.BwScheduleNormalMbps, "bwScheduleActive": a.BwScheduleActive,
 			"vpcId": a.VPCID, "vswitchId": a.VSwitchID, "securityGroupId": a.SecurityGroupID,
@@ -1880,11 +1891,11 @@ func (s *Server) status(w http.ResponseWriter) {
 			"throttledOrigBandwidth": throttledOrig, "throttledTo": throttledTo, "throttledAt": throttledAt,
 			"flow_used": a.TrafficUsed, "flow_total": a.MaxTraffic,
 			"percentageOfUse": percent, "rate95": percent >= threshold, "maxTraffic": a.MaxTraffic,
-			"remark": a.Remark, "accountLabel": label + " / " + a.RegionID, "groupKey": a.GroupKey,
+			"remark": a.Remark, "accountLabel": label + " / " + a.RegionID, "groupKey": groupKey,
 			"protectionSuspended": a.ProtectionSuspended, "protectionReason": a.ProtectionSuspendReason, "healthStatus": a.HealthStatus, "trafficStatus": a.TrafficAPIStatus, "trafficMessage": a.TrafficAPIMessage,
 			"trafficScope": trafficScope(a.TrafficAPIStatus), "internetMaxBandwidthOut": a.InternetBandwidth,
 			"publicIpMode": a.PublicIPMode, "eipAllocationId": a.EIPAllocationID, "eipAddress": a.EIPAddress, "eipManaged": a.EIPManaged,
-			"softBreakerState": a.SoftBreakerState, "scheduleBlockedByTraffic": a.ScheduleBlockedByTraffic,
+			"softBreakerState": a.SoftBreakerState, "egressSummary": worker.EgressSummary(a), "scheduleBlockedByTraffic": a.ScheduleBlockedByTraffic,
 			"simAction": s.Store.GetSetting(fmt.Sprint("preview_", a.ID), ""), "updatedAt": a.UpdatedAt, "probe": probeInfo, "sample": s.Store.Observation(a.ID), "pausedUntil": s.Store.PauseUntil(a.ID), "manualStop": a.AutoStartBlocked,
 			"cloudPresence": a.CloudPresence, "missingSince": a.MissingSince,
 			"operationLocked": a.IsDeleted == 1 || a.CloudPresence == "missing" || a.InstanceStatus == "Releasing" || s.Store.AccountHasCriticalEIPSwitch(a.ID),
@@ -2397,15 +2408,37 @@ func (s *Server) saveConfigWithSession(data map[string]any, currentSessionID str
 			if _, has := tg["enabled"]; has {
 				tgEnabled = truthy(tg["enabled"])
 			}
-			for key, value := range map[string]any{"notify_tg_enabled": bool01(tgEnabled), "notify_tg_chat_id": tgChatID, "notify_tg_proxy_type": tgProxyType, "notify_tg_proxy_url": tgProxyURL, "notify_tg_proxy_ip": tgProxyIP, "notify_tg_proxy_port": tgProxyPort, "notify_tg_proxy_user": tgProxyUser, "notify_tg_allowed_user_ids": tgAllowed, "notify_tg_confirm_ttl": maxInt(number(tg["confirm_ttl"], numberString(saved["notify_tg_confirm_ttl"], 60)), 30)} {
-				if err := s.Store.SetSetting(key, fmt.Sprint(value)); err != nil {
-					return err
+			controlEnabled := settingBool(saved["notify_tg_control"], true)
+			if v, has := tg["control"]; has {
+				controlEnabled = truthy(v)
+			}
+			// Commit the endpoint and credentials together. A long poll must
+			// never see a new proxy paired with yesterday's token.
+			tgSettings := map[string]string{
+				"notify_tg_enabled": bool01(tgEnabled), "notify_tg_control": bool01(controlEnabled), "notify_tg_chat_id": tgChatID,
+				"notify_tg_proxy_type": tgProxyType, "notify_tg_proxy_url": tgProxyURL, "notify_tg_proxy_ip": tgProxyIP,
+				"notify_tg_proxy_port": tgProxyPort, "notify_tg_proxy_user": tgProxyUser, "notify_tg_allowed_user_ids": tgAllowed,
+				"notify_tg_confirm_ttl": strconv.Itoa(maxInt(number(tg["confirm_ttl"], numberString(saved["notify_tg_confirm_ttl"], 60)), 30)),
+			}
+			if tgEnabled && controlEnabled && (!settingBool(saved["notify_tg_enabled"], false) || !settingBool(saved["notify_tg_control"], true)) {
+				tgSettings["notify_tg_control_since"] = strconv.FormatInt(time.Now().Unix(), 10)
+			}
+			for field, key := range map[string]string{"token": "notify_tg_token", "proxy_pass": "notify_tg_proxy_pass"} {
+				if raw, has := tg[field]; has {
+					text, ok := raw.(string)
+					if !ok {
+						return fmt.Errorf("密钥字段格式无效")
+					}
+					if text != "********" {
+						sealed, err := s.Store.Seal(text)
+						if err != nil {
+							return err
+						}
+						tgSettings[key] = sealed
+					}
 				}
 			}
-			if err := s.saveSecretField("notify_tg_token", tg, "token"); err != nil {
-				return err
-			}
-			if err := s.saveSecretField("notify_tg_proxy_pass", tg, "proxy_pass"); err != nil {
+			if err := s.Store.SetSettings(tgSettings); err != nil {
 				return err
 			}
 		}
@@ -3642,6 +3675,10 @@ func (s *Server) testAccount(w http.ResponseWriter, r *http.Request, data map[st
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if scoped, ok := client.(*cloud.Service); ok {
+		s.json(w, 200, scoped.TestAccountGoal(r.Context(), region, siteType, stringValue(data["goal"])))
+		return
+	}
 	s.json(w, http.StatusOK, tester.TestAccount(r.Context(), region, siteType))
 }
 
@@ -4055,7 +4092,7 @@ func notificationSettings(m map[string]string) map[string]any {
 		"username": m["notify_username"], "password": masked(m["notify_password"]), "secure": normalizeSMTPSecure(m["notify_secure"], smtpPort),
 		"daily_enabled": settingBool(m["notify_daily_enabled"], false), "daily_time": fallback(m["notify_daily_time"], "00:00"),
 		"telegram": map[string]any{
-			"enabled": settingBool(m["notify_tg_enabled"], false), "token": masked(m["notify_tg_token"]),
+			"enabled": settingBool(m["notify_tg_enabled"], false), "control": settingBool(m["notify_tg_control"], true), "token": masked(m["notify_tg_token"]),
 			"chat_id": m["notify_tg_chat_id"], "proxy_type": normalizeTelegramProxyType(m["notify_tg_proxy_type"]),
 			"proxy_url": m["notify_tg_proxy_url"], "proxy_ip": m["notify_tg_proxy_ip"], "proxy_port": m["notify_tg_proxy_port"],
 			"proxy_user": m["notify_tg_proxy_user"], "proxy_pass": masked(m["notify_tg_proxy_pass"]),

@@ -28,9 +28,10 @@ function loadVueRuntime() {
 }
 
 test('v4 pure helpers: RAM modules, DNS types, orphan risk gating, SWAS metrics, v4 policy & batch import validation', () => {
-  // 1. All 9 RAM policy modules present in exact backend order
-  const modIds = V4.RAM_POLICY_MODULES.map((m) => m.id);
-  assert.deepEqual(modIds, ['readonly', 'control', 'billing', 'eip', 'create_ops', 'sg', 'swas', 'alidns', 'ram_audit']);
+  // The server supplies the catalog and presets for each generated document.
+  assert.ok(!v4Js.includes('const RAM_POLICY_MODULES = ['));
+  assert.ok(!appJs.includes('bssopenapi:'));
+  assert.match(appJs, /postJSON\('generate_ram_policy', \{ modules: \['budget'\]/);
 
   // 2. DNS record types include A, AAAA, BOTH; SWAS firewall protocols exclude unsupported ALL
   assert.deepEqual(V4.DNS_RECORD_TYPES.map((d) => d.value), ['A', 'AAAA', 'BOTH']);
@@ -151,9 +152,6 @@ test('v4 setup() orchestration: CDT, SWAS, SSH one-time key wipe, RAM audit, Sto
       if (action === 'list_key_pairs') {
         return { success: true, keyPairs: [{ name: 'prod-key', fingerprint: 'aa:bb:cc:dd' }] };
       }
-      if (action === 'generate_ram_policy') {
-        return { success: true, policyJson: '{"Version":"1","Statement":[]}', modules: (params.modules || '').split(',') };
-      }
       if (action === 'list_stock_watches') {
         return { success: true, items: [{ id: 5, groupKey: 'LTAIsecret0|cn-hongkong', regionId: 'cn-hongkong', instanceType: 'ecs.e-c1m1.large', spotStrategy: 'SpotAsPriceGo', maxHourlyPrice: 0.005, currency: 'USD', alertOnStock: true, enabled: true, cooldownMinutes: 60 }] };
       }
@@ -161,6 +159,10 @@ test('v4 setup() orchestration: CDT, SWAS, SSH one-time key wipe, RAM audit, Sto
     },
     async postJSON(action, payload = {}) {
       calls.push({ method: 'POST', action, payload });
+      if (action === 'generate_ram_policy') {
+        return { success: true, policyJson: '{"Version":"1","Statement":[]}', modules: payload.modules,
+          catalog: [{id:'readonly'},{id:'ram_audit'}], presets:{ readonly:['readonly'], B:['readonly','control','billing'] } };
+      }
       if (action === 'sync_swas_instances') {
         return { success: true, items: [{ id: 10, instanceId: 'swas-1', instanceName: 'hk-light', regionId: 'cn-hongkong', status: 'Running', trafficUsedGb: 120, trafficTotalGb: 1000, thresholdPercent: 95, autoStopEnabled: false }], warnings: [] };
       }
@@ -260,8 +262,19 @@ test('v4 setup() orchestration: CDT, SWAS, SSH one-time key wipe, RAM audit, Sto
     v4.swasGuardDraft[sw.id].autoStopEnabled = true;
     await v4.saveSWASGuard(sw);
     const guardCall = calls.find((c) => c.action === 'save_swas_guard');
-    assert.deepEqual(guardCall.payload, { id: 10, thresholdPercent: 88, autoStopEnabled: true });
+    assert.deepEqual(guardCall.payload, { id: 10, thresholdPercent: 88, autoStopEnabled: true, expectedThreshold:95, expectedEnabled:false });
 
+    v4.swasGuardDraft[10].thresholdPercent = 72;
+    await Promise.all([v4.syncSWASInstancesNow(),v4.loadSWASInstances()]);
+    assert.equal(v4.swasState.syncing, false);
+    assert.equal(v4.swasState.loading, false);
+    assert.equal(v4.swasGuardDraft[10].thresholdPercent, 72);
+    assert.equal(v4.swasGuardDraft[10].conflict, true);
+    v4.resetSwasDraft(v4.swasState.items[0]);
+    assert.equal(v4.swasGuardDraft[10].conflict, false);
+    await Promise.all([v4.loadSWASInstances(),v4.syncSWASInstancesNow()]);
+    assert.equal(v4.swasState.syncing, false);
+    assert.equal(v4.swasState.loading, false);
     // SWAS firewall ICMP sends -1/-1 port
     await v4.openSWASFirewallModal(sw);
     v4.swasFwModal.form.protocol = 'ICMP';
@@ -313,6 +326,19 @@ test('v4 setup() orchestration: CDT, SWAS, SSH one-time key wipe, RAM audit, Sto
     assert.equal(v4.ramPolicyModal.open, true);
     assert.ok(v4.ramPolicyModal.modules.includes('ram_audit'));
     assert.ok(v4.ramPolicyModal.policyJson.includes('"Version":"1"'));
+    assert.equal(v4.RAM_POLICY_MODULES.value.length, 2);
+    await v4.selectRAMPolicyPreset('B');
+    assert.equal(v4.ramPolicyModal.modules.join(','), 'readonly,control,billing');
+    const pending = v4.toggleRAMPolicyModule('control');
+    assert.equal(v4.ramPolicyModal.policyJson, '');
+    v4.ramPolicyModal.regions = 'cn-hangzhou';
+    await pending;
+    assert.equal(v4.ramPolicyModal.policyJson, '', 'stale result left after changing region');
+    await v4.generateRAMPolicyNow();
+    assert.ok(v4.ramPolicyModal.policyJson);
+    v4.ramPolicyModal.accountUid = 'bad';
+    assert.equal(v4.ramPolicyModal.policyJson, '');
+    assert.equal(v4.ramPolicyModal.loading, false);
 
     // 5. Stock Watch Radar currency derivation + live check
     v4.openStockWatchModal();
@@ -391,7 +417,7 @@ test('template.html, app.js, v4-features.js & CSS: Vue compilation, backend acti
   assert.ok(tpl.includes('v-model="dnsForm.recordType"') && tpl.includes("rec.recordType || 'A'"));
   assert.ok(tpl.includes('rec.lastIpv6') && tpl.includes('label="解析 IPv6 已打码"'));
   // (2) CDT Diagnostics card
-  assert.ok(tpl.includes('刷新 CDT 诊断') && tpl.includes('已开通 CDT') && tpl.includes('未开通 CDT（按普通按量高价计费！）') && tpl.includes('一键开通 CDT'));
+  assert.ok(tpl.includes('刷新 CDT 诊断') && tpl.includes('已开通 CDT') && tpl.includes('未开通 CDT · 请核对计费') && tpl.includes('!item.known') && tpl.includes('item.pending') && tpl.includes('一键开通 CDT'));
   // (3) SWAS sub-view inside Instances tab (topbar untouched) & no unsupported ALL protocol
   assert.ok(tpl.includes('ECS 云服务器') && tpl.includes('轻量应用服务器 (SWAS'));
   assert.ok(tpl.includes('class="swas-toolbar"') && !tpl.includes("swasFwModal.form.protocol==='ALL'"));
@@ -405,7 +431,7 @@ test('template.html, app.js, v4-features.js & CSS: Vue compilation, backend acti
   // (5) Stock Watch Radar sub-view in Automation tab
   assert.ok(tpl.includes("rotationSubView==='radar'") && tpl.includes('库存/低价雷达') && tpl.includes('checkStockWatchNow(sw)'));
   // (6) RAM Policy Generator & AK Audit
-  assert.ok(tpl.includes('RAM 权限生成器') && tpl.includes('AK 体检') && tpl.includes('&gt;180 天建议轮换'));
+  assert.ok(tpl.includes('RAM 权限生成器') && tpl.includes('AK 体检') && tpl.includes('≥180 天建议轮换'));
   // (7) Daily Cost Spike Auto-Protection
   assert.ok(tpl.includes('v-model="preferences.cost_guard_action"') && tpl.includes('throttle_5m') && tpl.includes('stop_charging'));
   assert.ok(tpl.includes('v-model="preferences.cost_guard_daily_usd"') && tpl.includes('formatCnyApprox(preferences.cost_guard_daily_usd, \'USD\')'));

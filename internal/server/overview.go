@@ -10,6 +10,12 @@ import (
 )
 
 type quotaPool struct {
+	CMSAt               int64    `json:"cmsAt"`
+	CDTAt               int64    `json:"cdtAt"`
+	ProbeAt             int64    `json:"probeAt"`
+	CMSCount            int      `json:"cmsCount"`
+	ProbeCount          int      `json:"probeCount"`
+	MemberUsage         float64  `json:"memberUsage"`
 	GroupKey            string   `json:"groupKey"`
 	Members             []string `json:"members"`
 	Name                string   `json:"name"`
@@ -96,7 +102,8 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		}
 		p.Members = append(p.Members, g.GroupKey)
 		byGroup[g.GroupKey] = p
-		if c, ok := s.Store.GetSharedBillingCache(g.PoolID(), "cdt_traffic", month, cdtTTL); ok {
+		if c, updated, ok := s.Store.GetSharedBillingCacheWithMeta(g.PoolID(), "cdt_traffic", month, cdtTTL); ok {
+			p.CDTAt = updated
 			p.Confirmed = true
 			p.CDT = max(p.CDT, numberFloat(c["traffic"]))
 			p.Available = true
@@ -150,6 +157,8 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 				p.Available = true
 			} else if a.TrafficAPIStatus == "ok" || (a.TrafficAPIStatus == "" && a.TrafficUsed > 0) {
 				instCMS = a.TrafficUsed
+				p.CMSCount++
+				p.CMSAt = max(p.CMSAt, o.CMSAt)
 				p.CMS += instCMS
 				p.Available = true
 			}
@@ -165,6 +174,8 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 			apiAvail := (a.TrafficBillingMonth == acctCycle || a.TrafficBillingMonth == "") && (a.TrafficAPIStatus == "ok" || a.TrafficAPIStatus == "fallback_cdt")
 			if worker.ProbeGuardValid(pr.EffectiveGB, max(p.CMS, p.CDT, a.TrafficUsed), p.Max, apiAvail) {
 				instProbe = pr.EffectiveGB
+				p.ProbeCount++
+				p.ProbeAt = max(p.ProbeAt, pr.LastReportAt)
 				p.Probe += instProbe
 				p.Available = true
 			}
@@ -191,6 +202,7 @@ func (s *Server) pools(groups []app.AccountGroup, accounts []app.Account, probes
 		} else {
 			p.MaxBandwidthMbps = poolSumBW[p]
 		}
+		p.MemberUsage = memberEffective[p]
 		p.Used = max(memberEffective[p], p.CDT)
 		p.Remaining = max(0, p.Max-p.Used)
 		p.Percent = mapPercent(p.Used, p.Max)
@@ -413,8 +425,12 @@ func (s *Server) simulate(w http.ResponseWriter, data map[string]any) {
 					action = "云端缺失，跳过"
 				case policy == "notify_only":
 					action = "仅告警"
-				case a.SoftBreakerState != "":
-					action = "已断网保护"
+				case a.SoftBreakerState == "sg_pending":
+					action = "安全组出站拦截待复核"
+				case a.SoftBreakerState == "sg_blocked":
+					action = "已记录安全组出站拦截，请核对规则"
+				case a.SoftBreakerState == "eip_unbound":
+					action = "EIP 已解绑"
 				case policy == "unbind_eip_and_notify" && a.PublicIPMode == "eip" && a.EIPAllocationID != "":
 					action = "解绑 EIP 并通知"
 				case policy == "block_sg_and_notify":

@@ -37,7 +37,15 @@ const root=process.cwd();
   if(u.pathname==='/')return route.fulfill({path:root+'/template.html',contentType:'text/html'});
   if(u.pathname.startsWith('/static/'))return route.fulfill({path:root+u.pathname});
   const act=u.searchParams.get('action');
-  if(route.request().method()!=='GET')writes.push(act);
+  if(route.request().method()!=='GET'){
+   writes.push(act);
+   if(act==='get_instance_metrics') {
+    const payload=route.request().postDataJSON();
+    assert.deepEqual(Object.keys(payload).sort(),['accountId','forceCms']);
+    assert.equal(payload.forceCms,false);
+    assert(data.some(acc=>acc.id===payload.accountId));
+   }
+  }
   return route.fulfill({json:replies[act]||{data:[]}})
  });
  const snap=async label=>{
@@ -126,7 +134,15 @@ const root=process.cwd();
   await acctFilterSel.selectOption('');
   await button('详情');await page.locator('.drawer-panel').waitFor();await checkMask('drawer');
   if(w===390||w===1366)await snap('detail-'+w);
-  await page.keyboard.press('Escape');
+  if(w===390){
+    const handle=await page.locator('.sheet-handle').boundingBox();
+    assert(handle);
+    const x=handle.x+handle.width/2,y=handle.y+handle.height/2;
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+12,{steps:4});await page.mouse.up();
+    assert(await page.locator('.drawer-panel').isVisible());
+    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+355,{steps:8});await page.mouse.up();
+    await page.locator('.drawer-panel').waitFor({state:'hidden'});
+  }else await page.keyboard.press('Escape');
   await nav(3);await checkMask('rotation');
   if(w===1366)await snap('rotation');
   await nav(4);await checkMask('logs');
@@ -135,9 +151,28 @@ const root=process.cwd();
   await nav(5);await checkMask('settings');
   for(const name of ['采集与费用','域名解析','消息通知','API 密钥','安全与会话','外观与备份','流量保护']){
     await button(name);await checkMask(name);
-    if(w===1366&&name==='消息通知')await snap('messages');
+    if(w===1366&&name==='消息通知'){
+      assert(await page.getByLabel('接收 Telegram 控机指令').isChecked());
+      await snap('messages');
+    }
   }
   await nav(0);await checkMask('dashboard');await masked();
+  await page.locator('.signal-lead').click();await checkMask('sources');
+  assert.equal(await page.locator('#source-detail').getAttribute('aria-hidden'),'false');
+  await page.locator('.wall-button').click();
+  const wall=page.locator('.watch-wall');
+  await wall.locator('.wall-chart canvas').first().waitFor();
+  await checkMask('watch wall');
+  assert.doesNotMatch(await wall.innerHTML(),/香港一号|新加坡节点|cn-hongkong|i-secret|private-alias|LTAI/);
+  const scope=wall.getByLabel('大屏流量池');
+  await scope.selectOption('0');
+  await wall.locator('.range-track button').nth(1).click();
+  await wall.locator('.range-track button').nth(2).click();
+  await scope.selectOption('-1');
+  await wall.locator('.range-track button').first().click();
+  await checkMask('watch range');
+  await page.keyboard.press('Escape');await wall.waitFor({state:'hidden'});
+  await page.locator('.signal-lead').click();
   const clipped=await page.evaluate(()=>{
     const box=document.querySelector('.snapshot').getBoundingClientRect();
     return [...document.querySelectorAll('.snapshot strong')].some(el=>{
@@ -151,7 +186,7 @@ const root=process.cwd();
    await button('切换主题');await nav(2);await checkMask('light');await snap('lightbook');await nav(0);await snap('lightdash')}
   await button('取消打码');
  }
- assert.deepEqual(errors,[]);assert(writes.every(x=>x==='get_bill_details'));
+ assert.deepEqual(errors,[]);assert(writes.every(x=>x==='get_bill_details'||x==='get_instance_metrics'),JSON.stringify([...new Set(writes)]));
  console.log('PASS privacy navigation, sensitive fields, dialogs, cancellation, refresh and layout');
  }finally{await browser.close()}
 })().catch(err=>{console.error(err);process.exitCode=1});

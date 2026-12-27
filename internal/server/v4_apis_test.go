@@ -372,13 +372,14 @@ func TestV4StatusExposureDualStackDNSAndCostGuardInsights(t *testing.T) {
 
 func TestV4CDTDiagnosticsCacheRefreshAndOpenService(t *testing.T) {
 	var statusCalls, openCalls atomic.Int32
+	var inactive atomic.Bool
 	srv, cookie, cleanup := newV4TestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		p := parseMockRPC(r)
 		w.Header().Set("Content-Type", "application/json")
 		switch p["Action"] {
 		case "GetCdtServiceStatus":
 			statusCalls.Add(1)
-			_ = json.NewEncoder(w).Encode(map[string]any{"Enabled": true})
+			_ = json.NewEncoder(w).Encode(map[string]any{"Enabled": !inactive.Load() || openCalls.Load() > 0})
 		case "GetCdtCbServiceStatus":
 			_ = json.NewEncoder(w).Encode(map[string]any{"Enabled": false})
 		case "ListCdtInternetTraffic":
@@ -406,12 +407,13 @@ func TestV4CDTDiagnosticsCacheRefreshAndOpenService(t *testing.T) {
 
 	// 1. Seed cache -> non-refresh read returns cache WITHOUT cloud call.
 	ownerKey := srv.ownerKeyForGroup(g)
+	fresh := time.Now().Unix()
 	if err := srv.Store.SaveCDTStatusCache(app.CDTStatusCache{
 		OwnerKey:           ownerKey,
 		Enabled:            true,
 		CrossBorderEnabled: true,
 		RegionsJSON:        `[{"regionId":"ap-southeast-1","trafficGb":3.5,"overseas":true}]`,
-		CheckedAt:          1700001111,
+		CheckedAt:          fresh, StatusKnown: true, RegionsAt: fresh,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +422,7 @@ func TestV4CDTDiagnosticsCacheRefreshAndOpenService(t *testing.T) {
 		t.Fatalf("expected cached CDT response without RPC, code=%d calls=%d out=%+v", code, statusCalls.Load(), out)
 	}
 	items := out["items"].([]any)
-	if len(items) != 1 || items[0].(map[string]any)["checkedAt"] != float64(1700001111) {
+	if len(items) != 1 || items[0].(map[string]any)["checkedAt"] != float64(fresh) {
 		t.Fatalf("unexpected cached item: %+v", items)
 	}
 
@@ -445,8 +447,12 @@ func TestV4CDTDiagnosticsCacheRefreshAndOpenService(t *testing.T) {
 		t.Fatalf("expected 409 under dry_run, got %d calls=%d", code, openCalls.Load())
 	}
 	_ = srv.Store.SetSetting("dry_run", "0")
+	if status, _, _ := doV4POST(t, srv, cookie, "open_cdt_service", map[string]any{"groupKey": g.GroupKey}); status != 409 || openCalls.Load() != 0 {
+		t.Fatal("repeated activation despite already enabled service")
+	}
+	inactive.Store(true)
 	code, openOut, _ := doV4POST(t, srv, cookie, "open_cdt_service", map[string]any{"groupKey": g.GroupKey})
-	if code != http.StatusOK || openOut["orderId"] != "987654321" || openCalls.Load() != 1 {
+	if code != http.StatusOK || openOut["pending"] != false || openOut["orderId"] != "987654321" || openCalls.Load() != 1 {
 		t.Fatalf("open_cdt_service failed: code=%d out=%+v calls=%d", code, openOut, openCalls.Load())
 	}
 }
@@ -638,7 +644,13 @@ func TestV4ECSSpecDiskKeyPairsAndCustomImages(t *testing.T) {
 	if c, _, _ := doV4POST(t, srv, cookie, "modify_instance_spec", map[string]any{"accountId": acc.ID}); c != http.StatusBadRequest {
 		t.Fatalf("modify_instance_spec empty = %d, want 400", c)
 	}
-	code, _, _ := doV4POST(t, srv, cookie, "modify_instance_spec", map[string]any{"accountId": acc.ID, "instanceType": "ecs.c7.large", "bandwidthOut": 50})
+	if code, _, _ := doV4POST(t, srv, cookie, "modify_instance_spec", map[string]any{"accountId": acc.ID, "instanceType": "ecs.c7.large", "bandwidthOut": 50}); code != 400 {
+		t.Fatalf("combined spec accepted %d", code)
+	}
+	if code, _, _ := doV4POST(t, srv, cookie, "modify_instance_spec", map[string]any{"accountId": acc.ID, "instanceType": "ecs.c7.large"}); code != 409 {
+		t.Fatalf("running instance spec change accepted %d", code)
+	}
+	code, _, _ := doV4POST(t, srv, cookie, "modify_instance_spec", map[string]any{"accountId": acc.ID, "bandwidthOut": 50})
 	if code != http.StatusOK || lastAction != "ModifyInstanceSpec" {
 		t.Fatalf("modify_instance_spec failed: %d last=%s", code, lastAction)
 	}
@@ -732,7 +744,7 @@ func TestV4AccountResetDayAndBandwidthSchedulePolicy(t *testing.T) {
 		"bwScheduleLowStart":   "23:30",
 		"bwScheduleLowEnd":     "07:00",
 		"bwScheduleLowMbps":    15,
-		"bwScheduleNormalMbps": 200,
+		"bwScheduleNormalMbps": 100,
 	})
 	if code != http.StatusOK || out["success"] != true {
 		t.Fatalf("save_account_v4_policy failed: %d %+v", code, out)
@@ -741,7 +753,7 @@ func TestV4AccountResetDayAndBandwidthSchedulePolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reloaded.TrafficResetDay != 22 || !reloaded.BwScheduleEnabled || reloaded.BwScheduleLowStart != "23:30" || reloaded.BwScheduleLowEnd != "07:00" || reloaded.BwScheduleLowMbps != 15 || reloaded.BwScheduleNormalMbps != 200 {
+	if reloaded.TrafficResetDay != 22 || !reloaded.BwScheduleEnabled || reloaded.BwScheduleLowStart != "23:30" || reloaded.BwScheduleLowEnd != "07:00" || reloaded.BwScheduleLowMbps != 15 || reloaded.BwScheduleNormalMbps != 100 {
 		t.Fatalf("persisted policy mismatch: %+v", reloaded)
 	}
 }
@@ -755,7 +767,15 @@ func TestV4StockWatchesCRUDAndLiveCheck(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"AvailableZones": map[string]any{
 					"AvailableZone": []any{
-						map[string]any{"ZoneId": "cn-hongkong-b", "Status": "Available", "StatusCategory": "WithStock"},
+						map[string]any{
+							"ZoneId": "cn-hongkong-b", "Status": "Available", "StatusCategory": "WithStock",
+							"AvailableResources": map[string]any{"AvailableResource": []any{map[string]any{
+								"Type": "InstanceType",
+								"SupportedResources": map[string]any{"SupportedResource": []any{map[string]any{
+									"Value": "ecs.t6-c1m1.large", "Status": "Available", "StatusCategory": "WithStock",
+								}}},
+							}}},
+						},
 						map[string]any{"ZoneId": "cn-hongkong-c", "Status": "Available", "StatusCategory": "WithoutStock"},
 					},
 				},
@@ -765,7 +785,7 @@ func TestV4StockWatchesCRUDAndLiveCheck(t *testing.T) {
 				"Currency": "USD",
 				"SpotPrices": map[string]any{
 					"SpotPriceType": []any{
-						map[string]any{"ZoneId": "cn-hongkong-b", "InstanceType": "ecs.t6-c1m1.large", "SpotPrice": 0.014, "OriginPrice": 0.08, "Timestamp": "2026-12-20T03:00:00Z"},
+						map[string]any{"ZoneId": "cn-hongkong-b", "InstanceType": "ecs.t6-c1m1.large", "SpotPrice": 0.014, "OriginPrice": 0.08, "Timestamp": time.Now().UTC().Format(time.RFC3339)},
 					},
 				},
 			})

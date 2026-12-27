@@ -8,21 +8,21 @@
   // Keep saved preference IDs stable across artwork revisions.
   const theme = (id, name, short, tag, desc, swatches) => ({
     id, name, short, tag, desc, swatches,
-    logo: `static/img/themes/${id}/logo.webp`, hero: `static/img/themes/${id}/hero.webp`
+    logo: `static/img/themes/${id}/logo.webp`, hero: `static/img/themes/${id}/hero.webp`, preview: `static/img/themes/${id}/hero-preview.webp`
   });
   const THEMES = [
-    { id: 'classic', name: '经典暖系', short: '经典', tag: 'Cozy Warm',     desc: '暖杏手账质感、插画导航与晶砂徽章', logo: 'static/img/umaru-avatar.webp', hero: 'static/img/umaru-day.webp', swatches: ['#FFF8F1', '#FFB36B', '#AC461E', '#157055'] },
-    theme('minimal', '日照构成', '极简', 'Solstice', '朱砂圆球、蓝窗与移动日影', ['#f2e1ce', '#b2341e', '#8fbaff', '#78dbc0']),
-    theme('tech', '轨道通信', '科技', 'Uplink', '低轨卫星与扩散的通信波', ['#02152c', '#68d8ff', '#ffaa63', '#73e9bc']),
-    theme('flat', '晴空邮局', '扁平', 'Air Mail', '小飞机、柠檬黄与掠过的白云', ['#8fd2f7', '#143e88', '#ff9972', '#76dbbf']),
-    theme('apple', '云端玻璃', '苹果', 'Cloud Glass', '冰蓝玻璃云与流动折光', ['#d3e0f5', '#1656c2', '#c5a6ff', '#67dfb1']),
-    theme('aurora', '极光山居', '极光', 'Polar Lake', '雪峰、湖光与掠过天际的流星', ['#0f0b31', '#7ef9d0', '#fba7af', '#72f1cb']),
-    theme('cyber', '夜驰霓城', '赛博', 'After Hours', '像素暮色、尾灯与街机速度线', ['#200b34', '#ff6183', '#b79aff', '#56e5ea']),
-    theme('inkgold', '金池锦鲤', '黑金', 'Koi Atelier', '墨色漆面、双锦鲤与金色涟漪', ['#0d0b0a', '#ecc06e', '#f2a29d', '#8cd2b2']),
-    theme('botanical', '竹影白鹤', '林境', 'Bamboo Grove', '青竹、朱日与风中的竹叶', ['#eef2e4', '#236445', '#f2a584', '#80d8e0']),
-    theme('oceanic', '鲸落深蓝', '深海', 'Blue Passage', '深水光束、鲸群与上浮气泡', ['#022545', '#57e7d8', '#ff98a4', '#8bbdff']),
-    theme('sakura', '春日富士', '和风', 'Hanami', '靛蓝山影、绯色鸟居与落樱', ['#fdebea', '#a92d51', '#9dc5ff', '#83dbb4']),
-    theme('shadcn', 'Shadcn UI', 'Shadcn', 'Zinc & Jade', '锌灰机架、翡翠方晶与状态灯', ['#e5e5e7', '#047650', '#5ad3a3', '#a3baff'])
+    { id: 'classic', name: '经典暖系', short: '经典', tag: 'Cozy Warm',     desc: '晨光里的热可可与月夜游戏时光', logo: 'static/img/umaru-avatar.webp', hero: 'static/img/umaru-day.webp', preview: 'static/img/umaru-day-preview.webp', swatches: ['#FFF8F1', '#FFB36B', '#AC461E', '#157055'] },
+    theme('minimal', '日照构成', '极简', 'Solstice', '朱砂球、蓝拱门与几何日影', ['#f2e1ce', '#b2341e', '#8fbaff', '#78dbc0']),
+    theme('tech', '轨道通信', '科技', 'Uplink', '卫星掠过地球，海岸亮起信标', ['#02152c', '#68d8ff', '#ffaa63', '#73e9bc']),
+    theme('flat', '晴空邮局', '扁平', 'Air Mail', '柠黄邮机穿过夏日积云', ['#8fd2f7', '#143e88', '#ff9972', '#76dbbf']),
+    theme('apple', '云端玻璃', '苹果', 'Cloud Glass', '磨砂水晶云与虹彩折光', ['#d3e0f5', '#1656c2', '#c5a6ff', '#67dfb1']),
+    theme('aurora', '极光山居', '极光', 'Polar Lake', '极光下的暖灯木屋与雪山倒影', ['#0f0b31', '#7ef9d0', '#fba7af', '#72f1cb']),
+    theme('cyber', '夜驰霓城', '赛博', 'After Hours', '霓虹都市、雨夜与跑车尾灯', ['#200b34', '#ff6183', '#b79aff', '#56e5ea']),
+    theme('inkgold', '金池锦鲤', '黑金', 'Koi Atelier', '黑漆金箔、双锦鲤与金色涟漪', ['#0d0b0a', '#ecc06e', '#f2a29d', '#8cd2b2']),
+    theme('botanical', '竹影白鹤', '林境', 'Bamboo Grove', '工笔白鹤、竹影与朱日', ['#eef2e4', '#236445', '#f2a584', '#80d8e0']),
+    theme('oceanic', '鲸落深蓝', '深海', 'Blue Passage', '深海里并肩洄游的座头鲸', ['#022545', '#57e7d8', '#ff98a4', '#8bbdff']),
+    theme('sakura', '春日富士', '和风', 'Hanami', '木版画中的富士、鸟居与落樱', ['#fdebea', '#a92d51', '#9dc5ff', '#83dbb4']),
+    theme('shadcn', 'Shadcn UI', 'Shadcn', 'Zinc & Jade', '石墨机架、翡翠晶体与电路', ['#e5e5e7', '#047650', '#5ad3a3', '#a3baff'])
   ];
 
   const VALID_IDS = new Set(THEMES.map((t) => t.id));
@@ -181,7 +181,6 @@
   const Scene = {
     props: { theme: String },
     render() {
-      if (this.theme === 'classic') return null;
       const h = root.Vue.h;
       return h('span', { class: 'theme-scene', 'aria-hidden': 'true', key: this.theme },
         [h('i'), h('i'), h('i')]);

@@ -29,6 +29,9 @@ type SWASInstance struct {
 	ThresholdPercent   float64 `json:"thresholdPercent"`
 	AutoStopEnabled    bool    `json:"autoStopEnabled"`
 	AutoStoppedAt      int64   `json:"autoStoppedAt,omitempty"`
+	SampleAt           int64   `json:"sampleAt"`
+	SampleCycle        string  `json:"sampleCycle"`
+	SampleValid        bool    `json:"sampleValid"`
 	LastSyncAt         int64   `json:"lastSyncAt"`
 }
 
@@ -55,6 +58,11 @@ type StockWatchRule struct {
 
 // CDTStatusCache caches Alibaba Cloud CDT activation status per owner identity.
 type CDTStatusCache struct {
+	StatusKnown        bool   `json:"statusKnown"`
+	RegionsAt          int64  `json:"regionsAt"`
+	AttemptAt          int64  `json:"attemptAt"`
+	DiagnosticError    string `json:"error,omitempty"`
+	Pending            bool   `json:"pending"`
 	OwnerKey           string `json:"ownerKey"`
 	Enabled            bool   `json:"enabled"`
 	CrossBorderEnabled bool   `json:"crossBorderEnabled"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +47,12 @@ func (w *Worker) refreshFXIfDue(ctx context.Context, now time.Time) {
 	}
 }
 
+type billingWindow struct {
+	Day, Policy, Key string
+	Next             int64
+	OK               bool
+}
+
 func (w *Worker) refreshCosts(ctx context.Context, now time.Time) {
 	now = app.BillingNow(now)
 	w.refreshFXIfDue(ctx, now)
@@ -69,49 +76,75 @@ func (w *Worker) refreshCosts(ctx context.Context, now time.Time) {
 			continue
 		}
 		seenOwners[owner] = true
-		syncKey := "bill_sync_ok_" + owner
-		lastOK, _ := strconv.ParseInt(w.Store.GetSetting(syncKey, "0"), 10, 64)
-		if lastOK > 0 && now.Unix()-lastOK < 21600 {
-			continue
-		}
-		failKey := "bill_sync_fail_" + owner
-		lastFail, _ := strconv.ParseInt(w.Store.GetSetting(failKey, "0"), 10, 64)
-		if lastFail > 0 && now.Unix()-lastFail < 1800 {
-			continue
-		}
 		api, ok := w.clientForAccount(a).(interface {
 			CostItems(context.Context, string, string) ([]cloud.BillingDetail, error)
 		})
 		if !ok {
 			continue
 		}
-		allOK := true
+		// Four rotating slots bound state even on long-lived installations.
+		// A failed backfill must not suppress today's guard or invalidate the
+		// other successful dates. Do not silently try another credential.
+		allOK, attempted := true, false
 		for d := 0; d <= 3; d++ {
-			day := now.AddDate(0, 0, -d).Format("2006-01-02")
+			if ctx.Err() != nil {
+				return
+			}
+			date := now.AddDate(0, 0, -d)
+			day := date.Format("2006-01-02")
+			// Use the billing calendar day, including before 08:00 Beijing.
+			dayNumber := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC).Unix() / 86400
+			slot := "bill_window_" + store.Fingerprint(owner) + "_" + strconv.FormatInt(dayNumber%4, 10)
+			var state billingWindow
+			_ = json.Unmarshal([]byte(w.Store.GetSetting(slot, "")), &state)
+			policy := "history"
+			if d == 0 {
+				policy = fmt.Sprintf("%s/%t/%s/%s/%s", w.costGuardAction(), w.DryRun(), w.Store.GetSetting("cost_guard_daily_usd", ""), w.Store.GetSetting("cost_guard_daily_cny", ""), w.Store.GetSetting("bill_spike_pct", ""))
+			}
+			if state.Day == day && state.Policy == policy && state.Key == store.Fingerprint(a.AccessKeyID) && state.Next > now.Unix() {
+				if !state.OK {
+					allOK = false
+				}
+				continue
+			}
+			attempted = true
+			retryKey := "bill_action_retry_" + owner
+			if d == 0 {
+				_ = w.Store.SetSetting(retryKey, "")
+			}
 			inner, cancel := context.WithTimeout(ctx, 12*time.Second)
 			rows, err := api.CostItems(inner, a.SiteType, day)
 			cancel()
-			if err != nil {
-				allOK = false
-				if w.Store.AlertOnce(failKey, 1800, now) {
-					w.Store.AddLog("warning", "每日费用未更新，请检查实例账单读取权限")
-				}
-				break
+			if err == nil && len(rows) > 0 {
+				err = w.SaveCostDay(ctx, day, owner, rows)
 			}
-			if len(rows) > 0 {
-				if err := w.SaveCostDay(ctx, day, owner, rows); err != nil {
-					w.Store.AddLog("warning", "日账单保存失败")
+			retryAction := d == 0 && w.Store.GetSetting(retryKey, "") == day
+			ok := err == nil && !retryAction
+			next := now.Add(6 * time.Hour)
+			if !ok || (d == 0 && len(rows) == 0 && w.costGuardAction() != "notify_only") {
+				next = now.Add(30 * time.Minute)
+			}
+			if !ok {
+				allOK = false
+				if err != nil && w.Store.AlertOnce("warn_cost_"+store.Fingerprint(owner+day), 1800, now) {
+					w.Store.AddLog("warning", fmt.Sprintf("日账单 %s 未更新 [%s]，30 分钟后重试：%s", day, store.Fingerprint(a.AccessKeyID)[:8], app.RedactLogMessage(err.Error())))
 				}
+			}
+			state = billingWindow{Day: day, Policy: policy, Key: store.Fingerprint(a.AccessKeyID), Next: next.Unix(), OK: ok}
+			raw, _ := json.Marshal(state)
+			if err := w.Store.SetSetting(slot, string(raw)); err != nil {
+				allOK = false
+				w.Store.AddLog("warning", "费用同步进度保存失败")
 			}
 		}
-		// Only record the 6h cooldown AFTER CostItems actually succeeds so transient
-		// errors retry after the 30-minute backoff instead of stalling for 6 hours.
-		if allOK {
-			_ = w.Store.SetSetting(syncKey, strconv.FormatInt(now.Unix(), 10))
-			_ = w.Store.SetSetting(failKey, "0")
+		if allOK && attempted {
+			if err := w.Store.SetSettings(map[string]string{"bill_sync_ok_" + owner: strconv.FormatInt(now.Unix(), 10), "bill_sync_fail_" + owner: "0"}); err != nil {
+				w.Store.AddLog("warning", "费用同步成功时间保存失败")
+			}
 		}
 	}
 }
+
 func (w *Worker) fetchRate(ctx context.Context, now time.Time) error {
 	if w.Store == nil {
 		return nil
@@ -152,11 +185,25 @@ func isValidISOCurrency(code string) bool {
 	return true
 }
 
+// ArchiveCostDay is for cached bill detail views. Reading a report never
+// authorizes a control action, even with a daily guard enabled.
+func (w *Worker) ArchiveCostDay(ctx context.Context, day, owner string, items []cloud.BillingDetail) error {
+	return w.saveCostDay(ctx, day, owner, items, false)
+}
 func (w *Worker) SaveCostDay(ctx context.Context, day, owner string, items []cloud.BillingDetail) error {
+	return w.saveCostDay(ctx, day, owner, items, true)
+}
+func (w *Worker) saveCostDay(ctx context.Context, day, owner string, items []cloud.BillingDetail, live bool) error {
+	if _, err := time.Parse("2006-01-02", day); err != nil {
+		return fmt.Errorf("账单日期无效")
+	}
 	sums := map[string]map[string]float64{}
 	for _, b := range items {
+		if math.IsInf(b.Amount, 0) || math.IsNaN(b.Amount) {
+			return fmt.Errorf("金额无效")
+		}
 		if b.Date != "" && b.Date != day {
-			continue
+			return fmt.Errorf("账单日期与请求不符")
 		}
 		code := strings.TrimSpace(b.Currency)
 		if !isValidISOCurrency(code) {
@@ -167,18 +214,43 @@ func (w *Worker) SaveCostDay(ctx context.Context, day, owner string, items []clo
 		}
 		sums[code][b.Category()] += b.Amount
 	}
+	if len(sums) == 0 {
+		return fmt.Errorf("未获取到目标日期的有效账单")
+	}
+	tx, err := w.Store.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now()
+	totals := map[string]float64{}
 	for code, parts := range sums {
-		total := 0.0
-		for _, v := range parts {
-			total += v
+		for _, value := range parts {
+			totals[code] += value
 		}
-		raw, _ := json.Marshal(parts)
-		now := time.Now()
-		_, err := w.Store.DB.Exec("INSERT OR REPLACE INTO cost_days VALUES(?,?,?,?,?,?)", day, owner, code, total, string(raw), now.Unix())
+		raw, err := json.Marshal(parts)
 		if err != nil {
 			return err
 		}
-		w.checkCostAlerts(ctx, day, owner, code, total, parts, now)
+		statement := "INSERT OR IGNORE INTO cost_days VALUES(?,?,?,?,?,?)"
+		if live {
+			statement = "INSERT OR REPLACE INTO cost_days VALUES(?,?,?,?,?,?)"
+		}
+		if math.IsNaN(totals[code]) || math.IsInf(totals[code], 0) {
+			return fmt.Errorf("日费用合计异常")
+		}
+		if _, err = tx.ExecContext(ctx, statement, day, owner, code, totals[code], string(raw), now.Unix()); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if !live {
+		return nil
+	}
+	for code, parts := range sums {
+		w.checkCostAlerts(ctx, day, owner, code, totals[code], parts, now)
 	}
 	return nil
 }

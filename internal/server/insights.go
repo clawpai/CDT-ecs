@@ -347,7 +347,7 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	}
 	rows.Close()
 	costs := []map[string]any{}
-	rows, err = s.Store.DB.Query("SELECT day,owner,currency,cost,details FROM cost_days WHERE day>=? ORDER BY day DESC,owner", from)
+	rows, err = s.Store.DB.Query("SELECT day,owner,currency,cost,details,COALESCE(updated,0) FROM cost_days WHERE day>=? ORDER BY day DESC,owner", from)
 	if err != nil {
 		s.error(w, 500, "费用历史不可用")
 		return
@@ -355,13 +355,14 @@ func (s *Server) insights(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var day, owner, code, raw string
 		var amount float64
-		if rows.Scan(&day, &owner, &code, &amount, &raw) == nil {
+		var updatedAt int64
+		if rows.Scan(&day, &owner, &code, &amount, &raw, &updatedAt) == nil {
 			parts := map[string]float64{}
 			_ = json.Unmarshal([]byte(raw), &parts)
 			if parts == nil {
 				parts = map[string]float64{}
 			}
-			costs = append(costs, map[string]any{"day": day, "owner": owner, "currency": code, "amount": amount, "parts": parts})
+			costs = append(costs, map[string]any{"day": day, "owner": owner, "currency": code, "amount": amount, "parts": parts, "updatedAt": updatedAt})
 		}
 	}
 	rows.Close()

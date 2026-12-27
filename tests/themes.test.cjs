@@ -15,7 +15,16 @@ test('all 12 themes have local metadata-clean compressed assets and distinct pal
   const expected = ['classic', 'minimal', 'tech', 'flat', 'apple', 'aurora', 'cyber', 'inkgold', 'botanical', 'oceanic', 'sakura', 'shadcn'];
   assert.deepEqual(Themes.THEMES.map((t) => t.id), expected);
 
-  let customAssetBytes = 0;
+  let previewBytes = 0;
+  const art = new Set();
+  const assertWebp = (file, width, height, maxBytes) => {
+    const buf = fs.readFileSync(file);
+    assert.equal(buf.toString('ascii',12,16),'VP8 ',file);
+    assert.equal(buf.readUInt16LE(26) & 0x3fff, width, file);
+    assert.equal(buf.readUInt16LE(28) & 0x3fff, height, file);
+    assert.ok(buf.length < maxBytes, file);
+    return buf.length;
+  };
   for (const t of Themes.THEMES) {
     assert.equal(t.swatches.length, 4);
     const lp = path.join(root, t.logo);
@@ -34,11 +43,15 @@ test('all 12 themes have local metadata-clean compressed assets and distinct pal
         pos += 8 + sz + (sz & 1);
       }
     }
-    if (t.id !== 'classic') {
-      customAssetBytes += fs.statSync(lp).size + fs.statSync(hp).size;
-    }
+    assertWebp(hp,1983,793,700*1024);
+    art.add(require('node:crypto').createHash('sha256').update(fs.readFileSync(hp)).digest('hex'));
+    previewBytes += assertWebp(path.join(root,t.preview),720,288,75*1024);
   }
-  assert.ok(customAssetBytes < 140 * 1024, `expected compressed custom theme assets < 140KB, got ${customAssetBytes}B`);
+  assert.equal(art.size,12);
+  assertWebp(path.join(root,'static/img/umaru-room.webp'),1983,793,700*1024);
+  assertWebp(path.join(root,'static/img/umaru-room-preview.webp'),720,288,75*1024);
+  assert.ok(previewBytes < 500 * 1024, 'gallery previews should stay below 500 KiB');
+  assert.match(fs.readFileSync(path.join(root,'template.html'),'utf8'), /class="studio-hero".*loading="lazy".*t\.preview/);
   assert.equal(Themes.normalizeStyle('unknown-style'), 'classic');
   for (const id of expected) assert.equal(Themes.normalizeStyle(id), id);
 

@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -182,8 +184,15 @@ func (c *RPCClient) callOnce(ctx context.Context, action string, params map[stri
 		return nil, err
 	}
 	var result map[string]any
-	if err := json.Unmarshal(body, &result); err != nil {
+	// Decode numbers once from the original text. Order numbers and account
+	// identifiers cannot round-trip through IEEE 754 above 2^53.
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	if err := dec.Decode(&result); err != nil {
 		return nil, fmt.Errorf("%s: invalid cloud response (HTTP %d): %w", action, resp.StatusCode, err)
+	}
+	if result == nil || dec.Decode(new(any)) != io.EOF {
+		return nil, fmt.Errorf("%s: invalid cloud response", action)
 	}
 	code := stringValue(result["Code"])
 	successFlag, hasSuccess := result["Success"].(bool)
@@ -192,7 +201,13 @@ func (c *RPCClient) callOnce(ctx context.Context, action string, params map[stri
 		if errCode == "" && hasSuccess && !successFlag {
 			errCode = "UnsuccessfulResponse"
 		}
-		return result, &APIError{Code: errCode, Message: stringValue(result["Message"]), HTTPStatus: resp.StatusCode}
+		// Retain only the action. AccessDeniedDetail can include identity and resource IDs.
+		detail, _ := result["AccessDeniedDetail"].(map[string]any)
+		denied, _ := detail["AuthAction"].(string)
+		if !authActionPattern.MatchString(denied) {
+			denied = ""
+		}
+		return result, &APIError{Code: errCode, Message: stringValue(result["Message"]), HTTPStatus: resp.StatusCode, AuthAction: denied}
 	}
 	return result, nil
 }
@@ -226,7 +241,10 @@ func retryableRPCError(err error) bool {
 	return true
 }
 
+var authActionPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9-]{0,39}:[a-zA-Z][a-zA-Z0-9]{0,99}$`)
+
 type APIError struct {
+	AuthAction string
 	Code       string
 	Message    string
 	HTTPStatus int
@@ -263,7 +281,12 @@ func hasAPIErrorCode(err error, families ...string) bool {
 	return false
 }
 
-func (e *APIError) Error() string { return fmt.Sprintf("aliyun %s: %s", e.Code, e.Message) }
+func (e *APIError) Error() string {
+	if e.AuthAction != "" {
+		return fmt.Sprintf("aliyun %s (%s): %s", e.Code, e.AuthAction, e.Message)
+	}
+	return fmt.Sprintf("aliyun %s: %s", e.Code, e.Message)
+}
 
 func nonce() string {
 	var b [16]byte

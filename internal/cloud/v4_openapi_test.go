@@ -468,7 +468,7 @@ func TestV4ECSLifecycleOpsKeyPairsAndImages(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch action {
 		case "ModifyInstanceSpec":
-			if params.Get("InstanceId") != "i-spec-1" || params.Get("InstanceType") != "ecs.c7.large" || params.Get("InternetMaxBandwidthOut") != "50" {
+			if params.Get("InstanceId") != "i-spec-1" || params.Get("InstanceType") != "ecs.c7.large" || params.Get("InternetMaxBandwidthOut") != "" {
 				t.Errorf("unexpected ModifyInstanceSpec params: %v", params)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"RequestId": "r-spec"})
@@ -584,16 +584,19 @@ func TestV4ECSLifecycleOpsKeyPairsAndImages(t *testing.T) {
 	if err := svc.ModifyInstanceSpec(ctx, "ap-southeast-1", "i-spec-1", "", 0); err == nil {
 		t.Fatal("expected ModifyInstanceSpec to reject empty spec and 0 bandwidth")
 	}
-	if err := svc.ModifyInstanceSpec(ctx, "ap-southeast-1", "i-spec-1", "ecs.c7.large", 50); err != nil {
+	if err := svc.ModifyInstanceSpec(ctx, "ap-southeast-1", "i-spec-1", "ecs.c7.large", 50); err == nil {
+		t.Fatal("combined configuration accepted")
+	}
+	if err := svc.ModifyInstanceSpec(ctx, "ap-southeast-1", "i-spec-1", "ecs.c7.large", 0); err != nil {
 		t.Fatalf("ModifyInstanceSpec failed: %v", err)
 	}
 
 	// ResizeDisk
-	if _, err := svc.ResizeDisk(ctx, "ap-southeast-1", "d-1", 10, "online"); err == nil {
-		t.Fatal("expected ResizeDisk < 20 GiB to fail")
+	if _, err := svc.ResizeDisk(ctx, "ap-southeast-1", "d-1", 0, "online"); err == nil {
+		t.Fatal("expected ResizeDisk < 1 GiB to fail")
 	}
-	if _, err := svc.ResizeDisk(ctx, "ap-southeast-1", "d-1", 40000, "online"); err == nil {
-		t.Fatal("expected ResizeDisk > 32768 GiB to fail")
+	if _, err := svc.ResizeDisk(ctx, "ap-southeast-1", "d-1", 65537, "online"); err == nil {
+		t.Fatal("expected ResizeDisk > 65536 GiB to fail")
 	}
 	if _, err := svc.ResizeDisk(ctx, "ap-southeast-1", "d-1", 80, "hot"); err == nil {
 		t.Fatal("expected invalid resizeType to fail")
@@ -693,7 +696,11 @@ func TestV4RAMAccessKeysAndPolicyDocument(t *testing.T) {
 	}
 
 	// Policy document: empty defaults to readonly.
-	rawDefault, modsDefault := BuildRAMPolicyDocument(nil, "", nil)
+	def, err := BuildRAMPolicyDocument(nil, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawDefault, modsDefault := def.PolicyJSON, def.Modules
 	if len(modsDefault) != 1 || modsDefault[0] != "readonly" {
 		t.Fatalf("expected default [readonly], got %v", modsDefault)
 	}
@@ -706,10 +713,17 @@ func TestV4RAMAccessKeysAndPolicyDocument(t *testing.T) {
 	}
 
 	// Policy document: all modules + dedupe + accountUID/regions scoping.
-	allMods := []string{"readonly", "readonly", "control", "billing", "eip", "create_ops", "sg", "swas", "alidns", "ram_audit", "unknown_mod"}
-	rawScoped, modsScoped := BuildRAMPolicyDocument(allMods, "1234567890123456", []string{"cn-hongkong", "ap-southeast-1", "bad.region"})
-	if len(modsScoped) != 9 {
-		t.Fatalf("expected 9 resolved deduplicated modules, got %d: %v", len(modsScoped), modsScoped)
+	allMods := []string{"readonly"}
+	for _, m := range ramModules {
+		allMods = append(allMods, m.ID)
+	}
+	scoped, err := BuildRAMPolicyDocument(allMods, "1234567890123456", []string{"cn-hongkong", "ap-southeast-1", "cn-hongkong"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawScoped := scoped.PolicyJSON
+	if len(scoped.Modules) != len(ramModules) {
+		t.Fatalf("modules = %v", scoped.Modules)
 	}
 	if len(rawScoped) > 6144 {
 		t.Fatalf("policy JSON exceeds Alibaba Cloud 6144-byte custom policy limit: %d bytes", len(rawScoped))
@@ -725,8 +739,8 @@ func TestV4RAMAccessKeysAndPolicyDocument(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawScoped), &doc); err != nil {
 		t.Fatalf("invalid scoped RAM policy JSON: %v", err)
 	}
-	if doc.Version != "1" || len(doc.Statement) != 4 {
-		t.Fatalf("expected 4 statements (ecs, vpc, swas, global), got %d: %s", len(doc.Statement), rawScoped)
+	if doc.Version != "1" || len(doc.Statement) != 7 {
+		t.Fatalf("expected regional, cross-service, account and global statements, got %d: %s", len(doc.Statement), rawScoped)
 	}
 	seenActions := map[string]bool{}
 	for _, stmt := range doc.Statement {
@@ -742,13 +756,13 @@ func TestV4RAMAccessKeysAndPolicyDocument(t *testing.T) {
 	}
 	for _, mustContain := range []string{
 		"ecs:DescribeInstances",
-		"cms:DescribeMetricLast",
+		"cms:QueryMetricLast",
 		"cdt:GetCdtServiceStatus",
 		"cdt:GetCdtCbServiceStatus",
 		"cdt:OpenCdtService",
-		"bssapi:QueryCashCoupons",
-		"bssopenapi:QueryAccountBalance",
-		"bssopenapi:QueryCashCoupons",
+		"bss:DescribeCoupons",
+		"bss:DescribeAcccount",
+		"bss:DescribeBillList",
 		"vpc:AllocateEipAddress",
 		"ecs:ResizeDisk",
 		"ecs:CreateKeyPair",
@@ -774,8 +788,8 @@ func TestV4RAMAccessKeysAndPolicyDocument(t *testing.T) {
 	if strings.Contains(rawScoped, "acs:swas:") {
 		t.Fatalf("unexpected legacy acs:swas: ARN in policy:\n%s", rawScoped)
 	}
-	if doc.Statement[3].Resource != "*" {
-		t.Fatalf("expected global services statement Resource=\"*\", got %#v", doc.Statement[3].Resource)
+	if doc.Statement[len(doc.Statement)-1].Resource != "*" {
+		t.Fatalf("expected global services statement Resource=\"*\", got %#v", doc.Statement[len(doc.Statement)-1].Resource)
 	}
 }
 

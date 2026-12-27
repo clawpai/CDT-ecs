@@ -107,6 +107,8 @@ func (s *Service) ListSWASInstances(ctx context.Context, region string) ([]SWASI
 	trimmedRegion := strings.TrimSpace(region)
 	const pageSize = 100
 	out := make([]SWASInstance, 0)
+	seen := map[string]bool{}
+	expected := -1
 	for page := 1; page <= 20; page++ {
 		data, err := swas.Call(ctx, "ListInstances", map[string]string{
 			"RegionId":   trimmedRegion,
@@ -116,15 +118,23 @@ func (s *Service) ListSWASInstances(ctx context.Context, region string) ([]SWASI
 		if err != nil {
 			return nil, err
 		}
-		rows := mapsAt(data, "Instances")
-		if len(rows) == 0 {
-			rows = mapsAt(data, "Instances.Instance")
+		raw := data["Instances"]
+		if obj, ok := raw.(map[string]any); ok {
+			raw = obj["Instance"]
 		}
-		for _, row := range rows {
-			id := firstString(row, "InstanceId")
-			if id == "" {
-				continue
+		records, ok := raw.([]any)
+		total, parseErr := strconv.Atoi(stringValue(data["TotalCount"]))
+		if !ok || parseErr != nil || total < 0 || (expected >= 0 && expected != total) || len(records) > pageSize || len(out)+len(records) > total {
+			return nil, fmt.Errorf("轻量实例清单结构或总数异常，已保留本地记录")
+		}
+		expected = total
+		for _, raw := range records {
+			row, ok := raw.(map[string]any)
+			id := strings.TrimSpace(firstString(row, "InstanceId"))
+			if !ok || id == "" || seen[id] || (firstString(row, "RegionId") != "" && firstString(row, "RegionId") != trimmedRegion) {
+				return nil, fmt.Errorf("轻量实例清单存在缺失、重复或跨地域记录")
 			}
+			seen[id] = true
 			spec, _ := row["ResourceSpec"].(map[string]any)
 			reg := firstString(row, "RegionId")
 			if reg == "" {
@@ -160,12 +170,14 @@ func (s *Service) ListSWASInstances(ctx context.Context, region string) ([]SWASI
 				FlowGB:          floatValue(spec["Flow"]),
 			})
 		}
-		total := intValue(data["TotalCount"])
-		if len(rows) < pageSize || (total > 0 && len(out) >= total) {
-			break
+		if len(out) == expected {
+			return out, nil
+		}
+		if len(records) < pageSize {
+			return nil, fmt.Errorf("轻量实例清单不完整，收到 %d / %d", len(out), expected)
 		}
 	}
-	return out, nil
+	return nil, fmt.Errorf("轻量实例清单超过分页上限，未执行清理")
 }
 
 // ListSWASTrafficPackages queries monthly traffic package usage for up to any
@@ -195,19 +207,50 @@ func (s *Service) ListSWASTrafficPackages(ctx context.Context, region string, in
 		if err != nil {
 			return nil, err
 		}
-		rows := mapsAt(data, "InstanceTrafficPackageUsages")
-		if len(rows) == 0 {
-			rows = mapsAt(data, "InstanceTrafficPackageUsages.InstanceTrafficPackageUsage")
+		raw := data["InstanceTrafficPackageUsages"]
+		if wrapper, ok := raw.(map[string]any); ok {
+			raw = wrapper["InstanceTrafficPackageUsage"]
+		}
+		list, ok := raw.([]any)
+		if !ok {
+			return nil, fmt.Errorf("轻量流量包列表结构异常")
+		}
+		rows := anyMaps(list)
+		if len(rows) != len(list) {
+			return nil, fmt.Errorf("轻量流量包条目异常")
+		}
+		requested := map[string]bool{}
+		for _, id := range cleaned[start:end] {
+			requested[id] = true
 		}
 		for _, row := range rows {
 			id := firstString(row, "InstanceId")
-			if id == "" {
+			if !requested[id] {
+				return nil, fmt.Errorf("轻量流量包响应含未请求或重复的实例")
+			}
+			delete(requested, id)
+			if _, duplicate := out[id]; duplicate {
+				return nil, fmt.Errorf("轻量流量包响应包含重复实例")
+			}
+			usedBytes, errUsed := strconv.ParseFloat(stringValue(row["TrafficUsed"]), 64)
+			if errUsed != nil || usedBytes < 0 || !validTrafficBytes(usedBytes) {
 				continue
 			}
-			usedBytes := floatValue(row["TrafficUsed"])
-			totalBytes := floatValue(row["TrafficPackageTotal"])
-			remBytes := floatValue(row["TrafficPackageRemaining"])
+			totalBytes, errTotal := strconv.ParseFloat(stringValue(row["TrafficPackageTotal"]), 64)
+			if errTotal != nil || !validTrafficBytes(totalBytes) || totalBytes <= 0 || usedBytes > totalBytes {
+				continue
+			}
+			remBytes := totalBytes - usedBytes
+			if raw, exists := row["TrafficPackageRemaining"]; exists {
+				remain, err := strconv.ParseFloat(stringValue(raw), 64)
+				if err != nil || !validTrafficBytes(remain) || math.Abs(remBytes-remain) > 1 {
+					continue
+				}
+			}
 			overBytes := floatValue(row["TrafficOverflow"])
+			if !validTrafficBytes(overBytes) {
+				continue
+			}
 
 			usedGB := usedBytes / bytesPerGiB
 			totalGB := totalBytes / bytesPerGiB
@@ -488,3 +531,5 @@ func dedupeNonEmptyStrings(items []string) []string {
 	}
 	return out
 }
+
+func validTrafficBytes(n float64) bool { return n >= 0 && n < 9e18 && math.Trunc(n) == n }

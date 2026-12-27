@@ -61,6 +61,15 @@ func (s *Store) UpdateAccountResetDay(id int64, resetDay int) error {
 
 // UpdateAccountBwSchedule persists scheduled peak/off-peak bandwidth settings for an account.
 func (s *Store) UpdateAccountBwSchedule(id int64, enabled bool, lowStart, lowEnd string, lowMbps, normalMbps int) error {
+	return s.SaveCycleSchedule(id, 0, enabled, lowStart, lowEnd, lowMbps, normalMbps, 0)
+}
+
+// SaveCycleSchedule writes both policy fields and any confirmed restoration
+// in a single SQLite statement. Zero resetDay/bandwidth preserve old values.
+func (s *Store) SaveCycleSchedule(id int64, resetDay int, enabled bool, lowStart, lowEnd string, lowMbps, normalMbps, restored int) error {
+	if resetDay < 0 || resetDay > 28 {
+		return fmt.Errorf("重置日无效")
+	}
 	lowStart = strings.TrimSpace(lowStart)
 	lowEnd = strings.TrimSpace(lowEnd)
 	if enabled {
@@ -73,8 +82,8 @@ func (s *Store) UpdateAccountBwSchedule(id int64, enabled bool, lowStart, lowEnd
 		if lowStart == lowEnd {
 			return fmt.Errorf("分时带宽低谷开始与结束时间不能相同")
 		}
-		if lowMbps < 1 || lowMbps > 1000 || normalMbps < 1 || normalMbps > 1000 {
-			return fmt.Errorf("分时带宽值必须在 1 到 1000 Mbps 之间")
+		if lowMbps < 1 || lowMbps > 500 || normalMbps < 1 || normalMbps > 500 {
+			return fmt.Errorf("分时带宽值必须在 1 到 500 Mbps 之间")
 		}
 	} else {
 		if lowStart != "" {
@@ -95,18 +104,33 @@ func (s *Store) UpdateAccountBwSchedule(id int64, enabled bool, lowStart, lowEnd
 			return fmt.Errorf("分时带宽值必须在 0 到 1000 Mbps 之间")
 		}
 	}
-	if !enabled {
-		_, err := s.DB.Exec(
-			`UPDATE accounts SET bw_schedule_enabled=0,bw_schedule_active=0,bw_schedule_low_start=?,bw_schedule_low_end=?,bw_schedule_low_mbps=?,bw_schedule_normal_mbps=? WHERE id=?`,
-			lowStart, lowEnd, lowMbps, normalMbps, id,
-		)
+	res, err := s.DB.Exec(`UPDATE accounts SET traffic_reset_day=COALESCE(NULLIF(?,0),traffic_reset_day),
+        bw_schedule_enabled=?,bw_schedule_active=CASE WHEN ?=0 THEN 0 ELSE bw_schedule_active END,
+        bw_schedule_low_start=?,bw_schedule_low_end=?,bw_schedule_low_mbps=?,bw_schedule_normal_mbps=?,
+        internet_max_bandwidth_out=COALESCE(NULLIF(?,0),internet_max_bandwidth_out) WHERE id=?`, resetDay, boolInt(enabled), boolInt(enabled), lowStart, lowEnd, lowMbps, normalMbps, restored, id)
+	if err != nil {
 		return err
 	}
-	_, err := s.DB.Exec(
-		`UPDATE accounts SET bw_schedule_enabled=1,bw_schedule_low_start=?,bw_schedule_low_end=?,bw_schedule_low_mbps=?,bw_schedule_normal_mbps=? WHERE id=?`,
-		lowStart, lowEnd, lowMbps, normalMbps, id,
-	)
-	return err
+	if n, _ := res.RowsAffected(); n != 1 {
+		return fmt.Errorf("未找到目标实例")
+	}
+	return nil
+}
+
+// RecordBandwidthTransition keeps the observed rate and schedule flag in
+// one write. Never apply the result to a different binding or a disabled plan.
+func (s *Store) RecordBandwidthTransition(a app.Account, active bool, mbps int) error {
+	res, err := s.DB.Exec(`UPDATE accounts SET bw_schedule_active=?,internet_max_bandwidth_out=?
+        WHERE id=? AND instance_id=? AND region_id=? AND COALESCE(eip_allocation_id,'')=?
+        AND bw_schedule_enabled=1 AND bw_schedule_active=? AND is_deleted=0`,
+		boolInt(active), mbps, a.ID, a.InstanceID, a.RegionID, a.EIPAllocationID, boolInt(!active))
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return fmt.Errorf("实例绑定或计划已变化")
+	}
+	return nil
 }
 
 // SetAccountBwScheduleActive records whether the low-bandwidth window is currently applied on an account.
@@ -121,7 +145,7 @@ const swasSelectColumns = `id,
 	COALESCE(public_ip,''),COALESCE(inner_ip,''),COALESCE(plan_id,''),COALESCE(charge_type,''),COALESCE(expired_time,''),
 	COALESCE(cpu,0),COALESCE(memory_gb,0),COALESCE(disk_gb,0),COALESCE(bandwidth_mbps,0),
 	COALESCE(traffic_used_gb,0),COALESCE(traffic_total_gb,0),COALESCE(traffic_remaining_gb,0),COALESCE(traffic_overflow_gb,0),
-	COALESCE(threshold_percent,0),COALESCE(auto_stop_enabled,0),COALESCE(auto_stopped_at,0),COALESCE(last_sync_at,0)`
+	COALESCE(threshold_percent,0),COALESCE(auto_stop_enabled,0),COALESCE(auto_stopped_at,0),COALESCE(last_sync_at,0),sample_at,sample_cycle,sample_valid`
 
 func scanSWASInstance(scanner interface{ Scan(...any) error }) (app.SWASInstance, error) {
 	var inst app.SWASInstance
@@ -133,7 +157,7 @@ func scanSWASInstance(scanner interface{ Scan(...any) error }) (app.SWASInstance
 		&inst.PublicIP, &inst.InnerIP, &inst.PlanID, &inst.ChargeType, &inst.ExpiredTime,
 		&inst.CPU, &inst.MemoryGB, &inst.DiskGB, &inst.BandwidthMbps,
 		&inst.TrafficUsedGB, &inst.TrafficTotalGB, &inst.TrafficRemainingGB, &inst.TrafficOverflowGB,
-		&inst.ThresholdPercent, &autoStop, &inst.AutoStoppedAt, &inst.LastSyncAt,
+		&inst.ThresholdPercent, &autoStop, &inst.AutoStoppedAt, &inst.LastSyncAt, &inst.SampleAt, &inst.SampleCycle, &inst.SampleValid,
 	)
 	if err != nil {
 		return inst, err
@@ -145,6 +169,11 @@ func scanSWASInstance(scanner interface{ Scan(...any) error }) (app.SWASInstance
 // UpsertSWASInstance inserts or updates a cloud-synced SWAS instance while preserving
 // locally configured guard thresholds and auto-stop timestamps on conflict.
 func (s *Store) UpsertSWASInstance(inst app.SWASInstance) error {
+	return upsertSWAS(s.DB, inst)
+}
+func upsertSWAS(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, inst app.SWASInstance) error {
 	inst.GroupKey = strings.TrimSpace(inst.GroupKey)
 	inst.RegionID = strings.TrimSpace(inst.RegionID)
 	inst.InstanceID = strings.TrimSpace(inst.InstanceID)
@@ -158,13 +187,13 @@ func (s *Store) UpsertSWASInstance(inst app.SWASInstance) error {
 	if inst.LastSyncAt == 0 {
 		inst.LastSyncAt = time.Now().Unix()
 	}
-	_, err := s.DB.Exec(`INSERT INTO swas_instances(
+	_, err := db.Exec(`INSERT INTO swas_instances(
 		group_key,account_remark,site_type,region_id,instance_id,instance_name,status,
 		public_ip,inner_ip,plan_id,charge_type,expired_time,
 		cpu,memory_gb,disk_gb,bandwidth_mbps,
 		traffic_used_gb,traffic_total_gb,traffic_remaining_gb,traffic_overflow_gb,
-		threshold_percent,auto_stop_enabled,auto_stopped_at,last_sync_at
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		threshold_percent,auto_stop_enabled,auto_stopped_at,last_sync_at,sample_at,sample_cycle,sample_valid
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 	ON CONFLICT(group_key,region_id,instance_id) DO UPDATE SET
 		account_remark=excluded.account_remark,
 		site_type=excluded.site_type,
@@ -183,20 +212,26 @@ func (s *Store) UpsertSWASInstance(inst app.SWASInstance) error {
 		traffic_total_gb=excluded.traffic_total_gb,
 		traffic_remaining_gb=excluded.traffic_remaining_gb,
 		traffic_overflow_gb=excluded.traffic_overflow_gb,
-		last_sync_at=excluded.last_sync_at`,
+		last_sync_at=excluded.last_sync_at,missing_scans=0,sample_valid=excluded.sample_valid,
+        sample_at=excluded.sample_at,sample_cycle=excluded.sample_cycle`,
 		inst.GroupKey, strings.TrimSpace(inst.AccountRemark), inst.SiteType,
 		inst.RegionID, inst.InstanceID, strings.TrimSpace(inst.InstanceName), strings.TrimSpace(inst.Status),
 		strings.TrimSpace(inst.PublicIP), strings.TrimSpace(inst.InnerIP), strings.TrimSpace(inst.PlanID),
 		strings.TrimSpace(inst.ChargeType), strings.TrimSpace(inst.ExpiredTime),
 		inst.CPU, inst.MemoryGB, inst.DiskGB, inst.BandwidthMbps,
 		inst.TrafficUsedGB, inst.TrafficTotalGB, inst.TrafficRemainingGB, inst.TrafficOverflowGB,
-		inst.ThresholdPercent, boolInt(inst.AutoStopEnabled), inst.AutoStoppedAt, inst.LastSyncAt,
+		inst.ThresholdPercent, boolInt(inst.AutoStopEnabled), inst.AutoStoppedAt, inst.LastSyncAt, inst.SampleAt, inst.SampleCycle, boolInt(inst.SampleValid),
 	)
 	return err
 }
 
-func (s *Store) ListSWASInstances() ([]app.SWASInstance, error) {
-	rows, err := s.DB.Query(`SELECT ` + swasSelectColumns + ` FROM swas_instances ORDER BY region_id,account_remark,instance_name,id`)
+func (s *Store) ListSWASInstances() ([]app.SWASInstance, error) { return s.swasRows(0) }
+
+// One missing scan hides a row. A second complete scan archives it, preserving
+// guard settings for rediscovery. Failed/partial snapshots never count.
+func (s *Store) MonitoredSWASInstances() ([]app.SWASInstance, error) { return s.swasRows(1) }
+func (s *Store) swasRows(maxMissing int) ([]app.SWASInstance, error) {
+	rows, err := s.DB.Query(`SELECT `+swasSelectColumns+` FROM swas_instances WHERE missing_scans<=? ORDER BY region_id,account_remark,instance_name,id`, maxMissing)
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +248,7 @@ func (s *Store) ListSWASInstances() ([]app.SWASInstance, error) {
 }
 
 func (s *Store) GetSWASInstance(id int64) (*app.SWASInstance, error) {
-	row := s.DB.QueryRow(`SELECT `+swasSelectColumns+` FROM swas_instances WHERE id=? LIMIT 1`, id)
+	row := s.DB.QueryRow(`SELECT `+swasSelectColumns+` FROM swas_instances WHERE id=? AND missing_scans=0 LIMIT 1`, id)
 	inst, err := scanSWASInstance(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -412,19 +447,20 @@ func (s *Store) SaveCDTStatusCache(c app.CDTStatusCache) error {
 	if strings.TrimSpace(c.RegionsJSON) == "" {
 		c.RegionsJSON = "[]"
 	}
-	if c.CheckedAt == 0 {
-		c.CheckedAt = time.Now().Unix()
+	if c.AttemptAt == 0 {
+		c.AttemptAt = c.CheckedAt
 	}
-	_, err := s.DB.Exec(`INSERT INTO cdt_status_cache(owner_key,enabled,cross_border_enabled,cross_border_known,regions_json,checked_at)
-		VALUES(?,?,?,?,?,?)
-		ON CONFLICT(owner_key) DO UPDATE SET
-			enabled=excluded.enabled,
-			cross_border_enabled=excluded.cross_border_enabled,
-			cross_border_known=excluded.cross_border_known,
-			regions_json=excluded.regions_json,
-			checked_at=excluded.checked_at`,
+	if c.AttemptAt == 0 {
+		c.AttemptAt = time.Now().Unix()
+	}
+	_, err := s.DB.Exec(`INSERT INTO cdt_status_cache(owner_key,enabled,cross_border_enabled,cross_border_known,regions_json,checked_at,status_known,regions_at,diagnostic_error,attempt_at,pending)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(owner_key) DO UPDATE SET enabled=excluded.enabled,cross_border_enabled=excluded.cross_border_enabled,
+        cross_border_known=excluded.cross_border_known,regions_json=excluded.regions_json,checked_at=excluded.checked_at,
+        status_known=excluded.status_known,regions_at=excluded.regions_at,diagnostic_error=excluded.diagnostic_error,attempt_at=excluded.attempt_at,pending=excluded.pending
+        WHERE excluded.attempt_at>=cdt_status_cache.attempt_at`,
 		c.OwnerKey, boolInt(c.Enabled), boolInt(c.CrossBorderEnabled), boolInt(c.CrossBorderKnown || c.CrossBorderEnabled), c.RegionsJSON, c.CheckedAt,
-	)
+		boolInt(c.StatusKnown), c.RegionsAt, c.DiagnosticError, c.AttemptAt, boolInt(c.Pending))
 	return err
 }
 
@@ -435,8 +471,8 @@ func (s *Store) GetCDTStatusCache(ownerKey string) (*app.CDTStatusCache, error) 
 	}
 	var c app.CDTStatusCache
 	var enabled, crossBorder, crossBorderKnown int
-	err := s.DB.QueryRow(`SELECT owner_key,COALESCE(enabled,0),COALESCE(cross_border_enabled,0),COALESCE(cross_border_known,0),COALESCE(regions_json,'[]'),COALESCE(checked_at,0) FROM cdt_status_cache WHERE owner_key=? LIMIT 1`, ownerKey).Scan(
-		&c.OwnerKey, &enabled, &crossBorder, &crossBorderKnown, &c.RegionsJSON, &c.CheckedAt,
+	err := s.DB.QueryRow(`SELECT owner_key,COALESCE(enabled,0),COALESCE(cross_border_enabled,0),COALESCE(cross_border_known,0),COALESCE(regions_json,'[]'),COALESCE(checked_at,0),status_known,regions_at,diagnostic_error,attempt_at,pending FROM cdt_status_cache WHERE owner_key=? LIMIT 1`, ownerKey).Scan(
+		&c.OwnerKey, &enabled, &crossBorder, &crossBorderKnown, &c.RegionsJSON, &c.CheckedAt, &c.StatusKnown, &c.RegionsAt, &c.DiagnosticError, &c.AttemptAt, &c.Pending,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -451,7 +487,7 @@ func (s *Store) GetCDTStatusCache(ownerKey string) (*app.CDTStatusCache, error) 
 }
 
 func (s *Store) ListCDTStatusCache() ([]app.CDTStatusCache, error) {
-	rows, err := s.DB.Query(`SELECT owner_key,COALESCE(enabled,0),COALESCE(cross_border_enabled,0),COALESCE(cross_border_known,0),COALESCE(regions_json,'[]'),COALESCE(checked_at,0) FROM cdt_status_cache ORDER BY owner_key ASC`)
+	rows, err := s.DB.Query(`SELECT owner_key,COALESCE(enabled,0),COALESCE(cross_border_enabled,0),COALESCE(cross_border_known,0),COALESCE(regions_json,'[]'),COALESCE(checked_at,0),status_known,regions_at,diagnostic_error,attempt_at,pending FROM cdt_status_cache ORDER BY owner_key ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +496,7 @@ func (s *Store) ListCDTStatusCache() ([]app.CDTStatusCache, error) {
 	for rows.Next() {
 		var c app.CDTStatusCache
 		var enabled, crossBorder, crossBorderKnown int
-		if err := rows.Scan(&c.OwnerKey, &enabled, &crossBorder, &crossBorderKnown, &c.RegionsJSON, &c.CheckedAt); err != nil {
+		if err := rows.Scan(&c.OwnerKey, &enabled, &crossBorder, &crossBorderKnown, &c.RegionsJSON, &c.CheckedAt, &c.StatusKnown, &c.RegionsAt, &c.DiagnosticError, &c.AttemptAt, &c.Pending); err != nil {
 			return nil, err
 		}
 		c.Enabled = enabled != 0
@@ -526,4 +562,29 @@ func (s *Store) cleanupV4TablesOutsideGroups(keep map[string]bool) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// SaveSWASSnapshot is only called after validating the complete paginated inventory.
+func (s *Store) SaveSWASSnapshot(group, region string, rows []app.SWASInstance) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE swas_instances SET missing_scans=MIN(2,missing_scans+1),sample_valid=0 WHERE group_key=? AND region_id=?", group, region); err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if row.GroupKey != group || row.RegionID != region {
+			return fmt.Errorf("轻量快照归属不一致")
+		}
+		if err := upsertSWAS(tx, row); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+func (s *Store) InvalidateSWASSamples(group, region string) error {
+	_, err := s.DB.Exec("UPDATE swas_instances SET sample_valid=0 WHERE group_key=? AND region_id=?", group, region)
+	return err
 }

@@ -501,6 +501,7 @@ func (s *Service) DescribeSecurityGroupRules(ctx context.Context, region, sgID, 
 	}
 	out := make([]SecurityGroupRule, 0)
 	nextToken := ""
+	seen := map[string]bool{}
 	for page := 0; page < 10; page++ {
 		params := map[string]string{
 			"RegionId":        region,
@@ -516,6 +517,10 @@ func (s *Service) DescribeSecurityGroupRules(ctx context.Context, region, sgID, 
 		result, err := ecs.Call(ctx, "DescribeSecurityGroupAttribute", params)
 		if err != nil {
 			return nil, err
+		}
+		perms, _ := result["Permissions"].(map[string]any)
+		if _, ok := perms["Permission"].([]any); !ok {
+			return nil, fmt.Errorf("安全组响应缺少完整规则列表")
 		}
 		for _, row := range mapsAt(result, "Permissions.Permission") {
 			out = append(out, SecurityGroupRule{
@@ -539,12 +544,16 @@ func (s *Service) DescribeSecurityGroupRules(ctx context.Context, region, sgID, 
 			})
 		}
 		nt := firstString(result, "NextToken")
-		if nt == "" || nt == nextToken {
-			break
+		if nt == "" {
+			return out, nil
 		}
+		if seen[nt] {
+			return nil, fmt.Errorf("安全组分页令牌重复")
+		}
+		seen[nt] = true
 		nextToken = nt
 	}
-	return out, nil
+	return nil, fmt.Errorf("安全组规则分页未完成")
 }
 
 type SecurityGroupRuleSpec struct {
@@ -805,13 +814,17 @@ func (s *Service) ModifyInstanceAutoReleaseTime(ctx context.Context, region, ins
 }
 
 type InstanceDisk struct {
-	DiskID     string `json:"diskId"`
-	DiskName   string `json:"diskName,omitempty"`
-	Type       string `json:"type"` // system | data
-	Category   string `json:"category,omitempty"`
-	SizeGiB    int    `json:"sizeGib"`
-	Status     string `json:"status,omitempty"`
-	ChargeType string `json:"chargeType,omitempty"`
+	PerformanceLevel string `json:"performanceLevel,omitempty"`
+	MinGiB           int    `json:"minGib"`
+	MaxGiB           int    `json:"maxGib"`
+	Online           bool   `json:"online"`
+	DiskID           string `json:"diskId"`
+	DiskName         string `json:"diskName,omitempty"`
+	Type             string `json:"type"` // system | data
+	Category         string `json:"category,omitempty"`
+	SizeGiB          int    `json:"sizeGib"`
+	Status           string `json:"status,omitempty"`
+	ChargeType       string `json:"chargeType,omitempty"`
 }
 
 func (s *Service) DescribeInstanceDisks(ctx context.Context, region, instanceID string) ([]InstanceDisk, error) {
@@ -836,15 +849,18 @@ func (s *Service) DescribeInstanceDisks(ctx context.Context, region, instanceID 
 		if id == "" {
 			continue
 		}
-		out = append(out, InstanceDisk{
-			DiskID:     id,
-			DiskName:   firstString(row, "DiskName"),
-			Type:       strings.ToLower(firstString(row, "Type")),
-			Category:   firstString(row, "Category"),
-			SizeGiB:    intValue(row["Size"]),
-			Status:     firstString(row, "Status"),
-			ChargeType: firstString(row, "DiskChargeType"),
-		})
+		d := InstanceDisk{
+			PerformanceLevel: firstString(row, "PerformanceLevel"),
+			DiskID:           id,
+			DiskName:         firstString(row, "DiskName"),
+			Type:             strings.ToLower(firstString(row, "Type")),
+			Category:         firstString(row, "Category"),
+			SizeGiB:          intValue(row["Size"]),
+			Status:           firstString(row, "Status"),
+			ChargeType:       firstString(row, "DiskChargeType"),
+		}
+		d.MinGiB, d.MaxGiB, d.Online = d.ResizeBounds()
+		out = append(out, d)
 	}
 	return out, nil
 }

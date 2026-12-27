@@ -13,13 +13,37 @@ import (
 )
 
 type softBreakerPayload struct {
-	Kind            string `json:"kind"` // "eip_unbound" | "sg_blocked"
-	EIPAllocationID string `json:"eipAllocationId,omitempty"`
-	EIPAddress      string `json:"eipAddress,omitempty"`
-	EIPManaged      bool   `json:"eipManaged,omitempty"`
-	SecurityGroupID string `json:"securityGroupId,omitempty"`
-	TriggeredAt     int64  `json:"triggeredAt"`
-	Reason          string `json:"reason,omitempty"`
+	Egress          cloud.EgressReceipt `json:"egress,omitempty"`
+	Kind            string              `json:"kind"` // "eip_unbound" | "sg_blocked"
+	EIPAllocationID string              `json:"eipAllocationId,omitempty"`
+	EIPAddress      string              `json:"eipAddress,omitempty"`
+	EIPManaged      bool                `json:"eipManaged,omitempty"`
+	SecurityGroupID string              `json:"securityGroupId,omitempty"`
+	TriggeredAt     int64               `json:"triggeredAt"`
+	Reason          string              `json:"reason,omitempty"`
+}
+
+// EgressSummary reports the last verified families without exporting
+// rule IDs, marker, addresses or the original trigger to the dashboard.
+func EgressSummary(a app.Account) string {
+	if a.SoftBreakerState != "sg_pending" && a.SoftBreakerState != "sg_blocked" {
+		return ""
+	}
+	var p softBreakerPayload
+	if json.Unmarshal([]byte(a.SoftBreakerMeta), &p) != nil || p.Egress.Marker == "" {
+		return "缺少规则回执，请在云端核对"
+	}
+	v4, v6 := "IPv4 待复核", "未检测到 IPv6"
+	if p.Egress.IPv4 != "" {
+		v4 = "IPv4 已核验"
+	}
+	if p.Egress.Dual {
+		v6 = "IPv6 待复核"
+		if p.Egress.IPv6 != "" {
+			v6 = "IPv6 已核验"
+		}
+	}
+	return v4 + " · " + v6
 }
 
 func (w *Worker) stopWithMode(ctx context.Context, client cloud.Client, region, instanceID, shutdownMode string, forceStop bool) error {
@@ -123,6 +147,39 @@ func (w *Worker) executeAction(ctx context.Context, client cloud.Client, account
 				}
 			}
 			if adv, ok := client.(cloud.AdvancedInstanceClient); ok && sgID != "" {
+				if svc, ok := client.(*cloud.Service); ok {
+					payload := softBreakerPayload{Kind: "sg_blocked", SecurityGroupID: sgID, TriggeredAt: now.Unix(), Reason: reason}
+					persist := func(state string) error {
+						raw, _ := json.Marshal(payload)
+						if err := w.Store.SetSoftBreaker(account.ID, state, string(raw)); err != nil {
+							return err
+						}
+						account.SoftBreakerState, account.SoftBreakerMeta = state, string(raw)
+						return nil
+					}
+					err := svc.InstallEgressGuard(ctx, account.RegionID, sgID, account.InstanceID, account.PublicIPv6 != "", func(r cloud.EgressReceipt) error {
+						payload.Egress = r
+						return persist("sg_pending")
+					})
+					if err != nil {
+						if account.SoftBreakerState == "sg_pending" {
+							w.Store.AddLog("error", fmt.Sprintf("安全组熔断待复核 [%s]：%v", account.InstanceID, err))
+						}
+						return "", false, err
+					}
+					if err := persist("sg_blocked"); err != nil {
+						return "", false, err
+					}
+					account.ScheduleBlockedByTraffic = true
+					if err := w.Store.SetGroupScheduleBlocked(account.GroupKey, true); err != nil {
+						return "", true, err
+					}
+					family := "IPv4"
+					if payload.Egress.Dual {
+						family = "IPv4 和 IPv6"
+					}
+					return fmt.Sprintf("已回读确认安全组 %s 的 %s 出站拦截规则", sgID, family), true, nil
+				}
 				check, verified := client.(interface {
 					CheckDedicatedGroup(context.Context, string, string, string) error
 				})
@@ -272,12 +329,19 @@ func RecoverSoftBreaker(ctx context.Context, st *store.Store, client cloud.Clien
 			account.PublicIP = eipAddr
 		}
 		_ = st.RestoreAccountEIP(account.ID, allocID, eipAddr, managed)
-	case "sg_blocked":
+	case "sg_blocked", "sg_pending":
 		sgID := meta.SecurityGroupID
 		if sgID == "" {
 			sgID = account.SecurityGroupID
 		}
-		if adv, ok := client.(cloud.AdvancedInstanceClient); ok && sgID != "" {
+		if svc, ok := client.(*cloud.Service); ok {
+			if sgID == "" || meta.SecurityGroupID == "" {
+				return fmt.Errorf("安全组凭据缺失，请人工核对")
+			}
+			if err := svc.RemoveEgressGuard(ctx, account.RegionID, sgID, meta.Egress); err != nil {
+				return err
+			}
+		} else if adv, ok := client.(cloud.AdvancedInstanceClient); ok && sgID != "" {
 			if err := adv.UnblockSecurityGroupEgress(ctx, account.RegionID, sgID); err != nil {
 				return fmt.Errorf("解除安全组拦截规则失败: %w", err)
 			}
@@ -435,7 +499,7 @@ func (w *Worker) autoRecoverSoftBreakers(ctx context.Context, now time.Time) {
 			if loadErr != nil || cur == nil {
 				return
 			}
-			if cur.SoftBreakerState == "" || cur.ScheduleBlockedByTraffic {
+			if cur.SoftBreakerState == "" || cur.SoftBreakerState == "sg_pending" || cur.ScheduleBlockedByTraffic {
 				return
 			}
 			if cur.CloudPresence == "missing" || cur.InstanceStatus == "Releasing" || w.Store.AccountHasCriticalEIPSwitch(cur.ID) {

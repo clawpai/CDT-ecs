@@ -111,8 +111,8 @@ func (w *Worker) ApplyAutoThrottle(ctx context.Context, client cloud.Client, acc
 			return false, nil
 		}
 		effTarget = targetMbps
-		if !strings.EqualFold(cur.PublicIPMode, "eip") && effTarget > 100 {
-			effTarget = 100
+		if err := cloud.ValidateBandwidth(*cur, effTarget, obs.Mode); err != nil {
+			return false, err
 		}
 		if cur.InternetBandwidth <= effTarget {
 			return false, nil
@@ -198,8 +198,8 @@ func RestoreThrottledBandwidth(ctx context.Context, st *store.Store, client clou
 	if origBw < 1 || origBw > 1000 {
 		return 0, fmt.Errorf("已记录的原带宽值无效 (%d)", origBw)
 	}
-	if !strings.EqualFold(cur.PublicIPMode, "eip") && origBw > 100 {
-		origBw = 100
+	if err := cloud.ValidateBandwidth(*cur, origBw, st.Observation(cur.ID).Mode); err != nil {
+		return 0, err
 	}
 	rpcCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	err = adv.ModifyBandwidth(rpcCtx, cur.RegionID, cur.InstanceID, cur.PublicIPMode, cur.EIPAllocationID, origBw)

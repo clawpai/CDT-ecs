@@ -236,12 +236,12 @@ func (s *Server) rotationWizardPreflight(w http.ResponseWriter, r *http.Request,
 							item["roundDown"] = sum.RoundDownDiscount
 						}
 						item["outstanding"] = sum.OutstandingAmount
-						item["message"] = fmt.Sprintf("BSS 权限正常 · 本月已出账 %.3f %s", sum.PretaxAmount, sum.Currency)
+						item["message"] = fmt.Sprintf("月度概览可读 · 本月已出账 %.3f %s", sum.PretaxAmount, sum.Currency)
 						payload := worker.BillingOverviewCachePayload(sum)
 						_ = s.Store.SetSharedBillingCache(scopeKey, "bill_overview", cycle, payload)
 						_ = s.Store.SetBillingCache(a.ID, "bill_overview", cycle, payload)
 					} else if bErr != nil {
-						item["message"] = "缺少 bssopenapi:QueryBillOverview 权限或接口异常: " + bErr.Error()
+						item["message"] = "月度概览查询失败，请核对 " + cloud.BillOverviewAction + " 和账号站点。" + app.RedactLogMessage(bErr.Error())
 					}
 				} else if bc, ok := cli.(cloud.BillingClient); ok {
 					total, cur, bErr := bc.GetBillOverview(reqCtx, a.SiteType, cycle)
@@ -249,7 +249,7 @@ func (s *Server) rotationWizardPreflight(w http.ResponseWriter, r *http.Request,
 						item["ok"] = true
 						item["currency"] = cur
 						item["monthlyCost"] = total
-						item["message"] = fmt.Sprintf("BSS 权限正常 · 本月已出账 %.3f %s", total, cur)
+						item["message"] = fmt.Sprintf("月度概览可读 · 本月已出账 %.3f %s", total, cur)
 					} else {
 						item["message"] = bErr.Error()
 					}
@@ -452,9 +452,9 @@ func (s *Server) batchInstanceAction(w http.ResponseWriter, r *http.Request, dat
 		s.error(w, http.StatusBadRequest, "不支持的批量操作类型")
 		return
 	}
-	reqBandwidth := number(data["bandwidth"], 0)
-	if op == "modify_bandwidth" && (reqBandwidth < 1 || reqBandwidth > 1000) {
-		s.error(w, http.StatusBadRequest, "批量带宽峰值必须在 1 到 1000 Mbps 之间")
+	reqBandwidth, validBW := parseStrictInt(data["bandwidth"])
+	if op == "modify_bandwidth" && (!validBW || reqBandwidth < 1 || reqBandwidth > 500) {
+		s.error(w, http.StatusBadRequest, "批量带宽峰值必须在 1 到 500 Mbps 之间")
 		return
 	}
 	if (op == "start" || op == "stop" || op == "reboot" || op == "modify_bandwidth") && s.Store.GetSetting("dry_run", "0") == "1" {
@@ -580,6 +580,8 @@ func (s *Server) batchInstanceAction(w http.ResponseWriter, r *http.Request, dat
 					adv, ok := cli.(cloud.AdvancedInstanceClient)
 					if !ok {
 						actErr = fmt.Errorf("当前客户端不支持调整带宽")
+					} else if actErr = cloud.ValidateBandwidth(*acc, reqBandwidth, s.Store.Observation(acc.ID).Mode); actErr != nil {
+						// Report each incompatible member individually.
 					} else if actErr = adv.ModifyBandwidth(reqCtx, acc.RegionID, acc.InstanceID, acc.PublicIPMode, acc.EIPAllocationID, reqBandwidth); actErr == nil {
 						_ = s.Store.UpdateNetwork(acc.ID, map[string]any{"internet_max_bandwidth_out": reqBandwidth})
 						_ = worker.ClearThrottleRecord(s.Store, acc.ID)

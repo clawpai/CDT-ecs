@@ -17,62 +17,9 @@ import (
 	"github.com/clawpai/CDT-ecs/internal/notify"
 )
 
-// TelegramControl polls only while the feature is configured. An unconfigured
-// installation sleeps between checks, so the optional worker cannot spin at
-// 100% CPU before the first setup.
-func (w *Worker) TelegramControl(ctx context.Context) {
-	for {
-		if !w.telegramConfigured() {
-			if !sleepContext(ctx, 30*time.Second) {
-				return
-			}
-			continue
-		}
-		client, err := w.telegramClient()
-		if err != nil {
-			w.Store.AddLog("error", "Telegram 控制客户端初始化失败: "+err.Error())
-			if !sleepContext(ctx, 30*time.Second) {
-				return
-			}
-			continue
-		}
-		offset := w.telegramOffset(w.telegramToken())
-		updates, err := client.GetUpdates(ctx, offset+1)
-		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			w.Store.AddLog("error", "Telegram 控制拉取消息失败: "+err.Error())
-			if !sleepContext(ctx, 5*time.Second) {
-				return
-			}
-			continue
-		}
-		_ = w.Store.CleanupTelegramActionTokens()
-		for _, update := range updates {
-			if id := int64(numberValue(update["update_id"])); id > 0 {
-				// Advance before handling so a restart cannot repeat a destructive
-				// callback after the Bot API has delivered it once.
-				_ = w.Store.SetTelegramState("last_update_id", strconv.FormatInt(id, 10))
-			}
-			if err := w.handleTelegramUpdate(ctx, client, update); err != nil {
-				w.Store.AddLog("error", "Telegram 控制指令处理失败: "+err.Error())
-			}
-		}
-	}
-}
-
 func (w *Worker) telegramOffset(token string) int64 {
-	fingerprint := telegramTokenFingerprint(token)
-	if w.Store.GetTelegramState("token_fingerprint", "") != fingerprint {
-		// Update IDs are scoped to a bot. Never reuse an offset from a previous
-		// token, otherwise a newly configured bot can skip all incoming messages.
-		_ = w.Store.SetTelegramState("token_fingerprint", fingerprint)
-		_ = w.Store.SetTelegramState("last_update_id", "0")
-		return 0
-	}
-	offset, _ := strconv.ParseInt(w.Store.GetTelegramState("last_update_id", "0"), 10, 64)
-	return offset
+	n, _ := w.Store.TelegramCursor(telegramTokenFingerprint(token))
+	return n
 }
 
 func telegramTokenFingerprint(token string) string {
@@ -83,8 +30,8 @@ func telegramTokenFingerprint(token string) string {
 }
 
 func (w *Worker) telegramConfigured() bool {
-	settings := w.Store.Settings()
-	return telegramSettingEnabled(settings["notify_tg_enabled"]) && strings.TrimSpace(settings["notify_tg_chat_id"]) != "" && strings.TrimSpace(w.telegramToken()) != ""
+	cfg, err := w.pollConfig()
+	return err == nil && cfg.enabled
 }
 
 func telegramSettingEnabled(value string) bool {

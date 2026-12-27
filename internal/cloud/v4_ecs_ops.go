@@ -30,19 +30,25 @@ type ECSImage struct {
 	IsSelfShared bool   `json:"isSelfShared,omitempty"`
 }
 
-// ModifyInstanceSpec upgrades/downgrades an ECS instance's specification and/or
-// outbound internet bandwidth ceiling.
+// ModifyInstanceSpec is retained for existing callers where zero means omitted.
 func (s *Service) ModifyInstanceSpec(ctx context.Context, region, instanceID, instanceType string, bandwidthOut int) error {
+	if bandwidthOut == 0 {
+		return s.ChangeInstanceSpec(ctx, region, instanceID, instanceType, nil)
+	}
+	return s.ChangeInstanceSpec(ctx, region, instanceID, instanceType, &bandwidthOut)
+}
+
+func (s *Service) ChangeInstanceSpec(ctx context.Context, region, instanceID, instanceType string, bandwidthOut *int) error {
 	id := strings.TrimSpace(instanceID)
+	spec := strings.TrimSpace(instanceType)
 	if id == "" {
 		return fmt.Errorf("缺少实例 ID")
 	}
-	spec := strings.TrimSpace(instanceType)
-	if bandwidthOut < 0 || bandwidthOut > 200 {
-		return fmt.Errorf("公网出带宽上限必须在 0–200 Mbps 之间")
+	if (spec == "") == (bandwidthOut == nil) {
+		return fmt.Errorf("每次只能修改实例规格或公网带宽其中一项")
 	}
-	if spec == "" && bandwidthOut <= 0 {
-		return fmt.Errorf("请至少指定目标实例规格或公网出带宽上限")
+	if bandwidthOut != nil && (*bandwidthOut < 0 || *bandwidthOut > 100) {
+		return fmt.Errorf("该接口的出带宽范围为 0–100 Mbps")
 	}
 	ecs, err := s.ecsClient(region)
 	if err != nil {
@@ -56,8 +62,8 @@ func (s *Service) ModifyInstanceSpec(ctx context.Context, region, instanceID, in
 	if spec != "" {
 		params["InstanceType"] = spec
 	}
-	if bandwidthOut > 0 {
-		params["InternetMaxBandwidthOut"] = strconv.Itoa(bandwidthOut)
+	if bandwidthOut != nil {
+		params["InternetMaxBandwidthOut"] = strconv.Itoa(*bandwidthOut)
 	}
 	_, err = ecs.Call(ctx, "ModifyInstanceSpec", params)
 	return err
@@ -70,8 +76,8 @@ func (s *Service) ResizeDisk(ctx context.Context, region, diskID string, newSize
 	if id == "" {
 		return "", fmt.Errorf("缺少云盘 ID")
 	}
-	if newSizeGiB < 20 || newSizeGiB > 32768 {
-		return "", fmt.Errorf("云盘扩容目标容量必须在 20–32768 GiB 之间")
+	if newSizeGiB < 1 || newSizeGiB > 65536 {
+		return "", fmt.Errorf("云盘扩容目标容量必须在 1–65536 GiB 之间")
 	}
 	rt := strings.ToLower(strings.TrimSpace(resizeType))
 	if rt == "" {

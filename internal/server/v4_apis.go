@@ -10,9 +10,9 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +20,7 @@ import (
 	"github.com/clawpai/CDT-ecs/internal/app"
 	"github.com/clawpai/CDT-ecs/internal/cloud"
 	"github.com/clawpai/CDT-ecs/internal/store"
+	"github.com/clawpai/CDT-ecs/internal/worker"
 )
 
 var processStartedAt = time.Now()
@@ -36,7 +37,7 @@ func (s *Server) ownerKeyForGroup(g app.AccountGroup) string {
 	if owner == "" {
 		owner = store.Fingerprint("key:" + strings.TrimSpace(g.AccessKeyID))
 	}
-	return owner
+	return store.Fingerprint(owner + "|" + g.AccessKeyID + "|" + app.NormalizeSiteType(g.SiteType))
 }
 
 func (s *Server) resolveGroupAndRegion(r *http.Request, data map[string]any) (*app.AccountGroup, string, *cloud.Service, int, string) {
@@ -234,6 +235,10 @@ func (s *Server) getCDTDiagnostics(w http.ResponseWriter, r *http.Request, data 
 		GroupKey           string                   `json:"groupKey"`
 		Remark             string                   `json:"remark"`
 		SiteType           string                   `json:"siteType"`
+		Known              bool                     `json:"known"`
+		Pending            bool                     `json:"pending"`
+		RegionsAt          int64                    `json:"regionsAt"`
+		Stale              bool                     `json:"stale"`
 		Enabled            bool                     `json:"enabled"`
 		CrossBorderEnabled bool                     `json:"crossBorderEnabled"`
 		CrossBorderKnown   bool                     `json:"crossBorderKnown"`
@@ -259,63 +264,32 @@ func (s *Server) getCDTDiagnostics(w http.ResponseWriter, r *http.Request, data 
 			Regions:  []cloud.CDTRegionTraffic{},
 		}
 
-		if !refresh {
-			if cached, cErr := s.Store.GetCDTStatusCache(ownerKey); cErr == nil && cached != nil && cached.CheckedAt > 0 {
-				item.Enabled = cached.Enabled
-				item.CrossBorderEnabled = cached.CrossBorderEnabled
-				item.CrossBorderKnown = cached.CrossBorderKnown
-				item.CheckedAt = cached.CheckedAt
-				var regions []cloud.CDTRegionTraffic
-				if strings.TrimSpace(cached.RegionsJSON) != "" && json.Unmarshal([]byte(cached.RegionsJSON), &regions) == nil && regions != nil {
-					item.Regions = regions
+		cached, err := s.cdtSnapshot(r.Context(), g, refresh)
+		if err != nil {
+			item.Error = app.RedactLogMessage(err.Error())
+		}
+		if cached != nil {
+			item.Enabled = cached.Enabled
+			item.Known = cached.StatusKnown
+			item.Pending = cached.Pending
+			item.CheckedAt = cached.CheckedAt
+			item.CrossBorderKnown = cached.CrossBorderKnown
+			item.CrossBorderEnabled = cached.CrossBorderEnabled
+			item.RegionsAt = cached.RegionsAt
+			item.Stale = cached.RegionsAt == 0 || time.Since(time.Unix(cached.RegionsAt, 0)) > 15*time.Minute || cached.DiagnosticError != ""
+			if item.Error == "" {
+				item.Error = cached.DiagnosticError
+			}
+			if sameCDTMonth(cached.RegionsAt, time.Now()) {
+				if err := json.Unmarshal([]byte(cached.RegionsJSON), &item.Regions); err != nil {
+					item.Error = "流量缓存损坏，请重新检测"
+					item.Stale = true
 				}
-				items = append(items, item)
-				continue
+			} else {
+				item.RegionsAt = 0
+				item.Stale = true
 			}
 		}
-
-		svc := s.serviceForGroup(g)
-		if svc == nil {
-			item.Error = "云客户端未配置"
-			items = append(items, item)
-			continue
-		}
-
-		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		st, stErr := svc.GetCDTServiceStatus(ctx)
-		if stErr != nil {
-			cancel()
-			item.Error = app.RedactLogMessage(stErr.Error())
-			items = append(items, item)
-			continue
-		}
-		item.Enabled = st.Enabled
-		item.CrossBorderEnabled = st.CrossBorderEnabled
-		item.CrossBorderKnown = st.CrossBorderKnown
-		item.CheckedAt = st.CheckedAt
-		if item.CheckedAt == 0 {
-			item.CheckedAt = time.Now().Unix()
-		}
-
-		regions, brkErr := svc.GetCDTTrafficBreakdown(ctx)
-		cancel()
-		if brkErr != nil {
-			if st.Enabled {
-				item.Error = app.RedactLogMessage(brkErr.Error())
-			}
-		} else if regions != nil {
-			item.Regions = regions
-		}
-
-		rawRegions, _ := json.Marshal(item.Regions)
-		_ = s.Store.SaveCDTStatusCache(app.CDTStatusCache{
-			OwnerKey:           ownerKey,
-			Enabled:            item.Enabled,
-			CrossBorderEnabled: item.CrossBorderEnabled,
-			CrossBorderKnown:   item.CrossBorderKnown,
-			RegionsJSON:        string(rawRegions),
-			CheckedAt:          item.CheckedAt,
-		})
 		items = append(items, item)
 	}
 
@@ -325,6 +299,80 @@ func (s *Server) getCDTDiagnostics(w http.ResponseWriter, r *http.Request, data 
 		"data":      items,
 		"queriedAt": time.Now().Unix(),
 	})
+}
+
+func sameCDTMonth(ts int64, now time.Time) bool {
+	return ts > 0 && app.BillingNow(time.Unix(ts, 0)).Format("2006-01") == app.BillingNow(now).Format("2006-01")
+}
+
+// Cache attempts separately from successful evidence. Scope each snapshot to
+// its credential so a sibling AK cannot turn a denial into a cache hit.
+func (s *Server) cdtSnapshot(parent context.Context, g app.AccountGroup, refresh bool) (*app.CDTStatusCache, error) {
+	key := s.ownerKeyForGroup(g)
+	lock := &s.cdtLocks[int(key[0])%len(s.cdtLocks)]
+	lock.Lock()
+	defer lock.Unlock()
+	return s.cdtSnapshotLocked(parent, g, key, refresh, false)
+}
+
+// The same lock covers refresh, submission and readback. A slow diagnostic
+// response must never replace a newer order's pending state.
+func (s *Server) cdtSnapshotLocked(parent context.Context, g app.AccountGroup, key string, refresh, submitted bool) (*app.CDTStatusCache, error) {
+	now := time.Now()
+	c, err := s.Store.GetCDTStatusCache(key)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		c = &app.CDTStatusCache{OwnerKey: key, RegionsJSON: "[]"}
+	}
+	ttl := 15 * time.Minute
+	if c.DiagnosticError != "" || c.Pending {
+		ttl = time.Minute
+	}
+	age := now.Sub(time.Unix(c.AttemptAt, 0))
+	if !refresh && age >= 0 && age < ttl && sameCDTMonth(c.AttemptAt, now) {
+		return c, nil
+	}
+	if !sameCDTMonth(c.RegionsAt, now) {
+		c.RegionsAt = 0
+		c.RegionsJSON = "[]"
+	}
+	c.AttemptAt = now.Unix()
+	c.Pending = c.Pending || submitted
+	c.StatusKnown = false
+	c.Enabled = false
+	c.CrossBorderKnown = false
+	c.CrossBorderEnabled = false
+	c.DiagnosticError = ""
+	svc := s.serviceForGroup(g)
+	if svc == nil {
+		return c, fmt.Errorf("云客户端未配置")
+	}
+	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
+	defer cancel()
+	status, err := svc.GetCDTServiceStatus(ctx)
+	if err != nil {
+		c.DiagnosticError = "状态待复核：" + app.RedactLogMessage(err.Error())
+	} else {
+		c.StatusKnown = true
+		c.CheckedAt = status.CheckedAt
+		c.Enabled = status.Enabled
+		c.Pending = submitted && !status.Enabled
+		c.CrossBorderKnown = status.CrossBorderKnown
+		c.CrossBorderEnabled = status.CrossBorderEnabled
+	}
+	regions, err := svc.GetCDTTrafficBreakdown(ctx)
+	if err != nil {
+		c.DiagnosticError = strings.TrimSpace(c.DiagnosticError + " 流量明细读取失败：" + app.RedactLogMessage(err.Error()))
+	} else if raw, e := json.Marshal(regions); e == nil {
+		c.RegionsAt = now.Unix()
+		c.RegionsJSON = string(raw)
+	}
+	if err = s.Store.SaveCDTStatusCache(*c); err != nil {
+		return c, fmt.Errorf("诊断缓存保存失败")
+	}
+	return c, nil
 }
 
 func (s *Server) openCDTService(w http.ResponseWriter, r *http.Request, data map[string]any) {
@@ -348,49 +396,83 @@ func (s *Server) openCDTService(w http.ResponseWriter, r *http.Request, data map
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-	defer cancel()
-	orderID, err := svc.OpenCDTService(ctx)
-	if err != nil {
-		s.error(w, http.StatusBadRequest, "开通 CDT 服务失败: "+err.Error())
+	key := s.ownerKeyForGroup(*g)
+	lock := &s.cdtLocks[int(key[0])%len(s.cdtLocks)]
+	if !lock.TryLock() {
+		s.error(w, 409, "正在核对或提交 CDT 状态，请稍后刷新")
 		return
 	}
-
-	ownerKey := s.ownerKeyForGroup(*g)
-	now := time.Now().Unix()
-	cache := app.CDTStatusCache{
-		OwnerKey:    ownerKey,
-		Enabled:     true,
-		RegionsJSON: "[]",
-		CheckedAt:   now,
+	defer lock.Unlock()
+	prev, loadErr := s.Store.GetCDTStatusCache(key)
+	if loadErr != nil {
+		s.error(w, 500, "无法核对 CDT 状态")
+		return
 	}
-	if st, stErr := svc.GetCDTServiceStatus(ctx); stErr == nil && st != nil {
-		cache.Enabled = st.Enabled
-		cache.CrossBorderEnabled = st.CrossBorderEnabled
-		cache.CrossBorderKnown = st.CrossBorderKnown
-		if st.CheckedAt > 0 {
-			cache.CheckedAt = st.CheckedAt
+	if prev != nil && prev.Pending {
+		s.error(w, 409, "上次开通尚未确认，请先刷新 CDT 状态")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	status, err := svc.GetCDTServiceStatus(ctx)
+	if err != nil || status == nil {
+		s.error(w, 409, "无法确认 CDT 尚未开通，已取消提交，请刷新并核对查询权限")
+		return
+	}
+	if status.Enabled || s.isDryRun() || ctx.Err() != nil {
+		s.error(w, 409, "CDT 已开通或操作条件已变化，未提交新订单，请刷新")
+		return
+	}
+	if prev == nil {
+		prev = &app.CDTStatusCache{OwnerKey: key}
+	}
+	if prev.AttemptAt > time.Now().Unix() {
+		s.error(w, 409, "CDT 状态时间异常，请核对系统时间")
+		return
+	}
+	prev.Pending, prev.StatusKnown, prev.Enabled = true, false, false
+	prev.AttemptAt = time.Now().Unix()
+	prev.DiagnosticError = "开通结果待确认，请刷新 CDT 状态"
+	if err = s.Store.SaveCDTStatusCache(*prev); err != nil {
+		s.error(w, 500, "无法保存 CDT 请求状态，未提交订单")
+		return
+	}
+	orderID, err := svc.OpenCDTService(ctx)
+	if err != nil {
+		var apiErr *cloud.APIError
+		if errors.As(err, &apiErr) && apiErr.HTTPStatus >= 400 && apiErr.HTTPStatus < 500 && apiErr.HTTPStatus != 408 {
+			prev.Pending = false
+			prev.DiagnosticError = "开通请求被拒，请检查开通权限后刷新状态"
+			if err := s.Store.SaveCDTStatusCache(*prev); err != nil {
+				s.error(w, 500, "开通请求被拒，状态保存失败，请先刷新")
+				return
+			}
 		}
+		s.error(w, http.StatusBadRequest, "CDT 开通未确认，请先刷新状态："+app.RedactLogMessage(err.Error()))
+		return
 	}
-	if regions, brkErr := svc.GetCDTTrafficBreakdown(ctx); brkErr == nil && regions != nil {
-		if rawRegions, mErr := json.Marshal(regions); mErr == nil {
-			cache.RegionsJSON = string(rawRegions)
-		}
-	}
-	_ = s.Store.SaveCDTStatusCache(cache)
-
+	cached, readErr := s.cdtSnapshotLocked(ctx, *g, key, true, true)
+	pending := readErr != nil || cached == nil || !cached.StatusKnown || !cached.Enabled
 	s.Store.AddLog("info", fmt.Sprintf("已为账号组 %s 提交开通 CDT 云数据传输服务（订单号 %s）", fallback(g.Remark, maskKey(g.AccessKeyID)), fallback(orderID, "-")))
 	s.json(w, http.StatusOK, map[string]any{
 		"success": true,
 		"orderId": orderID,
-		"message": "CDT 服务开通请求已提交",
+		"message": "CDT 服务开通请求已提交", "pending": pending,
 	})
 }
 
 // --- 3. SWAS (Simple Application Server) Management ---
 
+func swasSampleCurrent(inst app.SWASInstance, now time.Time) bool {
+	age := now.Unix() - inst.SampleAt
+	return inst.SampleValid && inst.SampleCycle == app.BillingNow(now).Format("2006-01") && age >= 0 && age <= 1200
+}
+
 func (s *Server) listSWASInstances(w http.ResponseWriter) {
 	items, err := s.Store.ListSWASInstances()
+	for i := range items {
+		items[i].SampleValid = swasSampleCurrent(items[i], time.Now())
+	}
 	if err != nil {
 		s.error(w, http.StatusInternalServerError, "读取轻量应用服务器列表失败")
 		return
@@ -431,14 +513,7 @@ func (s *Server) syncSWASInstances(w http.ResponseWriter, r *http.Request, data 
 
 	warnings := make([]string, 0)
 	seenTarget := map[string]bool{}
-	now := time.Now().Unix()
-
-	existingSWAS, _ := s.Store.ListSWASInstances()
-	localByKey := make(map[string]app.SWASInstance, len(existingSWAS))
-	for _, prev := range existingSWAS {
-		localByKey[prev.GroupKey+"\x00"+prev.RegionID+"\x00"+prev.InstanceID] = prev
-	}
-
+	var scopes []string
 	for _, g := range targets {
 		region := regionOverride
 		if region == "" {
@@ -460,87 +535,16 @@ func (s *Server) syncSWASInstances(w http.ResponseWriter, r *http.Request, data 
 			continue
 		}
 
-		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-		remoteList, listErr := svc.ListSWASInstances(ctx, region)
-		if listErr != nil {
-			cancel()
-			warnings = append(warnings, fmt.Sprintf("%s (%s): %s", fallback(g.Remark, maskKey(g.AccessKeyID)), region, app.RedactLogMessage(listErr.Error())))
-			continue
-		}
-
-		ids := make([]string, 0, len(remoteList))
-		for _, inst := range remoteList {
-			if strings.TrimSpace(inst.InstanceID) != "" {
-				ids = append(ids, inst.InstanceID)
-			}
-		}
-
-		var pkgs map[string]cloud.SWASTrafficPackage
-		var pkgErr error
-		if len(ids) > 0 {
-			pkgs, pkgErr = svc.ListSWASTrafficPackages(ctx, region, ids)
-			if pkgErr != nil {
-				warnings = append(warnings, fmt.Sprintf("%s (%s) 流量包查询失败: %s", fallback(g.Remark, maskKey(g.AccessKeyID)), region, app.RedactLogMessage(pkgErr.Error())))
-			}
-		}
-		cancel()
-
-		remark := fallback(g.Remark, maskKey(g.AccessKeyID))
-		siteType := app.NormalizeSiteType(g.SiteType)
-		for _, ci := range remoteList {
-			prev, hasPrev := localByKey[g.GroupKey+"\x00"+region+"\x00"+ci.InstanceID]
-			row := app.SWASInstance{
-				GroupKey:           g.GroupKey,
-				AccountRemark:      remark,
-				SiteType:           siteType,
-				RegionID:           region,
-				InstanceID:         ci.InstanceID,
-				InstanceName:       ci.InstanceName,
-				Status:             ci.Status,
-				PublicIP:           ci.PublicIPAddress,
-				InnerIP:            ci.InnerIPAddress,
-				PlanID:             ci.PlanID,
-				ChargeType:         ci.ChargeType,
-				ExpiredTime:        ci.ExpiredTime,
-				CPU:                ci.CPU,
-				MemoryGB:           ci.MemoryGB,
-				DiskGB:             ci.DiskSizeGB,
-				BandwidthMbps:      ci.BandwidthMbps,
-				TrafficUsedGB:      prev.TrafficUsedGB,
-				TrafficTotalGB:     prev.TrafficTotalGB,
-				TrafficRemainingGB: prev.TrafficRemainingGB,
-				TrafficOverflowGB:  prev.TrafficOverflowGB,
-				ThresholdPercent:   prev.ThresholdPercent,
-				AutoStopEnabled:    prev.AutoStopEnabled,
-				AutoStoppedAt:      prev.AutoStoppedAt,
-				LastSyncAt:         now,
-			}
-			if !hasPrev {
-				row.ThresholdPercent = 95
-				row.TrafficTotalGB = ci.FlowGB
-			} else if row.TrafficTotalGB <= 0 && ci.FlowGB > 0 {
-				row.TrafficTotalGB = ci.FlowGB
-			}
-			if pkgErr == nil {
-				if pkg, ok := pkgs[ci.InstanceID]; ok {
-					row.TrafficUsedGB = pkg.TrafficUsedGB
-					if pkg.TrafficTotalGB > 0 {
-						row.TrafficTotalGB = pkg.TrafficTotalGB
-					}
-					row.TrafficRemainingGB = pkg.TrafficRemainingGB
-					row.TrafficOverflowGB = pkg.TrafficOverflowGB
-				}
-			}
-			if upErr := s.Store.UpsertSWASInstance(row); upErr != nil {
-				warnings = append(warnings, fmt.Sprintf("保存轻量实例 %s 失败: %s", ci.InstanceID, app.RedactLogMessage(upErr.Error())))
-			}
-		}
-		if delErr := s.Store.DeleteSWASInstancesNotIn(g.GroupKey, region, ids); delErr != nil {
-			warnings = append(warnings, fmt.Sprintf("清理已移除轻量实例失败 (%s/%s): %s", remark, region, app.RedactLogMessage(delErr.Error())))
+		scopes = append(scopes, region)
+		_, syncErr := worker.SyncSWASRegion(r.Context(), s.Store, svc, g.GroupKey, region, fallback(g.Remark, maskKey(g.AccessKeyID)), app.NormalizeSiteType(g.SiteType), time.Now())
+		if syncErr != nil {
+			warnings = append(warnings, fmt.Sprintf("%s (%s)：%s", fallback(g.Remark, maskKey(g.AccessKeyID)), region, app.RedactLogMessage(syncErr.Error())))
 		}
 	}
-
 	items, err := s.Store.ListSWASInstances()
+	for i := range items {
+		items[i].SampleValid = swasSampleCurrent(items[i], time.Now())
+	}
 	if err != nil {
 		s.error(w, http.StatusInternalServerError, "读取轻量应用服务器列表失败")
 		return
@@ -550,6 +554,7 @@ func (s *Server) syncSWASInstances(w http.ResponseWriter, r *http.Request, data 
 	}
 	s.Store.AddLog("info", fmt.Sprintf("已同步轻量应用服务器：当前共 %d 台，告警 %d 条", len(items), len(warnings)))
 	s.json(w, http.StatusOK, map[string]any{
+		"regions":  scopes,
 		"success":  true,
 		"items":    items,
 		"data":     items,
@@ -594,8 +599,12 @@ func (s *Server) controlSWASInstance(w http.ResponseWriter, r *http.Request, dat
 		return
 	}
 
-	s.Store.ActionMu.Lock()
-	defer s.Store.ActionMu.Unlock()
+	s.Store.SWASMu.Lock()
+	defer s.Store.SWASMu.Unlock()
+	if s.isDryRun() {
+		s.error(w, 409, "模拟演练期间禁止提交轻量实例操作")
+		return
+	}
 
 	inst, _, svc, status, errMsg := s.resolveSWASAndService(id)
 	if errMsg != "" {
@@ -624,7 +633,10 @@ func (s *Server) controlSWASInstance(w http.ResponseWriter, r *http.Request, dat
 	}
 	inst.Status = nextStatus
 	inst.LastSyncAt = time.Now().Unix()
-	_ = s.Store.UpsertSWASInstance(*inst)
+	if e := s.Store.UpsertSWASInstance(*inst); e != nil {
+		s.error(w, 500, "已提交云端操作，本地状态未保存，请同步复核")
+		return
+	}
 
 	s.Store.AddLog("info", fmt.Sprintf("轻量服务器控制：%s (%s) 已提交 %s 指令", fallback(inst.InstanceName, inst.InstanceID), inst.RegionID, op))
 	s.json(w, http.StatusOK, map[string]any{
@@ -636,6 +648,8 @@ func (s *Server) controlSWASInstance(w http.ResponseWriter, r *http.Request, dat
 }
 
 func (s *Server) saveSWASGuard(w http.ResponseWriter, data map[string]any) {
+	s.Store.SWASMu.Lock()
+	defer s.Store.SWASMu.Unlock()
 	id := int64(number(data["id"], 0))
 	if id <= 0 {
 		s.error(w, http.StatusBadRequest, "缺少轻量服务器 ID")
@@ -651,6 +665,13 @@ func (s *Server) saveSWASGuard(w http.ResponseWriter, data map[string]any) {
 		return
 	}
 
+	if v, ok := data["expectedThreshold"]; ok {
+		baseline, valid := parseStrictFloat(v)
+		if !valid || baseline != inst.ThresholdPercent || truthy(data["expectedEnabled"]) != inst.AutoStopEnabled {
+			s.error(w, http.StatusConflict, "保护配置已在其他页面更新，请重新读取后核对")
+			return
+		}
+	}
 	threshold := inst.ThresholdPercent
 	if rawTh, hasTh := data["thresholdPercent"]; hasTh {
 		parsed, ok := parseStrictFloat(rawTh)
@@ -776,17 +797,17 @@ func (s *Server) modifyInstanceSpec(w http.ResponseWriter, r *http.Request, data
 	}
 	id := int64(number(data["accountId"], 0))
 	instanceType := strings.TrimSpace(stringValue(data["instanceType"]))
-	bandwidthOut := 0
+	var bandwidthOut *int
 	if rawBW, hasBW := data["bandwidthOut"]; hasBW && rawBW != nil && strings.TrimSpace(fmt.Sprint(rawBW)) != "" {
 		bw, ok := parseStrictInt(rawBW)
-		if !ok || bw < 0 || bw > 200 {
-			s.error(w, http.StatusBadRequest, "公网出带宽上限必须在 0 到 200 Mbps 之间")
+		if !ok || bw < 0 || bw > 100 {
+			s.error(w, http.StatusBadRequest, "公网出带宽上限必须在 0 到 100 Mbps 之间")
 			return
 		}
-		bandwidthOut = bw
+		bandwidthOut = &bw
 	}
-	if instanceType == "" && bandwidthOut <= 0 {
-		s.error(w, http.StatusBadRequest, "请至少指定目标实例规格或公网出带宽上限")
+	if (instanceType == "") == (bandwidthOut == nil) {
+		s.error(w, http.StatusBadRequest, "每次只能修改规格或出带宽其中一项")
 		return
 	}
 
@@ -809,11 +830,19 @@ func (s *Server) modifyInstanceSpec(w http.ResponseWriter, r *http.Request, data
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	if err := svc.ModifyInstanceSpec(ctx, acc.RegionID, acc.InstanceID, instanceType, bandwidthOut); err != nil {
+	if acc.InstanceChargeType == "PrePaid" || instanceType != "" && acc.InstanceStatus != "Stopped" || bandwidthOut != nil && (acc.InstanceStatus != "Running" && acc.InstanceStatus != "Stopped" || strings.EqualFold(acc.PublicIPMode, "eip")) {
+		s.error(w, http.StatusConflict, "按量实例改规格需先停机。改普通公网带宽需运行中或已停止，EIP 请使用带宽调控")
+		return
+	}
+	if err := svc.ChangeInstanceSpec(ctx, acc.RegionID, acc.InstanceID, instanceType, bandwidthOut); err != nil {
 		s.error(w, http.StatusBadRequest, "变更实例规格失败: "+err.Error())
 		return
 	}
-	s.Store.AddLog("info", fmt.Sprintf("实例变配已提交：%s (instanceType=%s, bandwidthOut=%d)", accountDisplay(*acc), fallback(instanceType, "-"), bandwidthOut))
+	bwText := "未修改"
+	if bandwidthOut != nil {
+		bwText = strconv.Itoa(*bandwidthOut)
+	}
+	s.Store.AddLog("info", fmt.Sprintf("实例变配已提交：%s (instanceType=%s, bandwidthOut=%s)", accountDisplay(*acc), fallback(instanceType, "-"), bwText))
 	s.json(w, http.StatusOK, map[string]any{
 		"success":      true,
 		"instanceType": instanceType,
@@ -863,8 +892,8 @@ func (s *Server) resizeInstanceDisk(w http.ResponseWriter, r *http.Request, data
 		return
 	}
 	newSize, ok := parseStrictInt(data["newSize"])
-	if !ok || newSize < 20 || newSize > 32768 {
-		s.error(w, http.StatusBadRequest, "云盘目标容量必须在 20 到 32768 GiB 之间")
+	if !ok || newSize < 1 || newSize > 65536 {
+		s.error(w, http.StatusBadRequest, "云盘目标容量必须在 1 到 65536 GiB 之间")
 		return
 	}
 	resizeType := strings.ToLower(strings.TrimSpace(stringValue(data["type"])))
@@ -916,6 +945,14 @@ func (s *Server) resizeInstanceDisk(w http.ResponseWriter, r *http.Request, data
 		return
 	}
 
+	if err := matched.ValidateResize(newSize, resizeType); err != nil {
+		s.error(w, 400, err.Error())
+		return
+	}
+	if newSize > 2048 && !truthy(data["partitionVerified"]) {
+		s.error(w, 400, "超过 2 TiB 前请确认分区支持目标容量，MBR 不可直接扩展到该范围")
+		return
+	}
 	orderID, err := svc.ResizeDisk(ctx, acc.RegionID, diskID, newSize, resizeType)
 	if err != nil {
 		s.error(w, http.StatusBadRequest, "云盘扩容失败: "+err.Error())
@@ -928,7 +965,7 @@ func (s *Server) resizeInstanceDisk(w http.ResponseWriter, r *http.Request, data
 		"diskId":  diskID,
 		"newSize": newSize,
 		"type":    resizeType,
-		"message": "云盘扩容请求已提交",
+		"message": "云盘扩容请求已提交，请复查云盘、分区与文件系统容量",
 	})
 }
 
@@ -1300,9 +1337,11 @@ func (s *Server) saveAccountV4Policy(w http.ResponseWriter, data map[string]any)
 			s.error(w, http.StatusBadRequest, "分时带宽低谷开始与结束时间不能相同")
 			return
 		}
-		if lowMbps < 1 || lowMbps > 1000 || normalMbps < 1 || normalMbps > 1000 {
-			s.error(w, http.StatusBadRequest, "开启分时带宽时，低谷与常规带宽必须在 1 到 1000 Mbps 之间")
-			return
+		for _, value := range []int{lowMbps, normalMbps} {
+			if err := cloud.ValidateBandwidth(*acc, value, s.Store.Observation(id).Mode); err != nil {
+				s.error(w, 400, err.Error())
+				return
+			}
 		}
 	} else {
 		if lowStart != "" {
@@ -1327,12 +1366,44 @@ func (s *Server) saveAccountV4Policy(w http.ResponseWriter, data map[string]any)
 		}
 	}
 
-	if err := s.Store.UpdateAccountResetDay(acc.ID, resetDay); err != nil {
-		s.error(w, http.StatusBadRequest, err.Error())
+	restored := 0
+	if !bwEnabled && acc.BwScheduleActive && truthy(data["restoreNormal"]) {
+		if s.isDryRun() || s.isOperationLocked(*acc) || acc.InstanceStatus != "Running" || acc.SoftBreakerState != "" || s.Store.GetSetting(worker.ThrottleKey(id), "") != "" {
+			s.error(w, 409, "模拟模式、操作锁或应急保护期间不能恢复带宽，计划未修改")
+			return
+		}
+		restored = acc.BwScheduleNormalMbps
+		if restored != normalMbps || acc.InternetBandwidth != acc.BwScheduleLowMbps {
+			s.error(w, 409, "计划或带宽已变化，请先同步后核对")
+			return
+		}
+		if err := cloud.ValidateBandwidth(*acc, restored, s.Store.Observation(id).Mode); err != nil {
+			s.error(w, 400, err.Error())
+			return
+		}
+		adv, ok := s.clientForAccount(*acc).(cloud.AdvancedInstanceClient)
+		if !ok {
+			s.cloudUnavailable(w)
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := adv.ModifyBandwidth(ctx, acc.RegionID, acc.InstanceID, acc.PublicIPMode, acc.EIPAllocationID, restored); err != nil {
+			s.error(w, 409, "带宽恢复未确认，计划未修改，请先同步："+err.Error())
+			return
+		}
+	}
+	if err := s.Store.SaveCycleSchedule(acc.ID, resetDay, bwEnabled, lowStart, lowEnd, lowMbps, normalMbps, restored); err != nil {
+		msg := "策略未保存，请重试"
+		if restored > 0 {
+			msg = "已提交恢复带宽，但本地保存失败，请同步复核"
+		}
+		s.error(w, 500, msg)
 		return
 	}
-	if err := s.Store.UpdateAccountBwSchedule(acc.ID, bwEnabled, lowStart, lowEnd, lowMbps, normalMbps); err != nil {
-		s.error(w, http.StatusBadRequest, err.Error())
+	latest, err := s.Store.Account(id, false)
+	if err != nil || latest == nil {
+		s.error(w, 500, "策略已保存，回读失败，请刷新")
 		return
 	}
 	s.Store.AddLog("info", fmt.Sprintf("更新实例周期与分时策略：%s 重置日=%d 分时带宽=%v (%s-%s, %d/%d Mbps)", accountDisplay(*acc), resetDay, bwEnabled, fallback(lowStart, "-"), fallback(lowEnd, "-"), lowMbps, normalMbps))
@@ -1346,7 +1417,7 @@ func (s *Server) saveAccountV4Policy(w http.ResponseWriter, data map[string]any)
 			"bwScheduleLowEnd":     lowEnd,
 			"bwScheduleLowMbps":    lowMbps,
 			"bwScheduleNormalMbps": normalMbps,
-			"bwScheduleActive":     acc.BwScheduleActive,
+			"bwScheduleActive":     latest.BwScheduleActive, "restoredMbps": restored,
 		},
 		"message": "实例流量周期与分时带宽策略已保存",
 	})
@@ -1517,82 +1588,13 @@ func (s *Server) checkStockWatchNow(w http.ResponseWriter, r *http.Request, data
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
-	zones, zErr := svc.DescribeAvailableZonesWithSpot(ctx, watch.RegionID, watch.InstanceType, "", watch.SpotStrategy)
-	if zErr != nil {
-		s.error(w, http.StatusBadRequest, "查询库存状态失败: "+zErr.Error())
+	result, err := worker.CheckStock(ctx, svc, *watch, time.Now())
+	if err != nil {
+		s.error(w, 400, "检测库存及报价失败："+app.RedactLogMessage(err.Error()))
 		return
 	}
-	matchedZones := make([]string, 0, len(zones))
-	zoneSet := map[string]bool{}
-	for _, z := range zones {
-		zid := strings.TrimSpace(firstMapString([]map[string]any{z}, "ZoneId", "zoneId"))
-		if zid == "" {
-			continue
-		}
-		if watch.ZoneID != "" && !strings.EqualFold(zid, watch.ZoneID) {
-			continue
-		}
-		if !zoneSet[zid] {
-			zoneSet[zid] = true
-			matchedZones = append(matchedZones, zid)
-		}
-	}
-	sort.Strings(matchedZones)
+	liveStatus, matchedZones, bestZone, bestPrice, priceCurrency, spotWarning := result.Status, result.Zones, result.BestZone, result.Price, result.Currency, result.Warning
 	inStock := len(matchedZones) > 0
-	liveStatus := "WithoutStock"
-	if inStock {
-		liveStatus = "WithStock"
-	}
-
-	bestPrice := -1.0
-	bestZone := ""
-	priceCurrency := watch.Currency
-	spotWarning := ""
-	wantSpot := watch.SpotStrategy == "SpotAsPriceGo" || watch.SpotStrategy == "SpotWithPriceLimit" || watch.MaxHourlyPrice > 0
-	if wantSpot {
-		points, pErr := svc.DescribeSpotPriceHistory(ctx, watch.RegionID, watch.InstanceType, watch.ZoneID, "linux", 1)
-		if pErr != nil {
-			spotWarning = app.RedactLogMessage(pErr.Error())
-		} else if len(points) > 0 {
-			latestByZone := map[string]cloud.SpotPricePoint{}
-			for _, pt := range points {
-				if watch.ZoneID != "" && !strings.EqualFold(pt.ZoneID, watch.ZoneID) {
-					continue
-				}
-				cur, exists := latestByZone[pt.ZoneID]
-				if !exists || pt.Timestamp >= cur.Timestamp {
-					latestByZone[pt.ZoneID] = pt
-				}
-			}
-			// Prefer cheapest available zone when in stock; fallback to cheapest zone overall.
-			pickCheapest := func(onlyInStock bool) (cloud.SpotPricePoint, bool) {
-				var chosen cloud.SpotPricePoint
-				found := false
-				for zid, pt := range latestByZone {
-					if onlyInStock && !zoneSet[zid] {
-						continue
-					}
-					if !found || pt.SpotPrice < chosen.SpotPrice {
-						chosen = pt
-						found = true
-					}
-				}
-				return chosen, found
-			}
-			pt, found := pickCheapest(true)
-			if !found {
-				pt, found = pickCheapest(false)
-			}
-			if found {
-				bestPrice = pt.SpotPrice
-				bestZone = pt.ZoneID
-				if pt.Currency != "" {
-					priceCurrency = pt.Currency
-				}
-			}
-		}
-	}
-
 	now := time.Now().Unix()
 	if err := s.Store.UpdateStockWatchResult(watch.ID, liveStatus, bestPrice, now, 0); err != nil {
 		s.error(w, http.StatusInternalServerError, "保存检测结果失败")
@@ -1614,33 +1616,111 @@ func (s *Server) checkStockWatchNow(w http.ResponseWriter, r *http.Request, data
 		"hasSpotPrice":   bestPrice >= 0,
 		"bestZone":       bestZone,
 		"currency":       priceCurrency,
-		"priceMatched":   priceMatched,
-		"warning":        spotWarning,
-		"checkedAt":      now,
+		"priceMatched":   priceMatched, "triggered": result.Triggered, "priceTime": result.Timestamp,
+		"warning":   spotWarning,
+		"checkedAt": now,
 	})
 }
 
 // --- 7. RAM Policy Generator, RAM AK Audit, Batch Import & Sanitized Diagnostics ---
 
+// Policy inputs must not be silently truncated, coerced from a JSON number
+// (UIDs may exceed JS safe integers), or dropped in favor of a wider policy.
+func ramPolicyInputs(r *http.Request, data map[string]any) ([]string, string, []string, error) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, "", nil, fmt.Errorf("RAM 策略查询参数无效")
+	}
+	valid := func(key string) bool { return key == "modules" || key == "accountUid" || key == "regions" }
+	for key := range query {
+		if key != "action" && !valid(key) {
+			return nil, "", nil, fmt.Errorf("不支持的策略参数 %s", key)
+		}
+	}
+	for key := range data {
+		if !valid(key) {
+			return nil, "", nil, fmt.Errorf("不支持的策略参数 %s", key)
+		}
+	}
+	get := func(key string) (any, error) {
+		raw, supplied := data[key]
+		if vs, ok := query[key]; ok {
+			if supplied || len(vs) != 1 {
+				return nil, fmt.Errorf("重复的策略参数 %s", key)
+			}
+			return vs[0], nil
+		}
+		if supplied && raw == nil {
+			return nil, fmt.Errorf("策略参数 %s 不能为空值", key)
+		}
+		return raw, nil
+	}
+	list := func(key string) ([]string, error) {
+		raw, err := get(key)
+		if err != nil {
+			return nil, err
+		}
+		invalid := fmt.Errorf("%s 应为字符串列表或逗号分隔的字符串", key)
+		switch v := raw.(type) {
+		case nil:
+			return nil, nil
+		case string:
+			if key == "regions" && strings.TrimSpace(v) == "" {
+				return nil, nil
+			}
+			return strings.Split(strings.ReplaceAll(v, "，", ","), ","), nil
+		case []any:
+			items := make([]string, len(v))
+			for i, item := range v {
+				value, ok := item.(string)
+				if !ok {
+					return nil, invalid
+				}
+				items[i] = value
+			}
+			return items, nil
+		case []string:
+			return v, nil
+		default:
+			return nil, invalid
+		}
+	}
+	raw, err := get("accountUid")
+	if err != nil {
+		return nil, "", nil, err
+	}
+	uid, ok := raw.(string)
+	if raw != nil && !ok {
+		return nil, "", nil, fmt.Errorf("主账号 UID 请使用数字字符串")
+	}
+	modules, err := list("modules")
+	if err != nil {
+		return nil, "", nil, err
+	}
+	regions, err := list("regions")
+	return modules, uid, regions, err
+}
+
 func (s *Server) generateRAMPolicy(w http.ResponseWriter, r *http.Request, data map[string]any) {
-	modules := parseStringSlice(data["modules"])
-	if len(modules) == 0 && r != nil {
-		modules = parseStringSlice(r.URL.Query().Get("modules"))
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		w.Header().Set("Allow", "GET, POST")
+		s.error(w, http.StatusMethodNotAllowed, "请使用 GET 或 POST")
+		return
 	}
-	accountUID := strings.TrimSpace(stringValue(data["accountUid"]))
-	if accountUID == "" && r != nil {
-		accountUID = strings.TrimSpace(r.URL.Query().Get("accountUid"))
+	modules, uid, regions, err := ramPolicyInputs(r, data)
+	if err != nil {
+		s.error(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	regions := parseStringSlice(data["regions"])
-	if len(regions) == 0 && r != nil {
-		regions = parseStringSlice(r.URL.Query().Get("regions"))
+	result, err := cloud.BuildRAMPolicyDocument(modules, uid, regions)
+	if err != nil {
+		s.error(w, http.StatusBadRequest, err.Error())
+		return
 	}
-	policyJSON, resolved := cloud.BuildRAMPolicyDocument(modules, accountUID, regions)
-	s.json(w, http.StatusOK, map[string]any{
-		"success":    true,
-		"policyJson": policyJSON,
-		"modules":    resolved,
-	})
+	s.json(w, http.StatusOK, struct {
+		Success bool `json:"success"`
+		cloud.RAMPolicyResult
+	}{true, result})
 }
 
 func (s *Server) auditRAMAccessKeys(w http.ResponseWriter, r *http.Request, data map[string]any) {
@@ -1684,7 +1764,7 @@ func (s *Server) auditRAMAccessKeys(w http.ResponseWriter, r *http.Request, data
 			"status":      k.Status,
 			"createDate":  k.CreateDate,
 			"ageDays":     k.AgeDays,
-			"oldWarning":  k.OldWarning,
+			"oldWarning":  k.OldWarning, "ageKnown": k.AgeKnown,
 		})
 	}
 	s.json(w, http.StatusOK, map[string]any{
@@ -2502,6 +2582,14 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "# TYPE ecs_controller_swas_instances_total gauge\n")
 	fmt.Fprintf(&b, "ecs_controller_swas_instances_total %d\n", len(swasList))
 
+	fmt.Fprint(&b, "# HELP ecs_controller_swas_sample_current Whether the latest poll supplied a recent current-month package.\n# TYPE ecs_controller_swas_sample_current gauge\n")
+	for i, sw := range swasList {
+		flag := 0
+		if swasSampleCurrent(sw, time.Now()) {
+			flag = 1
+		}
+		fmt.Fprintf(&b, "ecs_controller_swas_sample_current{index=\"%d\"} %d\n", i+1, flag)
+	}
 	fmt.Fprintf(&b, "# HELP ecs_controller_swas_traffic_used_gb Monthly traffic package used per anonymized SWAS instance in GiB.\n")
 	fmt.Fprintf(&b, "# TYPE ecs_controller_swas_traffic_used_gb gauge\n")
 	for i, sw := range swasList {

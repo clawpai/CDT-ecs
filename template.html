@@ -10,7 +10,8 @@
   <script src="static/js/boot-init.js?v=__ASSET_VERSION__-art2"></script>
   <link rel="stylesheet" href="static/css/app.css?v=__ASSET_VERSION__-cost8">
   <link rel="stylesheet" href="static/css/layout.css?v=__ASSET_VERSION__">
-  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes13-art2">
+  <link rel="stylesheet" href="static/css/themes.css?v=__ASSET_VERSION__-themes13-art3">
+  <link rel="stylesheet" href="static/css/overview.css?v=__ASSET_VERSION__-guard1">
 </head>
 <body>
 <div id="app" v-cloak :class="{'no-motion':!allowMotion}">
@@ -140,7 +141,7 @@
               </div>
               <div class="style-popover-list" role="group" aria-label="主题">
                 <button v-for="t in themeList" :key="'top-'+t.id" type="button" class="style-option" :class="{ active: uiStyle === t.id }" :aria-pressed="uiStyle === t.id" data-share-safe @click="setUiStyle(t.id, $event)">
-                  <img class="style-option-thumb" :src="t.logo" alt="" draggable="false">
+                  <img class="style-option-thumb" :src="t.id==='classic' && isDark ? 'static/img/umaru-room-preview.webp' : t.preview" decoding="async" alt="" draggable="false">
                   <span class="style-option-meta">
                     <span class="style-option-title">
                       <span>{{ t.name }}</span>
@@ -213,7 +214,7 @@
           <button type="button" class="btn btn-ghost btn-xs" aria-label="暂不提醒" @click="dismissReleaseBanner">暂不提醒</button>
         </div>
       </div>
-      <div class="notice notice-warn" v-if="config.dry_run">自动控制模拟中 · 自动保护暂停，手动操作仍生效</div>
+      <div class="notice notice-warn" v-if="config.dry_run">模拟演练中 · 自动保护与受控云端写入暂停</div>
       <template v-if="activeTab==='dashboard'">
         <section v-if="initialDataLoaded && !config.Accounts.length && !instances.length && !readError" class="bento-card empty-box welcome">
           <theme-scene :theme="uiStyle"></theme-scene>
@@ -234,7 +235,7 @@
               </div>
               <div class="usage-number"><strong>{{displayUsedGb}}</strong> GB <small v-if="summary.valid">/ {{Number(summary.max.toFixed(2))}} GB</small></div>
               <div class="meter-line">
-                <div class="glow-meter" aria-hidden="true"><div class="glow-meter-fill" :class="multiPool?'':meterState(summary.pct)" :style="{width: Math.min(100,summary.pct)+'%'}"></div><i v-if="!multiPool" class="glow-meter-pin" :style="{left:savedThreshold+'%'}"></i></div>
+                <div class="glow-meter" aria-hidden="true"><div class="glow-meter-fill" :class="multiPool?'':meterState(summary.pct)" :style="{transform:'scaleX('+Math.min(1,summary.pct/100)+')'}"></div><i v-if="!multiPool" class="glow-meter-pin" :style="{left:savedThreshold+'%'}"></i></div>
                 <b>{{summary.valid?formatPct(summary.pct):'—'}}</b>
               </div>
               <div class="under-meter">
@@ -243,7 +244,7 @@
               </div>
               <div v-if="pools.length" class="filter-wrap" style="gap:5px;margin-top:8px;align-items:center">
                 <button type="button" class="tag" :class="protectionGradeMeta(overviewTrafficCertainty.worstGrade).cls" style="border:0;cursor:pointer" :title="overviewTrafficCertainty.note" data-share-safe @click="activeTab='settings';settingsSubTab='protection'">{{ protectionGradeMeta(overviewTrafficCertainty.worstGrade).label }}</button>
-                <span class="tag tag-muted" title="流量保护按本地探针、云监控 CMS、账号级 CDT 账单三源取最大值触发">{{ trafficSourceLabel(overviewTrafficCertainty.dominantSource) }}</span>
+                <span class="tag tag-muted" title="每台比较探针与 CMS 后合计，再与整池 CDT 比较">{{ trafficSourceLabel(overviewTrafficCertainty.dominantSource) }}</span>
                 <span v-if="overviewTrafficCertainty.running > 0" class="tag tag-muted">探针 {{ overviewTrafficCertainty.probeOnline }}/{{ overviewTrafficCertainty.running }}</span>
                 <span v-if="overviewTrafficCertainty.throttled > 0" class="tag tag-warn">已限速 {{ overviewTrafficCertainty.throttled }} 台</span>
                 <span v-else-if="config.auto_throttle_enabled" class="tag tag-signal">自动限速 {{ config.auto_throttle_percent }}%→{{ config.auto_throttle_mbps }}M</span>
@@ -252,7 +253,7 @@
             <section class="bento-card trend">
               <div class="row-between">
                 <h2><sticker name="trend"></sticker>出站趋势</h2>
-                <div class="seg-group"><button v-for="(label,k) in {'24h':'24 小时','7d':'7 天','30d':'30 天'}" class="seg-btn" :class="{active:dashboardChartRange===k}" :aria-pressed="dashboardChartRange===k" data-share-safe @click="dashboardChartRange=k">{{label}}</button></div>
+                <div class="seg-group range-track" :class="'range-'+dashboardChartRange"><button v-for="(label,k) in {'24h':'24 小时','7d':'7 天','30d':'30 天'}" class="seg-btn" :class="{active:dashboardChartRange===k}" :aria-pressed="dashboardChartRange===k" data-share-safe @click="dashboardChartRange=k">{{label}}</button></div>
               </div>
               <div v-show="trendPoints.length" ref="trendChartEl" class="chart-stage" role="img" :aria-label="'出站趋势，'+trendPoints.length+' 个采样点'"></div>
               <div v-if="!trendPoints.length" class="empty-box chart-stage">还没有历史采样</div>
@@ -276,6 +277,52 @@
             </button>
           </div>
           </div>
+          <section v-if="pools.length" class="signal-panel" :class="{'signal-alert':safety.risk||safety.unknown}">
+            <div class="signal-row">
+              <button class="signal-lead" type="button" data-share-safe :aria-expanded="evidence" aria-controls="source-detail" @click="evidence=!evidence">
+                <span class="signal-symbol" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 13h5l3-8 4 14 3-9 2 3h3"/></svg></span>
+                <span class="signal-caption">
+                  <strong>{{ safety.status }}</strong>
+                  <span v-if="wallPool">池 {{poolNumber(wallPool)}} · {{safety.risk?'超出保护线':'距保护线'}} <b>{{gb(Math.abs(safety.critical.distance))}}</b></span>
+                  <span v-else>等待可信样本</span>
+                </span>
+                <svg class="signal-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg>
+              </button>
+              <div class="signal-tools">
+                <button type="button" class="signal-btn" data-share-safe @click="poolCompare=true" v-if="pools.length>1">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h12M4 19h7"/></svg>对比流量池
+                </button>
+                <button type="button" class="signal-btn wall-button" data-share-safe @click="wall=true">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4M6 12l4-3 4 2 4-4"/></svg>值守大屏
+                </button>
+              </div>
+            </div>
+            <div id="source-detail" class="source-fold" :aria-hidden="!evidence" :inert="!evidence">
+              <div>
+                <div class="source-inner">
+                  <div class="source-lines">
+                    <div v-for="src in samples" :key="src.id" class="source-cell">
+                      <span>{{src.label}}<b>{{ gb(src.value) }}</b></span>
+                      <span class="signal-bar"><i :style="{transform:'scaleX('+src.ratio/100+')'}"></i></span>
+                      <small>{{src.coverage}} · {{src.value==null?'暂无读数':'最近 '+src.age}}</small>
+                    </div>
+                  </div>
+                  <div class="source-reason">
+                    <strong>用量怎么算</strong>
+                    <p>逐台比较有效的 CMS 与探针读数，取较大值再求和。每池与 CDT 账本比较取大，分池判断保护线。来源缺失时不按零计。</p>
+                    <p v-if="wallPool">池 {{poolNumber(wallPool)}} · 已用 {{gb(wallPool.used)}} / {{gb(wallPool.max)}} · 保护线 {{gb(wallPool.max*savedThreshold/100)}}</p>
+                    <p v-if="safety.unknown" class="warn">{{safety.unknown}} 个池缺少近期有效样本，请复核读数。历史用量不代表实时费用。</p>
+                    <p v-if="config.dry_run || savedAction==='notify_only'">{{config.dry_run?'演练模式，不会执行自动保护':'当前仅通知，不会自动停机'}}</p>
+                  </div>
+                </div>
+                <div class="signal-events">
+                  <button class="pin-switch" type="button" role="switch" :aria-checked="eventPins" data-share-safe @click="eventPins=!eventPins"><i></i>趋势事件</button>
+                  <span v-for="(evt,n) in events.slice(0,4)" :key="n">{{evt.time.slice(5)}} · {{evt.kind}}</span>
+                  <small v-if="!events.length">此时段没有可展示的换班、限速或流量停机记录</small>
+                </div>
+              </div>
+            </div>
+          </section>
           <div v-if="alertList.length || poolWarnings.length" class="notice notice-warn overview-warning">
             <span :title="[alertList.length ? (alertList.length + ' 台实例需关注：' + issue(alertList[0])) : '', poolWarningSummary].filter(Boolean).join(' · ')">
               <template v-if="alertList.length"><strong>{{alertList.length}} 台实例需关注　</strong>{{issue(alertList[0])}}<template v-if="poolWarningSummary"> · {{poolWarningSummary}}</template></template>
@@ -682,7 +729,7 @@
           <div class="card-head bordered">
             <div>
               <h2 class="card-title"><sticker name="list"></sticker>轻量应用服务器 (SWAS) <small v-if="swasState.items.length">{{ swasState.items.length }} 台</small></h2>
-              <p class="card-sub">监控阿里云轻量应用服务器月度流量包余量、超阈自动停机保护、电源控制与防火墙规则</p>
+              <p class="card-sub">仅同步所选或各账号的默认地域。旧样本仅供参考，流量包缺失时自动停机暂停。</p>
             </div>
             <div class="swas-toolbar">
               <select class="select" data-share-safe v-model="swasState.selectedAccountIdx" aria-label="轻量同步账号">
@@ -693,18 +740,19 @@
                 <option value="">按账号默认地域</option>
                 <option v-for="r in REGIONS" :key="'swas-reg-'+r.id" :value="r.id">{{ r.name }}</option>
               </select>
-              <button class="btn btn-primary btn-sm" :disabled="swasState.syncing || !config.Accounts.length" @click="syncSWASInstancesNow">
+              <button class="btn btn-primary btn-sm" :disabled="swasState.syncing || Object.values(swasState.busyIds).some(Boolean) || !config.Accounts.length" @click="syncSWASInstancesNow">
                 <sticker name="sync"></sticker>{{ swasState.syncing ? '同步中...' : '同步轻量实例' }}
               </button>
             </div>
           </div>
           <div class="card-body stack">
+            <div v-if="swasState.scopes?.length" class="text-xs text-muted">最近请求的地域 · {{ swasState.scopes.join(' / ') }}。下方保留所有已纳管地域。</div>
             <div v-if="swasState.error" class="notice notice-cutoff">{{ privacy ? '轻量服务器同步暂不可用' : swasState.error }}</div>
-            <div v-for="(w, wi) in swasState.warnings" :key="'swas-w-'+wi" class="notice notice-warn">{{ privacy ? '部分账号或地域暂未授权 swas 权限' : w }}</div>
+            <div v-for="(w, wi) in swasState.warnings" :key="'swas-w-'+wi" class="notice notice-warn">{{ privacy ? '部分账号或地域同步异常，待复核' : w }}</div>
             <div v-if="swasState.loading && !swasState.items.length" class="empty-box" style="padding:28px">读取轻量应用服务器列表中...</div>
             <div v-else-if="!swasState.items.length" class="empty-box" style="padding:32px">
               <div class="fw-600">暂未同步到轻量应用服务器 (SWAS)</div>
-              <p class="text-sm text-muted" style="margin:0;max-width:48ch">选择上方账号与地域后点击「同步轻量实例」。若使用 RAM 子账号，请确保已在 RAM 权限生成器中勾选 <code>swas</code> 模块。</p>
+              <p class="text-sm text-muted" style="margin:0;max-width:48ch">选择上方账号与地域后点击「同步轻量实例」。若使用 RAM 子账号，请确保已在 RAM 权限生成器中勾选 <code>swas</code>。启停保护另选 <code>swas_control</code>，防火墙另选 <code>swas_firewall</code>。</p>
             </div>
             <div v-else class="inst-card-grid swas-grid">
               <article v-for="(sw, sIdx) in swasState.items" :key="'swas-'+sw.id" class="inst-card swas-card">
@@ -746,23 +794,30 @@
                   </div>
                 </div>
                 <div class="stack" style="gap:4px">
-                  <div class="row-between text-xs">
+                  <small v-if="!sw.sampleValid || !sw.sampleAt || nowTick-sw.sampleAt>1200" class="tag tag-warn">采样待复核 · {{ sw.sampleAt ? '历史值 '+formatTime(sw.sampleAt) : '暂无有效流量数据' }}</small>
+                  <small v-else class="text-xs text-muted">{{ sw.sampleCycle }} · {{ formatTime(sw.sampleAt) }} 采集</small>
+                  <div v-if="sw.sampleAt" class="row-between text-xs">
                     <span>月流量包 <strong class="mono">{{ Number(sw.trafficUsedGb || 0).toFixed(2) }} / {{ Number(sw.trafficTotalGb || 0).toFixed(0) }} GB</strong></span>
                     <span class="mono text-muted">余 {{ Number(sw.trafficRemainingGb || 0).toFixed(2) }} GB ({{ formatPct(swasUsagePercent(sw)) }})</span>
                   </div>
-                  <div class="glow-meter">
+                  <div v-if="sw.sampleAt" class="glow-meter">
                     <div class="glow-meter-fill" :class="meterState(swasUsagePercent(sw))" :style="{width:Math.min(100, swasUsagePercent(sw))+'%'}"></div>
                     <i class="glow-meter-pin" :style="{left:Math.min(100, Math.max(10, sw.thresholdPercent || 95))+'%'}"></i>
                   </div>
                 </div>
+                <div v-if="swasGuardDraft[sw.id]?.conflict" class="notice notice-warn">
+                   保护策略已在其他页面更新。当前保存值 {{ sw.thresholdPercent }}% · {{ sw.autoStopEnabled?'已启用':'已关闭' }}，本地草稿仍保留。
+                   <button class="btn btn-xs" @click="resetSwasDraft(sw)">放弃草稿并重载</button>
+                   <button class="btn btn-xs" @click="swasGuardDraft[sw.id].baseThreshold=sw.thresholdPercent;swasGuardDraft[sw.id].baseEnabled=sw.autoStopEnabled;swasGuardDraft[sw.id].conflict=false">保留草稿再核对</button>
+                </div>
                 <div v-if="swasGuardDraft[sw.id]" class="swas-guard-row sub-glass">
                   <div class="row" style="gap:6px;flex-wrap:wrap;flex:1">
                     <label class="text-xs text-muted" style="display:inline-flex;align-items:center;gap:4px">阈值%
-                      <input class="input mono" style="width:68px;padding:4px 7px;min-height:28px" type="number" min="10" max="100" step="1" v-model.number="swasGuardDraft[sw.id].thresholdPercent">
+                      <input class="input mono" style="width:68px;padding:4px 7px;min-height:28px" type="number" min="10" max="100" step="1" :disabled="swasState.busyIds['guard-'+sw.id]" v-model.number="swasGuardDraft[sw.id].thresholdPercent">
                     </label>
-                    <label class="switch text-xs"><input type="checkbox" v-model="swasGuardDraft[sw.id].autoStopEnabled"><span class="switch-track"></span><span>超阈自动停机</span></label>
+                    <label class="switch text-xs"><input type="checkbox" :disabled="swasState.busyIds['guard-'+sw.id]" v-model="swasGuardDraft[sw.id].autoStopEnabled"><span class="switch-track"></span><span>超阈自动停机</span></label>
                   </div>
-                  <button class="btn btn-xs btn-primary" :disabled="swasState.busyIds['guard-'+sw.id]" @click="saveSWASGuard(sw)">
+                  <button class="btn btn-xs btn-primary" :disabled="swasGuardDraft[sw.id].conflict || swasState.busyIds['guard-'+sw.id] || swasState.syncing" @click="saveSWASGuard(sw)">
                     <sticker name="save"></sticker>{{ swasState.busyIds['guard-'+sw.id] ? '保存中...' : '保存阈值' }}
                   </button>
                 </div>
@@ -1240,15 +1295,16 @@
                   <td>
                     <div class="filter-wrap" style="gap:6px">
                       <span class="tag" :class="sw.lastStatus==='WithStock' ? 'tag-live' : sw.lastStatus==='WithoutStock' ? 'tag-cutoff' : 'tag-muted'">
-                        {{ sw.lastStatus==='WithStock' ? '有库存' : sw.lastStatus==='WithoutStock' ? '暂无库存' : '待检测' }}
+                        {{ sw.lastStatus==='WithStock' ? '有库存' : sw.lastStatus==='WithoutStock' ? '暂无库存' : sw.lastStatus==='Unknown' ? '库存待确认' : sw.lastStatus==='Error' ? '检测失败' : '待检测' }}
                       </span>
                       <span v-if="sw.lastPrice > 0" class="mono text-xs fw-600">
-                        现价 {{ formatMoneyPrecise(sw.lastPrice, sw.currency || siteDefaultCurrency(sw.siteType), true) }}/h<span v-if="formatCnyApprox(sw.lastPrice, sw.currency || siteDefaultCurrency(sw.siteType), true)" class="text-muted fw-400"> ({{ formatCnyApprox(sw.lastPrice, sw.currency || siteDefaultCurrency(sw.siteType), true) }})</span>
+                        上次有效报价 {{ formatMoneyPrecise(sw.lastPrice, sw.currency || siteDefaultCurrency(sw.siteType), true) }}/h<span v-if="formatCnyApprox(sw.lastPrice, sw.currency || siteDefaultCurrency(sw.siteType), true)" class="text-muted fw-400"> ({{ formatCnyApprox(sw.lastPrice, sw.currency || siteDefaultCurrency(sw.siteType), true) }})</span>
                       </span>
                     </div>
                     <div v-if="sw.lastCheckedAt" class="text-xs text-muted" style="margin-top:2px">最近检测 {{ formatTime(sw.lastCheckedAt) }}</div>
                     <div v-if="stockWatches.liveResults[sw.id]" class="text-xs text-muted" style="margin-top:2px">
                       <template v-if="stockWatches.liveResults[sw.id].availableZones?.length">可用区：<mosaic v-if="privacy" :seed="swi+65" label="可用区已打码"></mosaic><span v-else class="mono">{{ stockWatches.liveResults[sw.id].availableZones.join(', ') }}</span></template>
+                      <span v-if="stockWatches.liveResults[sw.id].priceTime && !privacy"> · {{stockWatches.liveResults[sw.id].bestZone}} · {{formatTime(stockWatches.liveResults[sw.id].priceTime)}}</span>
                       <span v-if="!privacy && stockWatches.liveResults[sw.id].warning" class="warn"> · {{ stockWatches.liveResults[sw.id].warning }}</span>
                     </div>
                   </td>
@@ -1392,19 +1448,21 @@
                   <div class="row" style="gap:6px;flex-wrap:wrap">
                     <strong class="text-sm"><mosaic v-if="privacy" :seed="ci+71" label="账号已打码"></mosaic><template v-else>{{ item.remark }}</template></strong>
                     <span class="tag tag-muted">{{ item.siteType === 'international' ? '国际站' : '中国站' }}</span>
-                    <span v-if="item.error" class="tag tag-warn">查询受限</span>
+                    <span v-if="item.pending" class="tag tag-warn">已提交 · 待确认</span>
+                    <span v-else-if="!item.known" class="tag tag-warn">状态未知</span>
                     <span v-else-if="item.enabled" class="tag tag-live">已开通 CDT</span>
-                    <span v-else class="tag tag-cutoff">未开通 CDT（按普通按量高价计费！）</span>
+                    <span v-else class="tag tag-cutoff">未开通 CDT · 请核对计费</span>
                     <span v-if="item.crossBorderKnown" class="tag" :class="item.crossBorderEnabled ? 'tag-signal' : 'tag-muted'">{{ item.crossBorderEnabled ? '跨境 CDT 已开通' : '跨境 CDT 未开通' }}</span>
                   </div>
                   <div class="row" style="gap:6px">
                     <span v-if="item.checkedAt" class="text-xs text-muted">{{ formatTime(item.checkedAt) }}</span>
-                    <button v-if="!item.enabled && !item.error" class="btn btn-primary btn-xs" :disabled="cdtDiag.openingKey === item.groupKey" @click="openCDTServiceForOwner(item)">
+                    <button v-if="item.known && !item.enabled && !item.pending" class="btn btn-primary btn-xs" :disabled="!!cdtDiag.openingKey" @click="openCDTServiceForOwner(item)">
                       <sticker name="power"></sticker>{{ cdtDiag.openingKey === item.groupKey ? '开通中...' : '一键开通 CDT' }}
                     </button>
                   </div>
                 </div>
-                <div v-if="item.error" class="text-xs text-muted">{{ privacy ? '需 cdt:GetCdtServiceStatus 权限或云端查询超时' : item.error }}</div>
+                <div v-if="item.error" class="text-xs text-muted">{{ privacy ? '状态或流量明细未能更新，请检查授权或服务状态' : item.error }}</div>
+                <small class="text-xs text-muted">跨境状态{{ item.crossBorderKnown?'已确认':'未知' }} · {{ item.regionsAt ? (item.stale?'历史明细 ':'明细更新 ')+formatTime(item.regionsAt) : '无当月有效明细' }}</small>
                 <div v-if="item.regions && item.regions.length" class="cdt-region-list">
                   <span v-for="(r, ri) in item.regions" :key="'cdtr-'+ci+'-'+ri" class="cdt-region-chip mono">
                     <span>{{ regionName(r.regionId) }} · {{ Number(r.trafficGb || 0).toFixed(2) }} GB</span>
@@ -1714,9 +1772,10 @@
             <div class="sub-glass v4-cost-guard-box stack" style="gap:10px">
               <div class="row-between" style="flex-wrap:wrap;gap:6px">
                 <div>
-                  <strong class="text-sm">日费用突增自动防护 (Daily Cost Guard)</strong>
-                  <div class="text-xs text-muted">当单账号当日账单触及下方硬顶上限或翻倍异常阈值时，除推送告警外可选自动限速或省钱停机兜底</div>
+                  <strong class="text-sm">已出账费用护栏</strong>
+                  <div class="text-xs text-muted">只对北京时间当日已出账金额触发。实例账单可能延迟约 24 小时，不能保证实时止损。历史回补仅用于记录和提醒。</div>
                 </div>
+                <small class="text-xs text-muted">{{ insights.costs?.length ? '最近账单日 '+insights.costs[0].day+' · 采集 '+(insights.costs[0].updatedAt?formatTime(insights.costs[0].updatedAt):'未知') : '尚无有效费用明细，不能视为零消费' }}</small>
                 <span class="tag" :class="preferences.cost_guard_action==='stop_charging' ? 'tag-cutoff' : preferences.cost_guard_action==='throttle_5m' ? 'tag-warn' : 'tag-live'">
                   {{ preferences.cost_guard_action==='stop_charging' ? '自动省钱停机' : preferences.cost_guard_action==='throttle_5m' ? '自动限速 5M' : '仅推送告警' }}
                 </span>
@@ -1890,13 +1949,17 @@
               <div><h2 class="card-title">Telegram 机器人</h2><p class="card-sub">双向控机、重启、余额与流量查询 + 用户 ID 白名单保护</p></div>
               <div class="row">
                 <button class="btn btn-sm" :disabled="testingChannel === 'telegram'" @click="testNotification('telegram')"><sticker name="send"></sticker>{{ testingChannel === 'telegram' ? '发送中...' : '发送测试' }}</button>
-                <label class="switch"><input type="checkbox" v-model="config.Notification.telegram.enabled"><span class="switch-track"></span></label>
+                <label class="switch"><input type="checkbox" aria-label="启用 Telegram 通知" v-model="config.Notification.telegram.enabled"><span class="switch-track"></span></label>
               </div>
             </div>
             <div class="card-body form-grid-3">
+              <div class="tg-control-setting">
+                <div><strong>接收 Telegram 控机指令</strong><small>{{config.Notification.telegram.control?'使用长轮询接收指令。一个机器人只能由一处接收更新。':'仅发送通知。重新启用后请发送 /status 获取新按钮，旧指令不会补执行。'}}</small></div>
+                <label class="switch"><input type="checkbox" aria-label="接收 Telegram 控机指令" v-model="config.Notification.telegram.control"><span class="switch-track"></span></label>
+              </div>
               <div class="field"><label class="field-label">Bot Token</label><mosaic v-if="privacy" class="field-mask" label="设置项已打码"></mosaic><input v-else class="input mono" type="password" v-model="config.Notification.telegram.token"></div>
               <div class="field"><label class="field-label">Chat ID</label><mosaic v-if="privacy" class="field-mask" label="设置项已打码"></mosaic><input v-else class="input mono" v-model="config.Notification.telegram.chat_id"></div>
-              <div class="field"><label class="field-label">用户 ID 白名单（逗号分隔）</label><mosaic v-if="privacy" class="field-mask" label="设置项已打码"></mosaic><input v-else class="input mono" v-model="config.Notification.telegram.allowed_user_ids" placeholder="留空仅限 Chat ID"></div>
+              <div class="field"><label class="field-label">用户 ID 白名单（逗号分隔）</label><mosaic v-if="privacy" class="field-mask" label="设置项已打码"></mosaic><input v-else class="input mono" v-model="config.Notification.telegram.allowed_user_ids" placeholder="群聊必填，私聊留空时仅限本人"></div>
               <div class="field"><label class="field-label">危险操作确认超时 (秒)</label><input class="input mono" type="number" min="30" max="600" v-model.number="config.Notification.telegram.confirm_ttl"></div>
               <div class="field">
                 <label class="field-label">代理模式</label>
@@ -1949,14 +2012,14 @@
 
         <div v-if="settingsSubTab === 'apikeys'" class="bento-card bento-enter">
           <div class="card-head bordered">
-            <div><h2 class="card-title">分级 API 密钥（适配桌面小组件与脚本）</h2><p class="card-sub">脱敏密钥仅允许 GET /api/v1/widget/summary，不含账号、实例编号和 IP。</p></div>
+            <div><h2 class="card-title">分级 API 密钥（适配桌面小组件与脚本）</h2><p class="card-sub">所有密钥均可读取 /metrics。widget 另可获取脱敏摘要，read 可查看账号与实例详情，control 可开机、停机和重启。</p></div>
           </div>
           <div class="card-body stack">
             <div class="form-grid-3">
               <div class="field"><label class="field-label">密钥名称</label><mosaic v-if="privacy" class="field-mask" label="设置项已打码"></mosaic><input v-else class="input" v-model="newKeyForm.name" placeholder="iPhone 桌面小组件"></div>
               <div class="field">
                 <label class="field-label">权限范围</label>
-                <select class="select" v-model="newKeyForm.scopes">
+                <select class="select" v-model="newKeyForm.scopes" :disabled="newKeyForm.busy">
                   <option value="read">仅查询 (read)</option>
                   <option value="widget">脱敏小组件 (widget)</option>
                   <option value="read,control">查询与控机 (read,control)</option>
@@ -1970,13 +2033,13 @@
             </div>
             <div class="code-block" v-if="privacy"><mosaic label="密钥和站点已打码"></mosaic></div><div class="code-block" v-else-if="newKeyForm.scopes==='widget'">GET {{currentOrigin}}/api/v1/widget/summary<br>Authorization: Bearer {{newKeyForm.createdRawKey||'ecsk_你的密钥'}}</div>
             <div class="code-block" v-else>curl -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你的密钥' }}" {{ currentOrigin }}/api/v1/summary
-curl -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你的密钥' }}" {{ currentOrigin }}/api/v1/instances
-curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你的密钥' }}" -H "Content-Type: application/json" -d '{"action":"reboot"}' {{ currentOrigin }}/api/v1/instances/1/action</div>
+curl -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你的密钥' }}" {{ currentOrigin }}/api/v1/instances<template v-if="newKeyForm.scopes.includes('control')">
+curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你的密钥' }}" -H "Content-Type: application/json" -d '{"action":"reboot"}' {{ currentOrigin }}/api/v1/instances/1/action</template></div>
             <div class="sub-glass stack v4-prom-card" style="gap:8px">
               <div class="row-between" style="flex-wrap:wrap;gap:6px">
                 <div class="row" style="gap:6px;flex-wrap:wrap">
                   <strong class="text-sm">Prometheus 指标采集 (GET /metrics)</strong>
-                  <span class="tag tag-signal">支持 widget / read 密钥</span>
+                  <span class="tag tag-signal">支持 widget / read / control 密钥</span>
                 </div>
                 <button v-if="!privacy" type="button" class="btn btn-xs" @click="copyText(prometheusScrapeConfig, 'Prometheus 抓取配置已复制')"><sticker name="copy"></sticker>复制配置</button>
               </div>
@@ -2075,7 +2138,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
               <div class="theme-studio-grid" role="group" aria-label="选择界面主题风格">
                 <button v-for="t in themeList" :key="'studio-'+t.id" type="button" class="theme-studio-card" :class="{ active: uiStyle === t.id }" :aria-pressed="uiStyle === t.id" data-share-safe @click="setUiStyle(t.id, $event)">
                   <div class="theme-studio-banner">
-                    <img class="studio-hero" decoding="async" loading="lazy" :src="t.hero" alt="" draggable="false">
+                    <img class="studio-hero" decoding="async" loading="lazy" :src="t.id==='classic' && isDark ? 'static/img/umaru-room-preview.webp' : t.preview" alt="" draggable="false">
                     <span class="studio-check" v-if="uiStyle === t.id" aria-hidden="true"><sticker name="save"></sticker></span>
                   </div>
                   <div class="theme-studio-top">
@@ -2350,8 +2413,77 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
     </div>
   </div></div>
 
+  <div v-if="poolCompare" class="modal-scrim pool-compare" v-layer @click.self="poolCompare=false">
+    <section role="dialog" aria-modal="true" aria-labelledby="pool-list-title" class="modal-box">
+      <div class="modal-head"><h3 id="pool-list-title">对比流量池</h3><button type="button" class="btn btn-xs" aria-label="关闭对比" @click="poolCompare=false">关闭</button></div>
+      <div class="modal-body">
+        <button type="button" class="pool-choice" :aria-pressed="poolIndex===-1" @click="selectPool(-1)">全部流量池 <span>{{pools.length}} 个池</span></button>
+        <button type="button" v-for="(pool,i) in pools" :key="i" class="pool-choice" :aria-pressed="poolIndex===i" @click="selectPool(i)">
+          <span class="choice-title">{{privacy?'流量池 '+(i+1):pool.name}}<small>{{pool.available?gb(pool.used)+' / '+gb(pool.max):'等待采样'}}</small></span>
+          <span class="choice-usage">{{pool.available?'距保护 '+gb(pool.headroom):'未确认'}}<span class="signal-bar"><i :style="{transform:'scaleX('+Math.min(1,(pool.percent||0)/100)+')'}"></i><em :style="{left:savedThreshold+'%'}"></em></span></span>
+        </button>
+      </div>
+    </section>
+  </div>
+  <div v-if="wall" v-layer class="modal-scrim wall-scrim" @click.self="wall=false">
+    <section role="dialog" aria-modal="true" aria-labelledby="wall-title" class="watch-wall" :class="{'wall-risk':safety.risk}">
+      <header class="wall-head">
+        <div><h2 id="wall-title">流量值守</h2><small>只读 · 匿名显示 · {{ config.dry_run?'模拟演练':savedAction==='notify_only'?'只通知':savedThreshold+'% 保护线' }}</small></div>
+        <div class="wall-controls">
+          <select v-if="pools.length>1" v-model="poolIndex" aria-label="大屏流量池">
+            <option :value="-1">全部流量池</option><option v-for="(p,i) in pools" :key="i" :value="i">流量池 {{i+1}}</option>
+          </select>
+          <button class="signal-btn" aria-label="退出值守大屏" @click="wall=false">退出 <span aria-hidden="true">×</span></button>
+        </div>
+      </header>
+      <div class="wall-grid">
+        <figure class="wall-gauge" data-picture aria-label="最接近保护线的流量池">
+          <figcaption>{{wallPool?(multiPool?'距保护线最近 · ':'')+'流量池 '+poolNumber(wallPool):'暂无有效数据'}}</figcaption>
+          <div class="gauge-face">
+            <svg viewBox="0 0 360 212" aria-hidden="true">
+              <path d="M30 178A150 150 0 0 1 330 178" class="gauge-track"/>
+              <path v-if="wallPool" d="M30 178A150 150 0 0 1 330 178" class="gauge-fill" pathLength="100" :stroke-dasharray="wallRatio+' 100'"/>
+              <path v-for="(angle,i) in wallTicks" :key="i" :transform="'rotate('+angle+' 180 178)'" :d="i%5?'M180 44v4':'M180 44v9'" stroke="#7598a9" stroke-width="1.25"/>
+              <path d="M180 16v24" :transform="'rotate('+(savedThreshold*1.8-90)+' 180 178)'" stroke="#ffb46c" stroke-width="3" stroke-linecap="round"/>
+              <text x="26" y="202" text-anchor="middle">0</text><text x="334" y="202" text-anchor="middle">100%</text>
+            </svg>
+            <div class="gauge-label"><strong>{{wallPool?formatPct(wallPool.percent):'—'}}</strong><span>{{wallPool?gb(wallPool.used)+' / '+gb(wallPool.max):'等待采样'}}</span></div>
+          </div>
+          <div class="wall-values">
+            <div><small>{{safety.risk?'超出保护线':'距保护线'}}</small><b>{{wallPool?gb(Math.abs(safety.critical.distance)):'—'}}</b></div>
+            <div><small>剩余额度</small><b>{{wallPool?gb(wallPool.remaining):'—'}}</b></div>
+            <div><small>运行中</small><b>{{wallPool?.runningCount??'—'}} 台</b></div>
+          </div>
+        </figure>
+        <section class="wall-trend">
+          <div class="wall-head">
+            <h3>{{multiPool?'全部流量池':'所选流量池'}} · 出站趋势</h3>
+            <div class="range-track" :class="'range-'+dashboardChartRange">
+              <button v-for="(label,k) in {'24h':'24 小时','7d':'7 天','30d':'30 天'}" :key="k" :aria-pressed="dashboardChartRange===k" @click="dashboardChartRange=k">{{label}}</button>
+            </div>
+          </div>
+          <div class="wall-chart" v-show="trendPoints.length" ref="wallEl" role="img" :aria-label="'累计出站，'+trendPoints.length+' 个采样点'"></div>
+          <div class="wall-chart empty-box" v-if="!trendPoints.length">暂无历史采样</div>
+          <small>实例历史汇总 · 不重复计入整池 CDT 读数</small>
+        </section>
+      </div>
+      <div class="wall-status" :class="{'wall-unknown':safety.unknown || readError}">
+        <i></i><strong>{{readError?'刷新异常':safety.status}}</strong>
+        <span>{{readError?'请退出大屏检查连接':!pools.length?'等待流量池数据':safety.unknown?'有 '+safety.unknown+' 个池缺少近期样本，当前读数仅供参考':multiPool?'各池独立判断，不跨池抵扣':'保护线 '+gb(wallPool?.max*savedThreshold/100)}}</span>
+      </div>
+      <div class="source-lines">
+        <div v-for="src in samples" :key="src.id" class="source-cell">
+          <span>{{src.label}} <b>{{gb(src.value)}}</b></span><span class="signal-bar"><i :style="{transform:'scaleX('+src.ratio/100+')'}"></i></span>
+          <small>{{src.coverage}} · {{src.value==null?'暂无读数':'最近 '+src.age}}</small>
+        </div>
+      </div>
+      <footer class="wall-foot"><small>最近事件 · 北京时间</small><span v-for="(e,i) in events.slice(0,4)" :key="i">{{e.time.slice(5)}}　{{e.kind}}</span><span v-if="!events.length">所选范围内暂无可展示事件</span></footer>
+    </section>
+  </div>
+
   <div v-if="drawerOpen && drawerInst" v-layer class="drawer-scrim" @click.self="closeInstanceDrawer">
     <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="实例详情与运维操作" @click.capture="protectClick">
+      <div class="sheet-handle" aria-hidden="true" v-swipe-handle="closeInstanceDrawer"></div>
       <div class="drawer-head">
         <div style="min-width:0;flex:1">
           <div class="row" style="gap:6px">
@@ -2409,8 +2541,8 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
         </div>
         <div v-if="drawerInst.softBreakerState" class="notice notice-cutoff">
           <div>
-            <strong>软熔断保护中：{{ softBreakerLabel(drawerInst.softBreakerState) }}</strong>
-            <div class="text-xs text-muted">点击右侧按钮可立即解除限制并恢复公网</div>
+            <strong>网络保护状态：{{ softBreakerLabel(drawerInst.softBreakerState) }}</strong>
+            <div class="text-xs text-muted">{{ drawerInst.egressSummary || '恢复前会检查原有公网 IP 绑定信息' }}</div>
           </div>
           <button class="btn btn-warn btn-sm" :disabled="busyIds[drawerInst.id]" @click="recoverSoftBreaker(drawerInst)"><sticker name="protect"></sticker>恢复网络</button>
         </div>
@@ -2494,7 +2626,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
             <button class="btn btn-xs btn-primary" :disabled="busyIds[drawerInst.id]" @click="restoreThrottledBandwidth(drawerInst)">恢复 {{ drawerInst.throttledOrigBandwidth }}M</button>
           </div>
           <div v-if="drawerInst.softBreakerState" class="notice notice-cutoff row-between" style="flex-wrap:wrap;gap:8px">
-            <span>当前处于断网软熔断保护（{{ softBreakerLabel(drawerInst.softBreakerState) }}）</span>
+            <span>网络保护状态（{{ softBreakerLabel(drawerInst.softBreakerState) }}）</span>
             <button class="btn btn-xs btn-primary" :disabled="busyIds[drawerInst.id]" @click="recoverSoftBreaker(drawerInst)">解除软熔断</button>
           </div>
           <div v-else-if="drawerInst.scheduleBlockedByTraffic" class="notice notice-warn row-between" style="flex-wrap:wrap;gap:8px">
@@ -2676,14 +2808,14 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
     <div role="dialog" aria-modal="true" class="modal-box sm">
       <div class="modal-head"><h3 class="modal-title">{{ bwModal.batchIds.length ? ('批量调整公网带宽峰值 (' + bwModal.batchIds.length + ' 台)') : '调整公网带宽峰值' }}</h3><button class="btn btn-ghost btn-xs" @click="bwModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button></div>
       <div class="modal-body stack" style="gap:10px">
-        <div v-if="!bwModal.batchIds.length" class="text-sm text-muted">目标实例：{{ instDisplayName(bwModal.inst) }} · {{ bwModal.inst?.publicIpMode === 'eip' ? '弹性公网 IP (最高 1000M)' : '原生公网 IP (按量上限 100M)' }}</div>
-        <div v-else class="text-sm text-muted">将对已勾选的 {{ bwModal.batchIds.length }} 台实例统一下发公网带宽峰值调整（原生公网超 100M 或共享带宽包会自动提示跳过）。</div>
+        <div v-if="!bwModal.batchIds.length" class="text-sm text-muted">目标实例：{{ instDisplayName(bwModal.inst) }} · {{ bwModal.inst?.publicIpMode === 'eip' ? '弹性公网 IP' : '普通公网 IP' }}</div>
+        <div v-else class="text-sm text-muted">将对已勾选的 {{ bwModal.batchIds.length }} 台实例统一下发公网带宽峰值调整（按每台实例的计费模式校验，超限或共享包将逐台提示）。</div>
         <div class="field">
-          <label class="field-label">公网带宽峰值 (Mbps, 1 至 {{ (!bwModal.batchIds.length && bwModal.inst?.publicIpMode !== 'eip') ? 100 : 1000 }})</label>
-          <input class="input mono" type="number" min="1" :max="(!bwModal.batchIds.length && bwModal.inst?.publicIpMode !== 'eip') ? 100 : 1000" v-model.number="bwModal.bandwidth">
+          <label class="field-label">公网带宽峰值 (Mbps, 1 至 {{ bwModal.batchIds.length ? 500 : (bwModal.inst?.bandwidthLimit || 100) }})</label>
+          <input class="input mono" type="number" min="1" :max="bwModal.batchIds.length ? 500 : (bwModal.inst?.bandwidthLimit || 100)" v-model.number="bwModal.bandwidth">
         </div>
         <div class="filter-wrap" style="gap:6px">
-          <button v-for="m in ((!bwModal.batchIds.length && bwModal.inst?.publicIpMode !== 'eip') ? [5,10,20,50,100] : [5,20,50,100,200,500,1000])" :key="'bwp-'+m" type="button" class="btn btn-xs" :class="{'btn-primary':bwModal.bandwidth===m}" @click="bwModal.bandwidth=m">{{ m }}M</button>
+          <button v-for="m in [5,10,20,50,100,200,500].filter(n => n <= (bwModal.batchIds.length ? 500 : (bwModal.inst?.bandwidthLimit || 100)))" :key="'bwp-'+m" type="button" class="btn btn-xs" :class="{'btn-primary':bwModal.bandwidth===m}" @click="bwModal.bandwidth=m">{{ m }}M</button>
         </div>
         <div class="sub-glass text-xs text-muted" style="line-height:1.55">
           满速出站速率：<b style="color:var(--ink)">{{ formatBurstRate(bandwidthBurstPreview(bwModal.bandwidth, bwModal.inst).gbPerHour) }}</b>
@@ -3480,8 +3612,8 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
               <div class="text-xs text-muted">已在其他启用编排组中的实例已加锁置灰，防止误改老轮换配置</div>
             </div>
             <div class="row" style="gap:6px">
-              <button v-if="(wizardModal.form.mode==='budget' || (wizardModal.form.mode==='composite' && wizardModal.form.triggerBudgetEnabled)) && wizardModal.form.memberIds.length" type="button" class="btn btn-xs" :disabled="wizardModal.testingBss" @click="runWizardPreflight(true)"><sticker name="protect"></sticker>{{ wizardModal.testingBss ? '检测 BSS 权限中...' : '一键检测账单权限' }}</button>
-              <button v-if="wizardModal.form.mode==='budget' || (wizardModal.form.mode==='composite' && wizardModal.form.triggerBudgetEnabled)" type="button" class="btn btn-xs" @click="copyBssRamPolicy"><sticker name="copy"></sticker>复制最小 BSS 权限</button>
+              <button v-if="(wizardModal.form.mode==='budget' || (wizardModal.form.mode==='composite' && wizardModal.form.triggerBudgetEnabled)) && wizardModal.form.memberIds.length" type="button" class="btn btn-xs" :disabled="wizardModal.testingBss" @click="runWizardPreflight(true)"><sticker name="protect"></sticker>{{ wizardModal.testingBss ? '检测月度概览中...' : '检测月度概览权限' }}</button>
+              <button v-if="wizardModal.form.mode==='budget' || (wizardModal.form.mode==='composite' && wizardModal.form.triggerBudgetEnabled)" type="button" class="btn btn-xs" @click="copyBssRamPolicy"><sticker name="copy"></sticker>复制月度概览只读策略</button>
             </div>
           </div>
 
@@ -3750,15 +3882,19 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
 
         <div class="sub-glass stack" style="gap:10px">
           <div class="row-between">
-            <div><div class="fw-600 text-sm">检查账号权限</div><div class="text-xs text-muted">覆盖 ECS / VPC / EIP / CMS / CDT / BSS 权限</div></div>
+            <div><div class="fw-600 text-sm">检查账号权限</div><div class="text-xs text-muted">按用途抽检，写操作仅使用受支持的预检。未选择或无法验证的操作不会计作缺权。</div></div>
+            <select class="select check-goal" v-model="accountModal.goal" aria-label="体检用途"><option value="readonly">仅监控</option><option value="protect">监控与启停</option><option value="B">B · 存量守护与账单</option><option value="A">A · ECS 运维</option></select>
             <button type="button" class="btn btn-sm" :disabled="accountModal.testing" @click="runAccountPermissionTest"><sticker name="protect"></sticker>{{ accountModal.testing ? '检测中...' : '开始检测' }}</button>
           </div>
           <template v-if="accountModal.testResult">
+            <div class="text-xs">实例清单连接 · {{ accountModal.testResult.connected?'正常':'未确认' }}　目标抽检 · {{ accountModal.testResult.coreVerified?'已通过':'待复核' }}</div>
+            <details class="proof-fold" v-if="accountModal.testResult.unverified?.length"><summary>查看未直接测试的操作</summary><code class="ram-check-action">{{ accountModal.testResult.unverified.join(', ') }}</code></details>
             <div class="notice" :class="accountModal.testResult.status === 'ok' ? 'notice-live' : 'notice-warn'">{{ accountModal.testResult.message }}</div>
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:6px">
               <div v-for="chk in (accountModal.testResult.checks || [])" :key="chk.id" style="padding:7px 9px;border-radius:8px;background:var(--glass);border:1px solid var(--border);font-size:12px">
-                <div class="row-between"><strong>{{ chk.name }}</strong><span class="tag" :class="chk.status === 'ok' ? 'tag-live' : chk.status === 'unchecked' ? 'tag-warn' : 'tag-cutoff'">{{ ({ok:'通过',missing:'缺少权限',unchecked:'未确认',error:'失败',warning:'需关注'})[chk.status]||chk.status }}</span></div>
-                <div v-if="chk.message" class="text-xs text-muted" style="margin-top:2px">{{ chk.message }}</div>
+                <div class="row-between"><strong>{{ chk.name }}</strong><span class="tag" :class="chk.status === 'ok' ? 'tag-live' : chk.status === 'skipped' ? 'tag-muted' : chk.status === 'unchecked' ? 'tag-warn' : 'tag-cutoff'">{{ ({ok:'通过',skipped:'未选择',missing:'授权被拒',unavailable:'不可用',unchecked:'未确认',error:'失败',warning:'需关注'})[chk.status]||chk.status }}</span></div>
+                <code class="ram-check-action">{{ chk.policy }}</code>
+                <div v-if="chk.message" class="text-xs text-muted" style="margin-top:2px">{{ chk.status==='skipped'?'未选择':chk.required?'抽检':'未测' }} · {{ chk.message }} {{ chk.errorCode || '' }}</div>
               </div>
             </div>
           </template>
@@ -4037,23 +4173,26 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
         <div v-if="opsModal.tab==='spec'" class="stack">
           <div class="sub-glass stack" style="gap:10px">
             <div class="row-between" style="flex-wrap:wrap;gap:6px">
-              <strong class="text-sm">按量实例规格升降配 (ModifyInstanceSpec)</strong>
+              <strong class="text-sm">按量实例变配 (ModifyInstanceSpec)</strong>
               <span class="tag tag-muted mono">当前：{{ opsModalInst.instanceType || '--' }} · {{ opsModalInst.internetMaxBandwidthOut || 0 }} Mbps</span>
             </div>
-            <div class="form-grid">
-              <div class="field">
+            <div class="seg-group">
+              <button type="button" v-for="(label,k) in {type:'修改规格',bandwidth:'修改普通公网带宽'}" :key="k" class="seg-btn" :class="{active:opsV4.spec.kind===k}" :aria-pressed="opsV4.spec.kind===k" @click="opsV4.spec.kind=k">{{ label }}</button>
+            </div>
+            <div>
+              <div class="field" v-if="opsV4.spec.kind==='type'">
                 <label class="field-label">目标实例规格 (instanceType)</label>
                 <input class="input mono" list="ops-spec-types" v-model.trim="opsV4.spec.instanceType" placeholder="例如 ecs.e-c1m2.large">
                 <datalist id="ops-spec-types"><option v-for="t in INSTANCE_TYPES" :key="'osp-'+t.value" :value="t.value">{{ t.label }}</option></datalist>
               </div>
-              <div class="field">
-                <label class="field-label">公网出带宽上限 Mbps（可选，0 保持不变）</label>
-                <input class="input mono" type="number" min="0" max="200" v-model.number="opsV4.spec.bandwidthOut">
+              <div v-else class="field">
+                <label class="field-label">普通公网出带宽 0–100 Mbps（设为 0 可能中断公网）</label>
+                <input class="input mono" type="number" min="0" max="100" v-model.number="opsV4.spec.bandwidthOut">
               </div>
             </div>
             <div class="row-between" style="flex-wrap:wrap;gap:8px">
-              <small class="text-muted">阿里云通常要求实例先处于「已停机」状态再变配规格。</small>
-              <button class="btn btn-primary btn-sm" :disabled="opsModal.busy" @click="submitModifyInstanceSpec"><sticker name="save"></sticker>确认变更规格</button>
+              <small class="text-muted">每次只改一项。仅按量实例，改规格须先停机，提交后自行开机。</small>
+              <button class="btn btn-primary btn-sm" :disabled="opsModal.busy" @click="submitModifyInstanceSpec"><sticker name="save"></sticker>确认变更</button>
             </div>
           </div>
 
@@ -4065,7 +4204,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
                 <button type="button" class="btn btn-xs" :disabled="opsV4.loadingDisks" @click="loadOpsDisks"><sticker name="sync"></sticker>{{ opsV4.loadingDisks ? '刷新中...' : '刷新云盘' }}</button>
               </div>
             </div>
-            <div class="notice notice-warn">扩容前建议先在「防失误快照」中创建临时快照；云盘仅支持扩容不支持缩容，在线扩容后需在系统内执行 <code>growpart</code> / <code>resize2fs</code>。</div>
+            <div class="notice notice-warn">扩容前建议先在「防失误快照」中创建临时快照；云盘仅支持扩容不支持缩容，云盘扩容不会自动扩展分区和文件系统。请按主机的分区格式和文件系统另行操作，离线扩容后还须重启。</div>
             <div v-if="opsV4.loadingDisks" class="empty-box" style="padding:16px">读取云盘列表中...</div>
             <div v-else-if="!opsV4.disks.length" class="empty-box" style="padding:16px">暂未读取到实例云盘</div>
             <template v-else>
@@ -4078,18 +4217,20 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
                 </div>
                 <div class="field">
                   <label class="field-label">目标容量 (GiB，须大于现容量)</label>
-                  <input class="input mono" type="number" min="20" max="32768" v-model.number="opsV4.diskResize.newSize">
+                  <input class="input mono" type="number" :min="Math.max(selectedDisk?.minGib||1,(selectedDisk?.sizeGib||0)+1)" :max="selectedDisk?.maxGib" v-model.number="opsV4.diskResize.newSize">
                 </div>
                 <div class="field">
                   <label class="field-label">扩容方式</label>
                   <select class="select" v-model="opsV4.diskResize.type">
-                    <option value="online">在线扩容 (online · 免重启)</option>
+                    <option value="online" :disabled="!selectedDisk?.online">在线扩容 (online · 免重启)</option>
                     <option value="offline">离线扩容 (offline · 需重启)</option>
                   </select>
                 </div>
               </div>
+              <small v-if="selectedDisk">{{ selectedDisk.category }} {{ selectedDisk.performanceLevel }} · {{ selectedDisk.maxGib ? '可扩至 '+selectedDisk.maxGib+' GiB，须大于当前容量' : '盘型待核对' }}</small>
+              <label v-if="opsV4.diskResize.newSize>2048" class="notice notice-warn"><input type="checkbox" v-model="opsV4.diskResize.partitionVerified">已确认分区支持超过 2 TiB，MBR 不可直接扩展到该范围。</label>
               <div class="row" style="justify-content:flex-end">
-                <button class="btn btn-danger btn-sm" :disabled="opsModal.busy || !opsV4.diskResize.diskId" @click="submitResizeInstanceDisk"><sticker name="save"></sticker>确认扩容云盘</button>
+                <button class="btn btn-danger btn-sm" :disabled="opsModal.busy || !selectedDisk?.maxGib || !opsV4.diskResize.diskId" @click="submitResizeInstanceDisk"><sticker name="save"></sticker>确认扩容云盘</button>
               </div>
             </template>
           </div>
@@ -4224,15 +4365,16 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
               <input class="input mono" type="time" v-model="opsV4.policy.bwScheduleLowEnd" :disabled="!opsV4.policy.bwScheduleEnabled">
             </div>
             <div class="field">
-              <label class="field-label">低谷时段目标带宽 (1–1000 Mbps)</label>
-              <input class="input mono" type="number" min="1" max="1000" v-model.number="opsV4.policy.bwScheduleLowMbps" :disabled="!opsV4.policy.bwScheduleEnabled">
+              <label class="field-label">低谷时段目标带宽 (1–{{ opsModalInst.bandwidthLimit || 100 }} Mbps)</label>
+              <input class="input mono" type="number" min="1" :max="opsModalInst.bandwidthLimit || 100" v-model.number="opsV4.policy.bwScheduleLowMbps" :disabled="!opsV4.policy.bwScheduleEnabled">
             </div>
             <div class="field">
-              <label class="field-label">常规时段恢复带宽 (1–1000 Mbps)</label>
-              <input class="input mono" type="number" min="1" max="1000" v-model.number="opsV4.policy.bwScheduleNormalMbps" :disabled="!opsV4.policy.bwScheduleEnabled">
+              <label class="field-label">常规时段恢复带宽 (1–{{ opsModalInst.bandwidthLimit || 100 }} Mbps)</label>
+              <input class="input mono" type="number" min="1" :max="opsModalInst.bandwidthLimit || 100" v-model.number="opsV4.policy.bwScheduleNormalMbps" :disabled="!opsV4.policy.bwScheduleEnabled">
             </div>
           </div>
           <div class="row" style="justify-content:flex-end">
+            <label v-if="opsModalInst.bwScheduleActive && !opsV4.policy.bwScheduleEnabled" class="notice notice-warn"><input type="checkbox" v-model="opsV4.policy.restoreNormal">恢复常规 {{ opsModalInst.bwScheduleNormalMbps }} Mbps。未勾选时保留当前带宽。</label>
             <button class="btn btn-primary btn-sm" :disabled="opsModal.busy" @click="saveAccountV4PolicyNow"><sticker name="save"></sticker>保存周期与带宽计划</button>
           </div>
         </div>
@@ -4278,14 +4420,24 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
         <button class="btn btn-ghost btn-xs" @click="batchAudit.open = false" aria-label="关闭"><sticker name="close"></sticker></button>
       </div>
       <div class="modal-body stack">
+        <div class="row"><select class="select check-goal" v-model="batchAudit.goal" :disabled="batchAudit.running" aria-label="批量体检用途" @change="runBatchAccountTest"><option value="readonly">仅监控</option><option value="protect">监控与启停</option><option value="B">B · 存量守护与账单</option><option value="A">A · ECS 运维</option></select><span class="text-xs text-muted">更改用途后重新抽检，不执行实际写入。</span></div>
         <div v-if="batchAudit.running" class="empty-box" style="padding:24px">正在并发检测全部阿里云账号组的 ECS / CMS / CDT / BSS 权限与网络连通性...</div>
         <div v-else class="stack" style="gap:8px">
           <div v-for="item in batchAudit.results" :key="item.groupKey" class="sub-glass row-between" style="padding:10px 14px;flex-wrap:wrap;gap:8px">
             <div>
-              <strong>{{ item.remark }}</strong> <span class="mono text-xs text-muted">{{ item.regionId }} · {{ item.siteType }}</span>
+              <strong>{{ privacy ? '已打码账号' : item.remark }}</strong> <span class="mono text-xs text-muted">{{ item.regionId }} · {{ item.siteType }}</span>
               <div class="text-xs text-muted" style="margin-top:2px">{{ item.message }}</div>
             </div>
-            <span class="tag" :class="item.ok ? 'tag-live' : 'tag-cutoff'">{{ item.ok ? '核心权限通过' : '存在缺失/异常' }}</span>
+            <span class="tag" :class="item.ok ? 'tag-live' : 'tag-cutoff'">{{ item.ok ? '目标抽检通过' : '抽检待复核' }}</span>
+            <details v-if="item.details?.checks?.length" class="ram-checks">
+              <summary>查看各项权限与预检结果</summary>
+              <small v-if="item.details.unverified?.length">另有 {{ item.details.unverified.length }} 个操作未直接测试</small>
+              <div v-for="chk in item.details.checks" :key="chk.id">
+                <strong>{{ chk.status==='skipped'?'未选择':chk.required?'抽检':'未测' }} · {{ chk.name }}</strong>
+                <code class="ram-check-action">{{ chk.policy }}</code>
+                {{ chk.message }} {{ chk.errorCode || '' }}
+              </div>
+            </details>
           </div>
         </div>
       </div>
@@ -4592,49 +4744,60 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
     </div>
   </div>
 
-  <div v-if="ramPolicyModal.open" v-layer class="modal-scrim" @click.self="ramPolicyModal.open = false">
+  <div v-if="ramPolicyModal.open" v-layer class="modal-scrim ram-dialog" @click.self="ramPolicyModal.open = false">
     <div role="dialog" aria-modal="true" class="modal-box lg">
       <div class="modal-head">
         <div>
           <h3 class="modal-title"><sticker name="security"></sticker>RAM 最小权限策略生成器</h3>
-          <div class="text-xs text-muted">按需勾选功能模块，自动生成阿里云 RAM 自定义权限策略 JSON（杜绝 AdministratorAccess 过度授权）</div>
+          <div class="text-xs text-muted">与文档方案 A、B 共用权限清单。选好功能后，复制到 RAM 控制台的脚本编辑器。</div>
         </div>
         <button class="btn btn-ghost btn-xs" @click="ramPolicyModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button>
       </div>
       <div class="modal-body stack">
-        <div class="row-between" style="flex-wrap:wrap;gap:6px">
-          <strong class="text-sm">选择需要的权限模块（共 9 项）</strong>
-          <div class="row" style="gap:6px;flex-wrap:wrap">
-            <button type="button" class="btn btn-xs" @click="selectRAMPolicyPreset('readonly')">仅只读监控</button>
-            <button type="button" class="btn btn-xs" @click="selectRAMPolicyPreset('recommended')">常用推荐组合</button>
-            <button type="button" class="btn btn-xs" @click="selectRAMPolicyPreset('all')">全功能勾选</button>
+        <div class="row-between ram-presets">
+          <strong class="text-sm">已选 {{ ramPolicyModal.modules.length }} / {{ RAM_POLICY_MODULES.length }} 个模块</strong>
+          <div class="row">
+            <button v-for="(title, id) in {readonly:'仅监控', B:'B · 存量守护', A:'A · ECS 运维'}" :key="id" type="button"
+              class="btn btn-xs" :disabled="!ramPolicyModal.presets[id]" :aria-pressed="JSON.stringify(ramPolicyModal.modules)===JSON.stringify(ramPolicyModal.presets[id])"
+              @click="selectRAMPolicyPreset(id)">{{ title }}</button>
           </div>
         </div>
-        <div class="v4-ram-module-grid">
-          <label v-for="m in RAM_POLICY_MODULES" :key="'rmod-'+m.id" class="sub-glass v4-ram-module-card" :class="{active: ramPolicyModal.modules.includes(m.id)}">
-            <input type="checkbox" :checked="ramPolicyModal.modules.includes(m.id)" @change="toggleRAMPolicyModule(m.id)">
-            <div style="min-width:0;flex:1">
-              <div class="fw-600 text-sm">{{ m.label }} <code class="text-xs">{{ m.id }}</code></div>
-              <div class="text-xs text-muted">{{ m.desc }}</div>
+        <div class="ram-columns">
+          <div class="v4-ram-module-grid" role="group" aria-label="权限模块">
+            <label v-for="m in RAM_POLICY_MODULES" :key="m.id" class="sub-glass v4-ram-module-card" :class="{active: ramPolicyModal.modules.includes(m.id)}">
+              <input type="checkbox" :checked="ramPolicyModal.modules.includes(m.id)" :disabled="ramPolicyModal.modules.length===1 && ramPolicyModal.modules[0]===m.id" @change="toggleRAMPolicyModule(m.id)">
+              <span>
+                <strong>{{ m.label }}</strong> <code>{{ m.id }}</code>
+                <small>{{ m.desc }}</small>
+              </span>
+            </label>
+          </div>
+          <div class="ram-output">
+            <label class="field">主账号 UID（可选）
+              <input class="input mono" v-model.trim="ramPolicyModal.accountUid" inputmode="numeric" placeholder="留空不限定账号" @keyup.enter="generateRAMPolicyNow">
+            </label>
+            <label class="field">资源地域（可选，跨区复制需含两地）
+              <input class="input mono" v-model.trim="ramPolicyModal.regions" placeholder="cn-hongkong,ap-southeast-1" @keyup.enter="generateRAMPolicyNow">
+            </label>
+            <div v-if="ramPolicyModal.error" role="alert" class="notice notice-cutoff">{{ ramPolicyModal.error }}</div>
+            <p v-else-if="!ramPolicyModal.policyJson" class="text-xs text-muted" role="status">{{ ramPolicyModal.loading ? '正在生成策略…' : '范围已更改，请重新生成。' }}</p>
+            <template v-else>
+              <p v-if="ramPolicyModal.modules.includes('assistant')" class="notice notice-warn">RunCommand 允许远程执行命令。面板的模板限制不约束直接使用此密钥的其他程序。</p>
+              <div v-if="ramPolicyModal.unscoped.length" class="ram-warning">
+                <strong>以下操作仍对全部资源生效</strong>
+                <code>{{ ramPolicyModal.unscoped.join(', ') }}</code>
+                <label><input type="checkbox" v-model="ramPolicyModal.acknowledged"> 我已核对未限域的操作</label>
+              </div>
+              <p v-else class="text-xs text-muted">请核对 Action 和 Resource。未填范围时授权所有资源（*）。</p>
+              <pre class="code-block v4-policy-pre" tabindex="0" aria-label="RAM 策略 JSON">{{ ramPolicyModal.policyJson }}</pre>
+            </template>
+            <small v-if="privacy" class="text-muted">取消打码后可复制策略。</small>
+            <div class="ram-buttons">
+              <button type="button" class="btn btn-sm" :disabled="ramPolicyModal.loading" @click="generateRAMPolicyNow"><sticker name="sync"></sticker>重新生成</button>
+              <button type="button" class="btn btn-primary btn-sm copy-action" :class="copyPhase" :disabled="privacy || copyPhase==='pending' || !ramPolicyModal.policyJson || (ramPolicyModal.unscoped.length && !ramPolicyModal.acknowledged)" @click="copyPolicy(ramPolicyModal.policyJson)"><span aria-live="polite">{{ ({pending:'复制中…',success:'已复制 ✓',failed:'请手动复制'})[copyPhase] || '一键复制 JSON' }}</span></button>
             </div>
-          </label>
-        </div>
-        <div class="form-grid">
-          <div class="field">
-            <label class="field-label">主账号 UID（可选，用于收紧 ECS/VPC/SWAS 资源 ARN）</label>
-            <input class="input mono" v-model.trim="ramPolicyModal.accountUid" placeholder="例如 1234567890123456（留空为 *）">
-          </div>
-          <div class="field">
-            <label class="field-label">限制生效地域（可选，逗号分隔）</label>
-            <input class="input mono" v-model.trim="ramPolicyModal.regions" placeholder="例如 cn-hongkong,ap-southeast-1（留空为全部地域）">
           </div>
         </div>
-        <div class="row-between" style="flex-wrap:wrap;gap:8px">
-          <button type="button" class="btn btn-primary btn-sm" :disabled="ramPolicyModal.loading" @click="generateRAMPolicyNow"><sticker name="sync"></sticker>{{ ramPolicyModal.loading ? '生成中...' : '重新生成策略 JSON' }}</button>
-          <button type="button" class="btn btn-sm" :disabled="!ramPolicyModal.policyJson" @click="copyText(ramPolicyModal.policyJson, 'RAM 最小权限策略 JSON 已复制')"><sticker name="copy"></sticker>一键复制 JSON</button>
-        </div>
-        <div v-if="ramPolicyModal.error" class="notice notice-cutoff">{{ ramPolicyModal.error }}</div>
-        <pre v-if="ramPolicyModal.policyJson" class="code-block v4-policy-pre" style="margin:0">{{ ramPolicyModal.policyJson }}</pre>
       </div>
     </div>
   </div>
@@ -4644,7 +4807,7 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
       <div class="modal-head">
         <div>
           <h3 class="modal-title"><sticker name="security"></sticker>RAM AccessKey 安全年龄体检</h3>
-          <div class="text-xs text-muted">目标账号：{{ ramAuditModal.remark }}</div>
+          <div class="text-xs text-muted">目标账号：{{ privacy ? '已打码' : ramAuditModal.remark }}</div>
         </div>
         <button class="btn btn-ghost btn-xs" @click="ramAuditModal.open = false" aria-label="关闭"><sticker name="close"></sticker></button>
       </div>
@@ -4669,9 +4832,10 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
                 <td class="mono fw-600"><mosaic v-if="privacy" :seed="ki+91" label="密钥已打码"></mosaic><template v-else>{{ k.accessKeyId }}</template></td>
                 <td><span class="tag" :class="k.status==='Active' ? 'tag-live' : 'tag-muted'">{{ k.status }}</span></td>
                 <td class="mono text-xs text-muted">{{ (k.createDate || '--').slice(0,16) }}</td>
-                <td class="mono fw-600">{{ k.ageDays }} 天</td>
+                <td class="mono fw-600">{{ k.ageKnown ? k.ageDays+' 天' : '未知' }}</td>
                 <td>
-                  <span v-if="k.oldWarning || k.ageDays >= 180" class="tag tag-cutoff">&gt;180 天建议轮换</span>
+                  <span v-if="!k.ageKnown" class="tag tag-warn">日期待复核</span>
+                  <span v-else-if="k.oldWarning || k.ageDays >= 180" class="tag tag-cutoff">≥180 天建议轮换</span>
                   <span v-else class="tag tag-live">周期健康</span>
                 </td>
               </tr>
@@ -4747,12 +4911,13 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
 <script src="static/js/journal-panel.js?v=__ASSET_VERSION__"></script>
 <script src="static/js/journal-motion.js?v=__ASSET_VERSION__"></script>
 <script src="static/js/api.js?v=__ASSET_VERSION__"></script>
-<script src="static/js/charts.js?v=__ASSET_VERSION__-themes7-art2"></script>
+<script src="static/js/charts.js?v=__ASSET_VERSION__-themes7-art3"></script>
 <script src="static/js/dashboard.js?v=__ASSET_VERSION__-cost5"></script>
 <script src="static/js/insights.js?v=__ASSET_VERSION__-insights1"></script>
-<script src="static/js/themes.js?v=__ASSET_VERSION__-themes7-art2"></script>
+<script src="static/js/themes.js?v=__ASSET_VERSION__-themes7-art3"></script>
 <script src="static/js/stickers.js?v=__ASSET_VERSION__-themes7"></script>
-<script src="static/js/v4-features.js?v=__ASSET_VERSION__"></script>
-<script src="static/js/app.js?v=__ASSET_VERSION__-themes9-art2"></script>
+<script src="static/js/v4-features.js?v=__ASSET_VERSION__-ram2"></script>
+<script src="static/js/overview.js?v=__ASSET_VERSION__-guard1"></script>
+<script src="static/js/app.js?v=__ASSET_VERSION__-themes9-art3"></script>
 </body>
 </html>

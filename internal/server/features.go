@@ -97,9 +97,9 @@ func (s *Server) modifyBandwidth(w http.ResponseWriter, data map[string]any) {
 		return
 	}
 	id := int64(number(data["accountId"], 0))
-	bandwidth := number(data["bandwidth"], 0)
-	if bandwidth < 1 || bandwidth > 1000 {
-		s.error(w, http.StatusBadRequest, "带宽峰值必须在 1 到 1000 Mbps 之间")
+	bandwidth, valid := parseStrictInt(data["bandwidth"])
+	if !valid || bandwidth < 1 || bandwidth > 500 {
+		s.error(w, http.StatusBadRequest, "带宽峰值必须在 1 到 500 Mbps 之间")
 		return
 	}
 	s.Store.ActionMu.Lock()
@@ -124,6 +124,11 @@ func (s *Server) modifyBandwidth(w http.ResponseWriter, data map[string]any) {
 	if !ok {
 		s.Store.ActionMu.Unlock()
 		s.error(w, http.StatusServiceUnavailable, "当前云客户端不支持调整带宽")
+		return
+	}
+	if err := cloud.ValidateBandwidth(*a, bandwidth, s.Store.Observation(id).Mode); err != nil {
+		s.Store.ActionMu.Unlock()
+		s.error(w, 400, err.Error())
 		return
 	}
 	if err := adv.ModifyBandwidth(rctx(), a.RegionID, a.InstanceID, a.PublicIPMode, a.EIPAllocationID, bandwidth); err != nil {
@@ -697,6 +702,19 @@ func (s *Server) revokeOtherSessions(w http.ResponseWriter, r *http.Request) {
 
 // --- Overview Charts ---
 
+type overviewEvent struct {
+	Kind string `json:"kind"`
+	At   int64  `json:"at"`
+	Time string `json:"time"`
+}
+
+func appendOverviewEvent(events []overviewEvent, kind string, ts int64, now time.Time) []overviewEvent {
+	if ts <= 0 || ts > now.Unix() || now.Unix()-ts > 30*86400 {
+		return events
+	}
+	return append(events, overviewEvent{kind, ts, app.BillingNow(time.Unix(ts, 0)).Format("2006-01-02 15:04")})
+}
+
 func (s *Server) overviewCharts(w http.ResponseWriter, filter ...string) {
 	accounts, _ := s.Store.LoadAccounts(false)
 	groups, _ := s.Store.LoadGroups()
@@ -770,12 +788,39 @@ func (s *Server) overviewCharts(w http.ResponseWriter, filter ...string) {
 		dailySeries = append(dailySeries, map[string]any{"date": k, "value": dailyAgg[k]})
 	}
 
-	accountBars := s.pools(groups, accounts, probeByAcc, time.Now())
+	now := time.Now()
+	accountBars := s.pools(groups, accounts, probeByAcc, now)
+	// Only emit categories and timestamps. Raw log text can include names,
+	// addresses and account identifiers and must never reach the wallboard.
+	events := []overviewEvent{}
+	ids := map[int64]bool{}
+	for _, a := range accounts {
+		if a.InstanceID == "" || a.CloudPresence == "missing" || selected != "" && scopes[a.GroupKey] != selected {
+			continue
+		}
+		ids[a.ID] = true
+		if rec := worker.ReadThrottleRecord(s.Store, a.ID); rec != nil {
+			events = appendOverviewEvent(events, "限速", rec.At, now)
+		}
+		if stop, err := s.Store.TrafficStop(a, now); err == nil {
+			events = appendOverviewEvent(events, "流量停机请求", stop.RequestedAt, now)
+		}
+	}
+	rotations, _ := s.Store.ListRotationGroups()
+	for _, group := range rotations {
+		if ids[group.ActiveAccountID] {
+			events = appendOverviewEvent(events, "换班", group.LastSwitchAt, now)
+		}
+	}
+	sort.SliceStable(events, func(i, j int) bool { return events[i].At > events[j].At })
+	if len(events) > 24 {
+		events = events[:24]
+	}
 	s.json(w, http.StatusOK, map[string]any{
 		"success":      true,
 		"history_24h":  hourlySeries,
 		"history_30d":  dailySeries,
-		"account_bars": accountBars,
+		"account_bars": accountBars, "events": events,
 	})
 }
 
@@ -819,7 +864,7 @@ func (s *Server) handleV1API(w http.ResponseWriter, r *http.Request) {
 			s.error(w, http.StatusUnauthorized, "API Key 无效或权限不足")
 			return
 		}
-		s.status(w)
+		s.writeStatus(w, true)
 	case strings.HasPrefix(path, "/instances/") && strings.HasSuffix(path, "/action") && r.Method == http.MethodPost:
 		rec, validKey := s.Store.VerifyAPIKey(token, "")
 		if !validKey {
@@ -861,6 +906,15 @@ func (s *Server) handleV1API(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// Older volumes can use AccessKeyId|region as the group key. Keep the
+// same join key on both v1 endpoints without publishing that identifier.
+func externalGroupKey(key string) string {
+	if strings.Contains(key, "|") {
+		return store.Fingerprint(key)
+	}
+	return key
 }
 
 func (s *Server) handleV1Summary(w http.ResponseWriter) {
@@ -906,6 +960,9 @@ func (s *Server) handleV1Summary(w http.ResponseWriter) {
 		}
 		if cached, ok := s.Store.GetSharedBillingCache(bssScope, "bill_overview", cycle, 24*time.Hour); ok {
 			monthlyCost = cached["monthly_cost"]
+		}
+		for idx, key := range p.Members {
+			p.Members[idx] = externalGroupKey(key)
 		}
 		accountSummaries = append(accountSummaries, map[string]any{
 			"name":   p.Name,

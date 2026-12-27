@@ -186,7 +186,7 @@ func TestAutoThrottleConfigRestoreAndBatchBandwidthAPI(t *testing.T) {
 	_ = st.UpsertAccount(app.Account{
 		GroupKey: "hk", AccessKeyID: "AK-B", AccessKeySecret: "SEC-B",
 		RegionID: "cn-hongkong", InstanceID: "i-bw-1", InstanceStatus: "Running", CloudPresence: "present",
-		MaxTraffic: 200, PublicIPMode: "eip", EIPAllocationID: "eip-bw1", InternetBandwidth: 50,
+		MaxTraffic: 200, PublicIPMode: "eip", EIPAllocationID: "eip-bw1", InternetChargeType: "PayByBandwidth", InternetBandwidth: 50,
 	})
 	accs, _ := st.LoadAccounts(false)
 	accID := accs[0].ID

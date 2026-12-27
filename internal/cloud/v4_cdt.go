@@ -48,13 +48,16 @@ func (s *Service) GetCDTServiceStatus(ctx context.Context) (*CDTServiceStatus, e
 	if err != nil {
 		return nil, err
 	}
+	enabled, valid := res["Enabled"].(bool)
+	if !valid {
+		return nil, fmt.Errorf("CDT 开通状态未知，响应缺少布尔型 Enabled")
+	}
 	status := &CDTServiceStatus{
-		Enabled:   boolField(res["Enabled"]),
+		Enabled:   enabled,
 		CheckedAt: time.Now().Unix(),
 	}
 	if cbRes, cbErr := s.CDT.Call(ctx, "GetCdtCbServiceStatus", nil); cbErr == nil && cbRes != nil {
-		status.CrossBorderEnabled = boolField(cbRes["Enabled"])
-		status.CrossBorderKnown = true
+		status.CrossBorderEnabled, status.CrossBorderKnown = cbRes["Enabled"].(bool)
 	}
 	return status, nil
 }

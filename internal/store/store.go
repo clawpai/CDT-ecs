@@ -29,6 +29,7 @@ type Store struct {
 	keyMu      sync.RWMutex
 	RotationMu sync.Mutex
 	ActionMu   sync.Mutex
+	SWASMu     sync.Mutex // Serialize inventory snapshots with manual power operations.
 	probeMu    sync.Mutex
 	acctLockMu sync.Mutex
 	acctLocks  map[int64]*sync.Mutex
@@ -357,6 +358,15 @@ func (s *Store) migrate() error {
 		{"dns_records", "note", "TEXT DEFAULT ''"},
 		{"dns_records", "record_type", "TEXT NOT NULL DEFAULT 'A'"},
 		{"dns_records", "last_ipv6", "TEXT NOT NULL DEFAULT ''"},
+		{"swas_instances", "missing_scans", "INTEGER NOT NULL DEFAULT 0"},
+		{"swas_instances", "sample_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"swas_instances", "sample_cycle", "TEXT NOT NULL DEFAULT ''"},
+		{"swas_instances", "sample_valid", "INTEGER NOT NULL DEFAULT 0"},
+		{"cdt_status_cache", "status_known", "INTEGER NOT NULL DEFAULT 0"},
+		{"cdt_status_cache", "regions_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"cdt_status_cache", "diagnostic_error", "TEXT NOT NULL DEFAULT ''"},
+		{"cdt_status_cache", "attempt_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"cdt_status_cache", "pending", "INTEGER NOT NULL DEFAULT 0"},
 		{"cdt_status_cache", "cross_border_known", "INTEGER NOT NULL DEFAULT 0"},
 		{"traffic_probes", "net_mode", "TEXT DEFAULT 'eip'"}, {"traffic_probes", "peak_bytes", "REAL DEFAULT 0"},
 		{"traffic_probes", "offline_alerted_at", "INTEGER DEFAULT 0"},

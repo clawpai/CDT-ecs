@@ -29,6 +29,10 @@ type TelegramClient struct {
 }
 
 type TelegramResponse struct {
+	ErrorCode  int `json:"error_code"`
+	Parameters struct {
+		RetryAfter int `json:"retry_after"`
+	} `json:"parameters"`
 	OK          bool            `json:"ok"`
 	Description string          `json:"description"`
 	Result      json.RawMessage `json:"result"`
@@ -207,6 +211,11 @@ func (c *TelegramClient) Call(ctx context.Context, method string, values url.Val
 	if c == nil || strings.TrimSpace(c.Token) == "" {
 		return TelegramResponse{}, fmt.Errorf("Telegram token 不能为空")
 	}
+	if method != "getUpdates" && c.HTTPClient != nil && c.HTTPClient.Timeout > 30*time.Second {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
 	secrets := append([]string{c.Token}, c.proxySecrets...)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(c.BaseURL, "/")+"/bot"+c.Token+"/"+method, strings.NewReader(values.Encode()))
 	if err != nil {
@@ -230,6 +239,17 @@ func (c *TelegramClient) Call(ctx context.Context, method string, values url.Val
 		return TelegramResponse{}, fmt.Errorf("Telegram 返回重定向 HTTP %d，已拒绝跟随", resp.StatusCode)
 	}
 	var result TelegramResponse
+	if method == "getUpdates" {
+		if e := json.Unmarshal(raw, &result); e != nil || resp.StatusCode >= 400 || !result.OK {
+			code := result.ErrorCode
+			if code == 0 || resp.StatusCode >= 400 {
+				code = resp.StatusCode
+			}
+			after, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+			return TelegramResponse{}, pollResponseError(code, max(after, result.Parameters.RetryAfter), e)
+		}
+		return result, nil
+	}
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return TelegramResponse{}, fmt.Errorf("Telegram 返回异常 HTTP %d: %w", resp.StatusCode, err)
 	}
@@ -287,17 +307,23 @@ func (c *TelegramClient) AnswerCallback(ctx context.Context, id, message string)
 }
 
 func (c *TelegramClient) GetUpdates(ctx context.Context, offset int64) ([]map[string]any, error) {
-	values := url.Values{"offset": {strconv.FormatInt(offset, 10)}, "limit": {"20"}, "timeout": {"20"}, "allowed_updates": {`["message","callback_query"]`}}
+	values := url.Values{"offset": {strconv.FormatInt(offset, 10)}, "limit": {"20"}, "timeout": {"15"}, "allowed_updates": {`["message","callback_query"]`}}
 	response, err := c.Call(ctx, "getUpdates", values)
 	if err != nil {
 		return nil, err
 	}
 	var updates []map[string]any
-	if len(response.Result) == 0 {
-		return updates, nil
+	if len(response.Result) == 0 || string(response.Result) == "null" {
+		return nil, fmt.Errorf("Telegram 轮询响应缺少更新列表")
 	}
 	if err := json.Unmarshal(response.Result, &updates); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("Telegram 轮询响应列表无效")
+	}
+	for _, update := range updates {
+		id, ok := update["update_id"].(float64)
+		if !ok || id <= 0 || id >= 1<<53 || float64(int64(id)) != id {
+			return nil, fmt.Errorf("Telegram 轮询消息编号无效")
+		}
 	}
 	return updates, nil
 }

@@ -206,10 +206,10 @@ func (s *Server) getAccountAssets(w http.ResponseWriter, r *http.Request, data m
 		outGroups = append(outGroups, ag)
 	}
 	s.json(w, http.StatusOK, map[string]any{
-		"success":     true,
-		"groups":      outGroups,
-		"prepaidEcs":  expiring,
-		"queriedAt":   time.Now().Unix(),
+		"success":    true,
+		"groups":     outGroups,
+		"prepaidEcs": expiring,
+		"queriedAt":  time.Now().Unix(),
 	})
 }
 
@@ -378,16 +378,16 @@ func (s *Server) getSecurityGroupRules(w http.ResponseWriter, r *http.Request, d
 		cidr := rule.EffectiveCIDR(direction)
 		risky := strings.EqualFold(rule.Policy, "accept") && (cidr == "0.0.0.0/0" || cidr == "::/0") && isHighRiskPortRange(rule.PortRange)
 		row := map[string]any{
-			"ruleId":       rule.RuleID,
-			"direction":    rule.Direction,
-			"ipProtocol":   rule.IPProtocol,
-			"portRange":    rule.PortRange,
-			"cidr":         cidr,
-			"policy":       rule.Policy,
-			"priority":     rule.Priority,
-			"description":  rule.Description,
-			"createTime":   rule.CreateTime,
-			"riskyPublic":  risky,
+			"ruleId":      rule.RuleID,
+			"direction":   rule.Direction,
+			"ipProtocol":  rule.IPProtocol,
+			"portRange":   rule.PortRange,
+			"cidr":        cidr,
+			"policy":      rule.Policy,
+			"priority":    rule.Priority,
+			"description": rule.Description,
+			"createTime":  rule.CreateTime,
+			"riskyPublic": risky,
 		}
 		if tr, ok := tempByRuleID[rule.RuleID]; ok {
 			row["tempId"] = tr.ID
@@ -1193,7 +1193,7 @@ func (s *Server) simulateBudgetRotation(w http.ResponseWriter, r *http.Request, 
 }
 
 // B6: Bulk account permission & connectivity batch audit (concurrency capped at 4).
-func (s *Server) batchTestAccounts(w http.ResponseWriter, r *http.Request) {
+func (s *Server) batchTestAccounts(w http.ResponseWriter, r *http.Request, goal string) {
 	groups, err := s.Store.LoadGroups()
 	if err != nil {
 		s.error(w, http.StatusInternalServerError, "读取账号组失败")
@@ -1234,12 +1234,12 @@ func (s *Server) batchTestAccounts(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			tCtx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-			report := svc.TestAccount(tCtx, grp.RegionID, grp.SiteType)
+			report := svc.TestAccountGoal(tCtx, grp.RegionID, grp.SiteType, goal)
 			cancel()
-			res.OK = report.Success
+			res.OK = report.CoreVerified
 			res.Message = report.Message
 			res.Details = map[string]any{
-				"checks":        report.Checks,
+				"checks": report.Checks, "unverified": report.Unverified, "connected": report.Connected,
 				"instanceCount": report.InstanceCount,
 			}
 			results[i] = res

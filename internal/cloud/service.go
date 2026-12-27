@@ -850,15 +850,25 @@ func (s *Service) RebootInstance(ctx context.Context, region, id string, forceSt
 }
 
 func (s *Service) ModifyBandwidth(ctx context.Context, region, id, publicIPMode, eipAllocID string, bandwidth int) error {
-	if bandwidth < 1 || bandwidth > 1000 {
-		return fmt.Errorf("带宽峰值必须在 1 到 1000 Mbps 之间")
+	if bandwidth < 1 || bandwidth > 500 {
+		return fmt.Errorf("带宽峰值必须在 1 到 500 Mbps 之间")
 	}
 	if strings.EqualFold(strings.TrimSpace(publicIPMode), "eip") {
 		allocID := strings.TrimSpace(eipAllocID)
 		if allocID == "" {
 			return fmt.Errorf("该实例使用弹性公网 IP (EIP) 模式，但尚未获取到 EIP AllocationId，请先同步实例后再调整带宽")
 		}
-		_, err := s.EIP.Call(ctx, "ModifyEipAddressAttribute", map[string]string{
+		profile, err := s.InspectEIPProfile(ctx, region, allocID)
+		if err != nil {
+			return fmt.Errorf("无法核对 EIP 计费和绑定：%w", err)
+		}
+		if profile == nil || profile.InstanceID != id || profile.BandwidthPackageID != "" {
+			return fmt.Errorf("EIP 绑定已变化或使用共享带宽，请先同步")
+		}
+		if err := ValidateBandwidth(app.Account{PublicIPMode: "eip", EIPAllocationID: allocID, InternetChargeType: profile.InternetChargeType}, bandwidth, ""); err != nil {
+			return err
+		}
+		_, err = s.EIP.Call(ctx, "ModifyEipAddressAttribute", map[string]string{
 			"RegionId":     region,
 			"AllocationId": allocID,
 			"Bandwidth":    strconv.Itoa(bandwidth),
@@ -873,7 +883,13 @@ func (s *Service) ModifyBandwidth(ctx context.Context, region, id, publicIPMode,
 		return nil
 	}
 	if bandwidth > 100 {
-		return fmt.Errorf("ECS 固定公网 IP 按流量计费带宽上限通常为 100 Mbps（如需更高带宽请使用弹性公网 IP）")
+		if bandwidth > 200 {
+			return fmt.Errorf("ECS 普通公网带宽超出 200 Mbps")
+		}
+		live, err := s.DescribeInstance(ctx, region, id)
+		if err != nil || live == nil || live.InstanceChargeType != "PrePaid" || live.InternetChargeType != "PayByBandwidth" {
+			return fmt.Errorf("仅已确认包年包月且按固定带宽计费的普通公网可超过 100 Mbps")
+		}
 	}
 	params := map[string]string{
 		"RegionId":                region,
@@ -936,88 +952,12 @@ func (s *Service) DescribeInstanceVncURLForOS(ctx context.Context, region, id, o
 	return "https://g.alicdn.com/aliyun/ecs-console-vnc2/0.0.8/index.html?vncUrl=" + url.QueryEscape(vncURL) + "&instanceId=" + url.QueryEscape(id) + "&isWindows=" + isWin, nil
 }
 
-func (s *Service) BlockSecurityGroupEgress(ctx context.Context, region, sgID string) error {
-	if strings.TrimSpace(sgID) == "" {
-		return fmt.Errorf("缺少安全组 ID，无法执行安全组断网保护")
-	}
-	ecs, err := s.ecsClient(region)
-	if err != nil {
-		return err
-	}
-	_, err = ecs.Call(ctx, "AuthorizeSecurityGroupEgress", map[string]string{
-		"RegionId":        region,
-		"SecurityGroupId": sgID,
-		"IpProtocol":      "all",
-		"PortRange":       "-1/-1",
-		"DestCidrIp":      "0.0.0.0/0",
-		"Policy":          "drop",
-		"Priority":        "1",
-		"NicType":         "intranet",
-		"Description":     softBreakerSGDescription,
-	})
-	if err != nil {
-		return err
-	}
-	// Best-effort IPv6 egress drop for dual-stack VPC instances; ignore if VPC has no IPv6.
-	_, _ = ecs.Call(ctx, "AuthorizeSecurityGroupEgress", map[string]string{
-		"RegionId":        region,
-		"SecurityGroupId": sgID,
-		"IpProtocol":      "all",
-		"PortRange":       "-1/-1",
-		"Ipv6DestCidrIp":  "::/0",
-		"Policy":          "drop",
-		"Priority":        "1",
-		"NicType":         "intranet",
-		"Description":     softBreakerSGDescription,
-	})
-	return nil
+// Group-only calls cannot prove ownership. Production uses the receipt API.
+func (s *Service) BlockSecurityGroupEgress(context.Context, string, string) error {
+	return fmt.Errorf("安全组操作需要实例与持久化凭据")
 }
-
-func (s *Service) UnblockSecurityGroupEgress(ctx context.Context, region, sgID string) error {
-	if strings.TrimSpace(sgID) == "" {
-		return fmt.Errorf("缺少安全组 ID")
-	}
-	ecs, err := s.ecsClient(region)
-	if err != nil {
-		return err
-	}
-	// Prefer exact SecurityGroupRuleId deletion when rules can be enumerated.
-	if rules, rErr := s.DescribeSecurityGroupRules(ctx, region, sgID, "egress"); rErr == nil {
-		var ruleIDs []string
-		for _, r := range rules {
-			if strings.EqualFold(r.Policy, "drop") && strings.EqualFold(r.IPProtocol, "all") && r.PortRange == "-1/-1" &&
-				(r.DestCidrIP == "0.0.0.0/0" || r.IPv6DestCidrIP == "::/0") && r.RuleID != "" &&
-				(r.Description == softBreakerSGDescription || r.Priority == "1") {
-				ruleIDs = append(ruleIDs, r.RuleID)
-			}
-		}
-		if len(ruleIDs) > 0 {
-			if err := s.RevokeSecurityGroupRuleByIDs(ctx, region, sgID, "egress", ruleIDs); err == nil {
-				return nil
-			}
-		}
-	}
-	_, err = ecs.Call(ctx, "RevokeSecurityGroupEgress", map[string]string{
-		"RegionId":        region,
-		"SecurityGroupId": sgID,
-		"IpProtocol":      "all",
-		"PortRange":       "-1/-1",
-		"DestCidrIp":      "0.0.0.0/0",
-		"Policy":          "drop",
-		"Priority":        "1",
-		"NicType":         "intranet",
-	})
-	_, _ = ecs.Call(ctx, "RevokeSecurityGroupEgress", map[string]string{
-		"RegionId":        region,
-		"SecurityGroupId": sgID,
-		"IpProtocol":      "all",
-		"PortRange":       "-1/-1",
-		"Ipv6DestCidrIp":  "::/0",
-		"Policy":          "drop",
-		"Priority":        "1",
-		"NicType":         "intranet",
-	})
-	return err
+func (s *Service) UnblockSecurityGroupEgress(context.Context, string, string) error {
+	return fmt.Errorf("缺少本次熔断凭据，已拒绝撤销安全组规则")
 }
 
 func (s *Service) WaitEIPStatus(ctx context.Context, region, allocID, wantStatus string, timeout time.Duration) error {
@@ -1321,6 +1261,54 @@ func (s *Service) GetTraffic(ctx context.Context, targetRegion string) (float64,
 	return bytes / (1024 * 1024 * 1024), nil
 }
 
+var errBillingPagination = errors.New("账单分页不完整，拒绝使用部分金额")
+
+func billingPageRows(result map[string]any) ([]map[string]any, error) {
+	data, _ := result["Data"].(map[string]any)
+	items := data["Items"]
+	if wrapper, ok := items.(map[string]any); ok {
+		items = wrapper["Item"]
+	}
+	raw, ok := items.([]any)
+	if !ok {
+		return nil, errBillingPagination
+	}
+	rows := anyMaps(raw)
+	if len(rows) != len(raw) {
+		return nil, errBillingPagination
+	}
+	for _, r := range rows {
+		amount := r["PretaxAmount"]
+		if amount == nil {
+			amount = r["PretaxGrossAmount"]
+		}
+		n, err := strconv.ParseFloat(strings.ReplaceAll(strings.TrimSpace(stringValue(amount)), ",", ""), 64)
+		if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
+			return nil, fmt.Errorf("账单金额缺失或无效：%w", errBillingPagination)
+		}
+	}
+	return rows, nil
+}
+
+func billingPageToken(result map[string]any, seen map[string]bool) (string, error) {
+	data, ok := result["Data"].(map[string]any)
+	if !ok {
+		return "", errBillingPagination
+	}
+	raw, exists := data["NextToken"]
+	if !exists || raw == nil {
+		return "", nil
+	}
+	tok, ok := raw.(string)
+	if !ok || seen[tok] || tok != strings.TrimSpace(tok) {
+		return "", errBillingPagination
+	}
+	if tok != "" {
+		seen[tok] = true
+	}
+	return tok, nil
+}
+
 func (s *Service) GetBilling(ctx context.Context, siteType, instanceID, billingCycle string) (float64, float64, string, error) {
 	bss := s.WithSite(siteType).BSS
 	balance, currency, err := s.GetAccountBalance(ctx, siteType)
@@ -1334,28 +1322,32 @@ func (s *Service) GetBilling(ctx context.Context, siteType, instanceID, billingC
 		"MaxResults":   "300",
 	}
 	var total float64
-	prevToken := ""
+	seenTokens := map[string]bool{}
 	for page := 0; page < 50; page++ {
 		billResult, err := bss.Call(ctx, "DescribeInstanceBill", params)
 		if err != nil {
-			return balance, total, currency, err
+			return balance, 0, currency, err
 		}
-		items := mapsAt(billResult, "Data.Items")
-		if len(items) == 0 {
-			items = mapsAt(billResult, "Data.Items.Item")
+		nextToken, err := billingPageToken(billResult, seenTokens)
+		if err != nil {
+			return balance, 0, currency, err
+		}
+		items, err := billingPageRows(billResult)
+		if err != nil {
+			return balance, 0, currency, err
 		}
 		for _, item := range items {
-			total += floatValue(item["PretaxAmount"])
+			if code := firstString(item, "Currency"); code != "" && !strings.EqualFold(currency, code) {
+				return balance, 0, currency, fmt.Errorf("账单币种与账户不符")
+			}
+			total += billingDetailFromMap(item, instanceID, currency, "").Amount
 		}
-		data, _ := billResult["Data"].(map[string]any)
-		nextToken := stringValue(data["NextToken"])
-		if nextToken == "" || nextToken == prevToken {
+		if nextToken == "" {
 			return balance, total, currency, nil
 		}
-		prevToken = nextToken
 		params["NextToken"] = nextToken
 	}
-	return balance, total, currency, fmt.Errorf("DescribeInstanceBill pagination exceeded 50 pages")
+	return balance, 0, currency, fmt.Errorf("DescribeInstanceBill pagination exceeded 50 pages")
 }
 
 func (s *Service) GetBillingDetails(ctx context.Context, siteType, billingCycle, requestedDate string) ([]BillingDetail, error) {
@@ -1367,6 +1359,9 @@ func (s *Service) GetBillingDetails(ctx context.Context, siteType, billingCycle,
 	}
 
 	splitDetails, splitErr := s.getSplitItemBillingDetails(ctx, siteType, billingCycle, requestedDate)
+	if errors.Is(splitErr, errBillingPagination) {
+		return nil, splitErr
+	}
 	if splitErr == nil && len(splitDetails) > 0 {
 		return splitDetails, nil
 	}
@@ -1409,29 +1404,30 @@ func (s *Service) getPagedBillingDetails(ctx context.Context, siteType, action s
 		params[k] = v
 	}
 	details := make([]BillingDetail, 0)
-	prevToken := ""
+	seenTokens := map[string]bool{}
 	for page := 0; page < 100; page++ {
 		result, err := bss.Call(ctx, action, params)
 		if err != nil {
 			return nil, err
 		}
-		items := mapsAt(result, "Data.Items")
-		if len(items) == 0 {
-			items = mapsAt(result, "Data.Items.Item")
+		nextToken, err := billingPageToken(result, seenTokens)
+		if err != nil {
+			return nil, err
+		}
+		items, err := billingPageRows(result)
+		if err != nil {
+			return nil, err
 		}
 		for _, item := range items {
 			details = append(details, billingDetailFromMap(item, "", billingCurrency(siteType), fallbackDate))
 		}
 
-		data, _ := result["Data"].(map[string]any)
-		nextToken := stringValue(data["NextToken"])
-		if nextToken == "" || nextToken == prevToken {
+		if nextToken == "" {
 			return sortBillingDetails(details), nil
 		}
-		prevToken = nextToken
 		params["NextToken"] = nextToken
 	}
-	return nil, fmt.Errorf("%s pagination exceeded 100 pages", action)
+	return nil, fmt.Errorf("%s pagination exceeded 100 pages: %w", action, errBillingPagination)
 }
 
 func billingCurrency(siteType string) string {
@@ -1937,6 +1933,9 @@ func overseasRegion(region string) bool {
 
 func floatValue(value any) float64 {
 	switch v := value.(type) {
+	case json.Number:
+		n, _ := v.Float64()
+		return n
 	case float64:
 		return v
 	case int:
@@ -2551,33 +2550,38 @@ func intValue(v any) int { n, _ := strconv.Atoi(stringValue(v)); return n }
 
 // Require a dedicated group before installing a rule that affects every member.
 func (s *Service) CheckDedicatedGroup(ctx context.Context, region, group, id string) error {
+	_, err := s.dedicatedNetwork(ctx, region, group, id)
+	return err
+}
+func (s *Service) dedicatedNetwork(ctx context.Context, region, group, id string) (bool, error) {
 	result, err := s.ECS.Call(ctx, "DescribeSecurityGroupAttribute", map[string]string{"RegionId": region, "SecurityGroupId": group})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if stringValue(result["SecurityGroupId"]) != group {
-		return fmt.Errorf("安全组信息不完整，已拒绝断网")
+		return false, fmt.Errorf("安全组信息不完整，已拒绝断网")
 	}
 	instances, err := s.ECS.Call(ctx, "DescribeInstances", map[string]string{"RegionId": region, "SecurityGroupId": group, "PageSize": "10"})
 	if err != nil {
-		return err
+		return false, err
 	}
 	matches := mapsAt(instances, "Instances.Instance")
 	if len(matches) != 1 || intValue(instances["TotalCount"]) != 1 || stringValue(matches[0]["InstanceId"]) != id {
-		return fmt.Errorf("无法确认安全组仅关联目标实例，已拒绝断网")
+		return false, fmt.Errorf("无法确认安全组仅关联目标实例，已拒绝断网")
 	}
 	members, err := s.ECS.Call(ctx, "DescribeNetworkInterfaces", map[string]string{"RegionId": region, "SecurityGroupId": group, "MaxResults": "100"})
 	if err != nil {
-		return err
+		return false, err
 	}
-	list := mapsAt(members, "NetworkInterfaceSets.NetworkInterfaceSet")
-	if members["NetworkInterfaceSets"] == nil || stringValue(members["NextToken"]) != "" || intValue(members["TotalCount"]) > len(list) {
-		return fmt.Errorf("无法确认安全组独占，已拒绝断网")
+	// SecurityGroupId enumerates secondary ENIs only. The instance query
+	// also includes the primary ENI and any additional egress paths.
+	// MaxResults pagination uses NextToken, not the legacy TotalCount.
+	if _, err := checkedGuardInterfaces(members, id, group, false); err != nil {
+		return false, err
 	}
-	for _, nic := range list {
-		if stringValue(nic["InstanceId"]) != id {
-			return fmt.Errorf("该安全组被共享，已取消断网，请选择专用安全组或其他保护方式")
-		}
+	attached, err := s.ECS.Call(ctx, "DescribeNetworkInterfaces", map[string]string{"RegionId": region, "InstanceId": id, "MaxResults": "100"})
+	if err != nil {
+		return false, err
 	}
-	return nil
+	return checkedGuardInterfaces(attached, id, group, true)
 }

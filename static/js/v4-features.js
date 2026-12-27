@@ -5,18 +5,6 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
-  const RAM_POLICY_MODULES = [
-    { id: 'readonly', label: '基础只读监控', desc: 'ECS 实例/云盘/快照、EIP、云监控 CMS 与 CDT 流量只读查询' },
-    { id: 'control', label: '实例启停与带宽调控', desc: '开机、停机、重启、修改公网带宽与实例基础属性' },
-    { id: 'billing', label: '费用中心与卡券 (BSS)', desc: '账户余额、月账单明细、代金券与资源包额度查询' },
-    { id: 'eip', label: '弹性 EIP 与共享带宽包', desc: '申请/换绑/释放 EIP 及共享带宽包增删 IP' },
-    { id: 'create_ops', label: '创建、变配、快照、密钥与镜像', desc: '创建/释放 ECS、升降配、云盘扩容、快照/镜像、SSH 密钥对及开通 CDT' },
-    { id: 'sg', label: '安全组快捷放行', desc: '查询与增删安全组出入方向放行规则' },
-    { id: 'swas', label: '轻量应用服务器 (SWAS)', desc: '轻量实例同步、流量包监控、启停重启与轻量防火墙管理' },
-    { id: 'alidns', label: '阿里云 DNS (AliDNS)', desc: '阿里云域名解析记录查询与自动同步（使用 Cloudflare 可不勾）' },
-    { id: 'ram_audit', label: 'RAM AK 安全体检', desc: '只读查询当前 RAM 用户 AccessKey 列表及创建时间，用于 180 天轮换提醒' }
-  ];
-
   const SWAS_FIREWALL_PROTOCOLS = ['TCP', 'UDP', 'TCP+UDP', 'ICMP'];
 
   const DNS_RECORD_TYPES = [
@@ -119,9 +107,10 @@
     const enabled = !!form?.bwScheduleEnabled;
     let lowStart = String(form?.bwScheduleLowStart || '').trim();
     let lowEnd = String(form?.bwScheduleLowEnd || '').trim();
-    const lowMbps = Math.trunc(Number(form?.bwScheduleLowMbps) || 0);
-    const normalMbps = Math.trunc(Number(form?.bwScheduleNormalMbps) || 0);
+    const lowMbps = Number(form?.bwScheduleLowMbps ?? 0);
+    const normalMbps = Number(form?.bwScheduleNormalMbps ?? 0);
 
+    if (!Number.isInteger(lowMbps) || !Number.isInteger(normalMbps)) return {ok:false, error:'带宽须为整数'};
     if (enabled) {
       const s = validHHMM2359(lowStart);
       const e = validHHMM2359(lowEnd);
@@ -131,8 +120,8 @@
       if (s === e) {
         return { ok: false, error: '分时带宽低谷开始与结束时间不能相同' };
       }
-      if (lowMbps < 1 || lowMbps > 1000 || normalMbps < 1 || normalMbps > 1000) {
-        return { ok: false, error: '开启分时带宽时，低谷与常规带宽必须在 1 到 1000 Mbps 之间' };
+      if (lowMbps < 1 || lowMbps > 500 || normalMbps < 1 || normalMbps > 500) {
+        return { ok: false, error: '开启分时带宽时，低谷与常规带宽必须在 1 到 500 Mbps 之间' };
       }
       lowStart = s;
       lowEnd = e;
@@ -238,7 +227,7 @@
 
     // Monotonic sequence counters for every async v4 request
     let cdtDiagSeq = 0;
-    let swasSeq = 0;
+    let swasSeq = 0, swasSyncSeq = 0, swasSession = 0;
     let swasFwSeq = 0;
     let opsDisksSeq = 0;
     let opsKpSeq = 0;
@@ -281,7 +270,7 @@
     };
 
     const openCDTServiceForOwner = async (item) => {
-      if (!item?.groupKey) return;
+      if (!item?.groupKey || cdtDiag.openingKey || item.pending || item.known !== true || item.enabled !== false) return;
       const label = privacy.value ? '所选账号' : (item.remark || item.groupKey);
       const ok = await askConfirm({
         title: '确认一键开通阿里云 CDT 服务',
@@ -293,10 +282,11 @@
       cdtDiag.openingKey = item.groupKey;
       try {
         const res = await API.postJSON('open_cdt_service', { groupKey: item.groupKey });
-        notifyToast(res.message || 'CDT 服务开通请求已提交', 'success', 4000);
-        await loadCDTDiagnostics(true);
+        notifyToast(res.pending ? '已提交，等待状态复核' : (res.message || 'CDT 服务开通请求已提交'), res.pending ? 'warning' : 'success', 4000);
+        await loadCDTDiagnostics(false);
       } catch (err) {
         notifyToast(err.message || '开通 CDT 失败', 'error');
+        await loadCDTDiagnostics(false);
       } finally {
         cdtDiag.openingKey = '';
       }
@@ -309,7 +299,7 @@
       syncing: false,
       loaded: false,
       items: [],
-      warnings: [],
+      warnings: [], scopes: [],
       error: '',
       selectedAccountIdx: '',
       regionId: '',
@@ -317,18 +307,24 @@
     });
     const swasGuardDraft = reactive({});
 
+    const resetSwasDraft = (sw) => {
+      const threshold = Number(sw.thresholdPercent);
+      const value = threshold >= 10 && threshold <= 100 ? threshold : 95;
+      swasGuardDraft[sw.id] = {
+        instanceId: sw.instanceId, thresholdPercent: value, autoStopEnabled: !!sw.autoStopEnabled,
+        baseThreshold: value, baseEnabled: !!sw.autoStopEnabled, conflict: false
+      };
+    };
     const syncSwasDrafts = (list) => {
-      const validIds = new Set();
-      for (const sw of list || []) {
-        validIds.add(sw.id);
-        swasGuardDraft[sw.id] = {
-          thresholdPercent: Number(sw.thresholdPercent) >= 10 && Number(sw.thresholdPercent) <= 100 ? Number(sw.thresholdPercent) : 95,
-          autoStopEnabled: !!sw.autoStopEnabled
-        };
+      const ids = new Set(list.map(sw => sw.id));
+      for (const sw of list) {
+        const d = swasGuardDraft[sw.id];
+        if (d && d.instanceId === sw.instanceId &&
+          (d.baseThreshold !== d.thresholdPercent || d.baseEnabled !== d.autoStopEnabled)) {
+          d.conflict = d.baseThreshold !== Number(sw.thresholdPercent) || d.baseEnabled !== !!sw.autoStopEnabled;
+        } else resetSwasDraft(sw);
       }
-      for (const k of Object.keys(swasGuardDraft)) {
-        if (!validIds.has(Number(k))) delete swasGuardDraft[k];
-      }
+      for (const id of Object.keys(swasGuardDraft)) if (!ids.has(Number(id))) delete swasGuardDraft[id];
     };
 
     const swasAccountOptions = computed(() => {
@@ -373,8 +369,8 @@
     };
 
     const syncSWASInstancesNow = async () => {
-      if (!loggedIn.value || swasState.syncing) return;
-      const seq = ++swasSeq;
+      if (!loggedIn.value || swasState.syncing || Object.values(swasState.busyIds).some(Boolean)) return;
+      const seq = ++swasSyncSeq;
       swasState.syncing = true;
       swasState.error = '';
       swasState.warnings = [];
@@ -388,25 +384,30 @@
           payload.regionId = swasState.regionId.trim();
         }
         const res = await API.postJSON('sync_swas_instances', payload);
-        if (seq !== swasSeq || !loggedIn.value) return;
+        if (seq !== swasSyncSeq || !loggedIn.value) return;
         const list = Array.isArray(res.items) ? res.items : (Array.isArray(res.data) ? res.data : []);
+        // A completed remote sync supersedes any older SQLite list request.
+        swasSeq++;
+        swasState.loading = false;
+        swasState.scopes = [...new Set(res.regions || [])];
         swasState.items = list;
         syncSwasDrafts(list);
         swasState.warnings = Array.isArray(res.warnings) ? res.warnings : [];
         swasState.loaded = true;
         notifyToast(`已同步轻量应用服务器（共 ${list.length} 台）`, swasState.warnings.length ? 'warning' : 'success');
       } catch (err) {
-        if (seq === swasSeq && loggedIn.value) {
+        if (seq === swasSyncSeq && loggedIn.value) {
           swasState.error = err.message || '同步轻量应用服务器失败';
           notifyToast(swasState.error, 'error');
         }
       } finally {
-        if (seq === swasSeq) swasState.syncing = false;
+        if (seq === swasSyncSeq) swasState.syncing = false;
       }
     };
 
     const controlSWASInstance = async (sw, op) => {
-      if (!sw?.id) return;
+      if (!sw?.id || swasState.syncing || swasState.busyIds[sw.id]) return;
+      const session = swasSession;
       const opText = op === 'start' ? '开机' : op === 'stop' ? '停机' : '重启';
       if (op !== 'start') {
         const name = privacy.value ? '该轻量实例' : (sw.instanceName || sw.instanceId);
@@ -418,48 +419,54 @@
         });
         if (!ok.ok) return;
       }
+      if (session !== swasSession || !loggedIn.value || swasState.syncing || swasState.busyIds[sw.id]) return;
       swasState.busyIds[sw.id] = true;
       try {
         const res = await API.postJSON('control_swas_instance', { id: sw.id, op });
-        if (res.status) sw.status = res.status;
+        if (session !== swasSession || !loggedIn.value) return;
+        swasSeq++;
+        swasState.loading = false;
+        const row = swasState.items.find(i => i.id === sw.id && i.instanceId === sw.instanceId);
+        if (res.status && row) row.status = res.status;
         notifyToast(res.message || `轻量服务器${opText}指令已提交`, 'success');
       } catch (err) {
         notifyToast(err.message || `轻量服务器${opText}失败`, 'error');
       } finally {
-        swasState.busyIds[sw.id] = false;
+        if (session === swasSession) delete swasState.busyIds[sw.id];
       }
     };
 
     const saveSWASGuard = async (sw) => {
-      if (!sw?.id) return;
-      const draft = swasGuardDraft[sw.id] || { thresholdPercent: sw.thresholdPercent || 95, autoStopEnabled: !!sw.autoStopEnabled };
-      const th = Number(draft.thresholdPercent);
-      if (!Number.isFinite(th) || th < 10 || th > 100) {
+      const d = swasGuardDraft[sw?.id];
+      const key = 'guard-' + sw?.id;
+      if (!d || d.conflict || swasState.syncing || swasState.busyIds[key]) return;
+      const threshold = Number(d.thresholdPercent), enabled = !!d.autoStopEnabled;
+      if (!Number.isFinite(threshold) || threshold < 10 || threshold > 100) {
         notifyToast('流量保护阈值必须在 10 到 100 之间', 'warning');
         return;
       }
-      swasState.busyIds['guard-' + sw.id] = true;
+      const session = swasSession;
+      swasState.busyIds[key] = true;
       try {
         const res = await API.postJSON('save_swas_guard', {
-          id: sw.id,
-          thresholdPercent: th,
-          autoStopEnabled: !!draft.autoStopEnabled
+          id: sw.id, thresholdPercent: threshold, autoStopEnabled: enabled,
+          expectedThreshold: d.baseThreshold, expectedEnabled: d.baseEnabled
         });
-        if (res.data) {
-          Object.assign(sw, res.data);
-          swasGuardDraft[sw.id] = {
-            thresholdPercent: Number(res.data.thresholdPercent) || th,
-            autoStopEnabled: !!res.data.autoStopEnabled
-          };
-        } else {
-          sw.thresholdPercent = th;
-          sw.autoStopEnabled = !!draft.autoStopEnabled;
-        }
+        if (!loggedIn.value || session !== swasSession) return;
+        const row = swasState.items.find(item => item.id === sw.id && item.instanceId === sw.instanceId);
+        if (!row) return;
+        swasSeq++;
+        swasState.loading = false;
+        Object.assign(row, { thresholdPercent: res.data?.thresholdPercent ?? threshold, autoStopEnabled: res.data?.autoStopEnabled ?? enabled });
+        resetSwasDraft(row);
         notifyToast(res.message || '轻量流量保护阈值已保存', 'success');
       } catch (err) {
-        notifyToast(err.message || '保存轻量流量保护失败', 'error');
+        if (session === swasSession && loggedIn.value) {
+          notifyToast(err.message || '保存轻量流量保护失败', 'error');
+          await loadSWASInstances();
+        }
       } finally {
-        swasState.busyIds['guard-' + sw.id] = false;
+        if (session === swasSession) delete swasState.busyIds[key];
       }
     };
 
@@ -572,10 +579,10 @@
     // --- 4. ECS v4 Lifecycle Ops (inside existing opsModal) ---
     const opsV4 = reactive({
       // Spec & Disk resize
-      spec: { instanceType: '', bandwidthOut: 0 },
+      spec: { kind: 'type', instanceType: '', bandwidthOut: '' },
       loadingDisks: false,
       disks: [],
-      diskResize: { diskId: '', newSize: 40, type: 'online' },
+      diskResize: { diskId: '', newSize: 40, type: 'online', partitionVerified: false },
       // KeyPairs
       loadingKeyPairs: false,
       keyPairs: [],
@@ -615,8 +622,11 @@
       opsV4.disks = [];
       opsV4.keyPairs = [];
       opsV4.images = [];
-      opsV4.spec.instanceType = inst?.instanceType || '';
-      opsV4.spec.bandwidthOut = 0;
+      opsV4.spec.kind = 'type';
+      opsV4.spec.instanceType = '';
+      opsV4.spec.bandwidthOut = '';
+      opsV4.policy.restoreNormal = false;
+      opsV4.diskResize.partitionVerified = false;
       opsV4.diskResize.diskId = '';
       opsV4.diskResize.newSize = 40;
       opsV4.diskResize.type = 'online';
@@ -694,22 +704,26 @@
       }
     };
 
+    const selectedDisk = computed(() => opsV4.disks.find(d => d.diskId === opsV4.diskResize.diskId));
+    watch(() => opsV4.diskResize.diskId, () => {
+      opsV4.diskResize.partitionVerified = false;
+      if (selectedDisk.value?.online === false) opsV4.diskResize.type = 'offline';
+    });
+
     const submitModifyInstanceSpec = async () => {
       const inst = opsModalInst.value;
       if (!inst?.id || opsModal.busy) return;
-      const targetType = String(opsV4.spec.instanceType || '').trim();
-      const bwOut = Math.trunc(Number(opsV4.spec.bandwidthOut) || 0);
-      if (!targetType && bwOut <= 0) {
-        notifyToast('请填写目标实例规格或公网出带宽上限', 'warning');
-        return;
-      }
-      if (bwOut < 0 || bwOut > 200) {
-        notifyToast('公网出带宽上限必须在 0 到 200 Mbps 之间', 'warning');
-        return;
+      const byType = opsV4.spec.kind === 'type';
+      const targetType = byType ? String(opsV4.spec.instanceType || '').trim() : '';
+      const bwOut = byType || opsV4.spec.bandwidthOut === '' ? null : Number(opsV4.spec.bandwidthOut);
+      if (inst.instanceChargeType === 'PrePaid') return notifyToast('仅适用于按量实例', 'warning');
+      if (byType && (!targetType || inst.status !== 'Stopped')) return notifyToast('请填写目标规格，先自行停机再变配', 'warning');
+      if (!byType && (!Number.isInteger(bwOut) || bwOut < 0 || bwOut > 100 || inst.publicIpMode === 'eip')) {
+        return notifyToast('普通公网出带宽须为 0–100 Mbps 的整数，EIP 请使用带宽调控', 'warning');
       }
       const ok = await askConfirm({
         title: '确认变更按量实例规格',
-        message: `目标实例：${inst.instanceId}\n目标规格：${targetType || '保持不变'}\n公网出带宽：${bwOut > 0 ? (bwOut + ' Mbps') : '保持不变'}\n\n提示：阿里云按量实例升降配通常要求实例处于已停机 (Stopped) 状态，变配后按新规格计费。`,
+        message: `目标实例：${inst.instanceId}\n目标规格：${targetType || '保持不变'}\n公网出带宽：${bwOut !== null ? (bwOut === 0 ? '0 Mbps（可能中断公网）' : bwOut + ' Mbps') : '保持不变'}\n\n提示：阿里云按量实例升降配通常要求实例处于已停机 (Stopped) 状态，变配后按新规格计费。`,
         confirmText: '确认提交变配',
         danger: true
       });
@@ -717,7 +731,7 @@
       opsModal.busy = true;
       try {
         const payload = { accountId: inst.id, instanceType: targetType };
-        if (bwOut > 0) payload.bandwidthOut = bwOut;
+        if (bwOut !== null) payload.bandwidthOut = bwOut;
         const res = await API.postJSON('modify_instance_spec', payload);
         notifyToast(res.message || '实例变配请求已提交', 'success', 4500);
         await fetchStatusData();
@@ -732,7 +746,7 @@
       const inst = opsModalInst.value;
       if (!inst?.id || opsModal.busy) return;
       const diskId = String(opsV4.diskResize.diskId || '').trim();
-      const newSize = Math.trunc(Number(opsV4.diskResize.newSize) || 0);
+      const newSize = Number(opsV4.diskResize.newSize);
       const rType = opsV4.diskResize.type === 'offline' ? 'offline' : 'online';
       if (!diskId) {
         notifyToast('请选择需要扩容的云盘', 'warning');
@@ -743,10 +757,11 @@
         notifyToast(`目标容量 (${newSize} GiB) 必须大于当前容量 (${curDisk.sizeGib} GiB)`, 'warning');
         return;
       }
-      if (newSize < 20 || newSize > 32768) {
-        notifyToast('云盘目标容量必须在 20 到 32768 GiB 之间', 'warning');
-        return;
+      if (!curDisk?.maxGib || !Number.isInteger(newSize) || newSize < curDisk.minGib || newSize > curDisk.maxGib || (rType === 'online' && !curDisk.online)) {
+        return notifyToast('请按当前云盘用途、性能层与限制选择容量和扩容方式', 'warning');
       }
+      const partitionVerified = !!opsV4.diskResize.partitionVerified;
+      if (newSize > 2048 && !partitionVerified) return notifyToast('请先确认分区格式支持超过 2 TiB', 'warning');
       const ok = await askConfirm({
         title: '确认扩容实例云盘',
         message: `云盘：${diskId}${curDisk ? (' (' + curDisk.sizeGib + ' GiB → ' + newSize + ' GiB)') : (' → ' + newSize + ' GiB')}\n扩容模式：${rType === 'online' ? '在线扩容 (online)' : '离线扩容 (offline，需重启生效)'}\n\n风险提醒：云盘容量仅支持扩容不支持缩容，强烈建议先在「防失误快照」中创建临时快照！`,
@@ -759,7 +774,7 @@
         const res = await API.postJSON('resize_instance_disk', {
           accountId: inst.id,
           diskId,
-          newSize,
+          newSize, partitionVerified,
           type: rType
         });
         notifyToast(res.message || '云盘扩容请求已提交', 'success', 4500);
@@ -1006,11 +1021,20 @@
         notifyToast(check.error, 'warning');
         return;
       }
+      const limit = Number(inst.bandwidthLimit) || (inst.publicIpMode === 'eip' ? 200 : 100);
+      if (check.payload.bwScheduleEnabled && Math.max(check.payload.bwScheduleLowMbps, check.payload.bwScheduleNormalMbps) > limit) {
+        return notifyToast('本实例带宽上限为 ' + limit + ' Mbps', 'warning');
+      }
+      const restoreNormal = !!(inst.bwScheduleActive && !check.payload.bwScheduleEnabled && opsV4.policy.restoreNormal);
+      if (restoreNormal) {
+        const answer = await askConfirm({title:'关闭分时并恢复带宽',message:'将提交恢复至 ' + inst.bwScheduleNormalMbps + ' Mbps，可能改变费用。',danger:true,confirmText:'确认恢复'});
+        if (!answer.ok) return;
+      }
       opsModal.busy = true;
       try {
         const res = await API.postJSON('save_account_v4_policy', {
           accountId: inst.id,
-          ...check.payload
+          restoreNormal, ...check.payload
         });
         notifyToast(res.message || '实例流量周期与分时带宽策略已保存', 'success');
         await fetchStatusData();
@@ -1154,7 +1178,7 @@
         }
         const statusMsg = res.inStock
           ? `检测到有货（${(res.availableZones || []).length} 个可用区）${res.hasSpotPrice ? ` · 最低现价 ${res.spotPrice} ${res.currency || ''}/h` : ''}`
-          : '当前暂未检测到可用库存';
+          : res.status==='Unknown' ? '未返回目标规格明细，库存待确认' : '当前暂未检测到可用库存';
         notifyToast(statusMsg, res.inStock ? 'success' : 'info', 4000);
       } catch (err) {
         notifyToast(err.message || '检测库存失败', 'error');
@@ -1184,29 +1208,36 @@
 
     // --- 6. RAM Minimum-Privilege Policy Generator & AK Security Audit ---
     const ramPolicyModal = reactive({
-      open: false,
-      loading: false,
-      modules: ['readonly', 'control', 'billing'],
-      accountUid: '',
-      regions: '',
-      policyJson: '',
-      error: ''
+      open: false, loading: false, modules: ['readonly'], catalog: [], presets: {},
+      accountUid: '', regions: '', policyJson: '', error: '', unscoped: [], acknowledged: false
     });
+    const RAM_POLICY_MODULES = computed(() => ramPolicyModal.catalog);
+    const invalidateRAMPolicy = () => {
+      ramPolicySeq++;
+      Object.assign(ramPolicyModal, { loading: false, policyJson: '', error: '', unscoped: [], acknowledged: false });
+    };
+    // Synchronous invalidation also prevents a late response from restoring old privileges.
+    watch(() => [ramPolicyModal.modules.join(','), ramPolicyModal.accountUid, ramPolicyModal.regions, ramPolicyModal.open],
+      invalidateRAMPolicy, { flush: 'sync' });
 
     const generateRAMPolicyNow = async () => {
-      const seq = ++ramPolicySeq;
+      invalidateRAMPolicy();
+      const seq = ramPolicySeq;
+      const modules = [...ramPolicyModal.modules];
       ramPolicyModal.loading = true;
-      ramPolicyModal.error = '';
       try {
-        const mods = ramPolicyModal.modules.length ? ramPolicyModal.modules : ['readonly'];
-        const regionsList = String(ramPolicyModal.regions || '').replace(/，/g, ',').split(',').map((s) => s.trim()).filter(Boolean);
-        const res = await API.getJSON('generate_ram_policy', {
-          modules: mods.join(','),
-          accountUid: String(ramPolicyModal.accountUid || '').trim(),
-          regions: regionsList.join(',')
+        const res = await API.postJSON('generate_ram_policy', {
+          modules, accountUid: ramPolicyModal.accountUid.trim(), regions: ramPolicyModal.regions.trim()
         });
-        if (seq !== ramPolicySeq || !ramPolicyModal.open) return;
-        ramPolicyModal.policyJson = res.policyJson || '';
+        if (seq !== ramPolicySeq || !ramPolicyModal.open || !loggedIn.value) return;
+        if (!res.policyJson || !Array.isArray(res.catalog) || !res.presets ||
+            JSON.stringify(res.modules) !== JSON.stringify(modules)) {
+          throw new Error('返回的权限与选择不一致，请刷新页面后重试');
+        }
+        ramPolicyModal.catalog = res.catalog;
+        ramPolicyModal.presets = res.presets;
+        ramPolicyModal.unscoped = res.unscopedActions || [];
+        ramPolicyModal.policyJson = res.policyJson;
       } catch (err) {
         if (seq === ramPolicySeq) ramPolicyModal.error = err.message || '生成 RAM 策略失败';
       } finally {
@@ -1215,26 +1246,22 @@
     };
 
     const openRAMPolicyModal = async (presetModules = null) => {
-      if (Array.isArray(presetModules) && presetModules.length) {
-        ramPolicyModal.modules = [...presetModules];
-      }
+      if (Array.isArray(presetModules) && presetModules.length) ramPolicyModal.modules = [...presetModules];
       ramPolicyModal.open = true;
       await generateRAMPolicyNow();
     };
 
     const toggleRAMPolicyModule = (modId) => {
-      const idx = ramPolicyModal.modules.indexOf(modId);
-      if (idx >= 0) {
-        if (ramPolicyModal.modules.length > 1) ramPolicyModal.modules.splice(idx, 1);
-      } else {
-        ramPolicyModal.modules.push(modId);
-      }
+      const mods = ramPolicyModal.modules;
+      if (mods.includes(modId) && mods.length === 1) return;
+      ramPolicyModal.modules = mods.includes(modId) ? mods.filter(id => id !== modId) : [...mods, modId];
+      return generateRAMPolicyNow();
     };
 
     const selectRAMPolicyPreset = async (preset) => {
-      if (preset === 'readonly') ramPolicyModal.modules = ['readonly'];
-      else if (preset === 'all') ramPolicyModal.modules = RAM_POLICY_MODULES.map((m) => m.id);
-      else ramPolicyModal.modules = ['readonly', 'control', 'billing', 'eip'];
+      const ids = ramPolicyModal.presets[preset];
+      if (!ids) return;
+      ramPolicyModal.modules = [...ids];
       await generateRAMPolicyNow();
     };
 
@@ -1291,7 +1318,7 @@
 
     const jumpToRAMPolicyForAudit = async () => {
       ramAuditModal.open = false;
-      await openRAMPolicyModal(['readonly', 'ram_audit']);
+      await openRAMPolicyModal(['ram_audit']);
     };
 
     // --- 8. Multi-Account Batch Import, Diagnostics Bundle & Prometheus ---
@@ -1392,7 +1419,7 @@
 
     const resetV4OnLogout = () => {
       cdtDiagSeq++;
-      swasSeq++;
+      swasSeq++; swasSyncSeq++; swasSession++;
       swasFwSeq++;
       opsDisksSeq++;
       opsKpSeq++;
@@ -1402,15 +1429,17 @@
       ramAuditSeq++;
       Object.assign(cdtDiag, { loading: false, loaded: false, items: [], queriedAt: 0, error: '', openingKey: '' });
       instancesSubView.value = 'ecs';
-      Object.assign(swasState, { loading: false, syncing: false, loaded: false, items: [], warnings: [], error: '', selectedAccountIdx: '', regionId: '' });
+      Object.assign(swasState, { loading: false, syncing: false, loaded: false, items: [], warnings: [], scopes: [], error: '', selectedAccountIdx: '', regionId: '' });
       for (const k of Object.keys(swasState.busyIds)) delete swasState.busyIds[k];
       for (const k of Object.keys(swasGuardDraft)) delete swasGuardDraft[k];
       Object.assign(stockWatches, { loading: false, loaded: false, items: [], checkingId: 0 });
       for (const k of Object.keys(stockWatches.liveResults)) delete stockWatches.liveResults[k];
       syncOpsV4ForInstance(null);
+      ramPolicyModal.modules = ['readonly'];
       ramPolicyModal.accountUid = '';
       ramPolicyModal.regions = '';
       ramPolicyModal.policyJson = '';
+      ramAuditModal.userName = '';
       ramAuditModal.groupKey = '';
       ramAuditModal.remark = '';
       ramAuditModal.keys = [];
@@ -1442,7 +1471,7 @@
       loadSWASInstances,
       syncSWASInstancesNow,
       controlSWASInstance,
-      saveSWASGuard,
+      saveSWASGuard, resetSwasDraft,
       swasFwModal,
       openSWASFirewallModal,
       closeSWASFirewallModal,
@@ -1455,7 +1484,7 @@
       clearCreatedPrivateKey,
       loadOpsDisks,
       onSelectResizeDisk,
-      submitModifyInstanceSpec,
+      submitModifyInstanceSpec, selectedDisk,
       submitResizeInstanceDisk,
       loadOpsKeyPairs,
       createKeyPairNow,
@@ -1503,7 +1532,6 @@
   }
 
   return {
-    RAM_POLICY_MODULES,
     SWAS_FIREWALL_PROTOCOLS,
     DNS_RECORD_TYPES,
     BATCH_IMPORT_CSV_TEMPLATE,

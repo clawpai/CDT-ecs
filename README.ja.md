@@ -21,7 +21,7 @@
   <a href="#実機スクリーンショット--12テーマスタジオ">実機画面</a> ·
   <a href="#v4-主要新機能ハイライト">v4 新機能</a> ·
   <a href="#全機能一覧マトリクス">全機能一覧</a> ·
-  <a href="#クイックデプロイ--無停止アップグレード">導入手順</a> ·
+  <a href="#クイックデプロイ--アップグレード">導入手順</a> ·
   <a href="#alibaba-cloud-ram-最小権限ポリシー">RAM 権限</a> ·
   <a href="#ご利用と判読上の注意事項">注意事項・免責</a> ·
   <a href="#環境変数リファレンス">環境変数</a> ·
@@ -35,7 +35,7 @@
 > ### プロジェクト概要
 > **CDT-ECS** は、Alibaba Cloud（アリババクラウド）の従量課金 / スポット **ECS**、**Simple Application Server（SWAS / 軽量応用サーバー）** および **CDT（Cloud Data Transfer）** 無料・段階制トラフィック枠向けに開発された、**単一コンテナ・外部依存ゼロのセルフホスト運用コンソール**です。
 >
-> **純 Go 1.26（CGO レス静的バイナリ）＋組み込み SQLite ＋ Vue 3 ＋ ECharts** で構築されており、わずか数十 MB のメモリで軽快に動作。**既存の SQLite データボリュームや旧ローテーション設定と 100% 後方互換**を保ちます。**中国本土 20 GB（CNY・端数切捨てなし）**と**非中国本土 / 国際版 200 GB（USD）**の無料 CDT 枠の超過防止から、4段階公式リアルタイム為替換算、デュアルスタック IPv6＆`AAAA`/`BOTH` DDNS 同期、SWAS 月次通信量パック自動停止、ECS ライフサイクル拡張、国際版複数アカウントの月額予算リレー、4ステップ無損失 EIP 交換、隠れ課金＆高単価トラフィック罠監査まで、洗練されたマルチテーマ UI で一元管理できます。
+> **純 Go 1.26（CGO レス静的バイナリ）＋組み込み SQLite ＋ Vue 3 ＋ ECharts** で構築されており、わずか数十 MB のメモリで軽快に動作。**既存の SQLite データボリュームや旧ローテーション設定との互換性**を保ちます。**中国本土 20 GB（CNY・端数切捨てなし）**と**非中国本土 / 国際版 200 GB（USD）**の無料 CDT 枠の超過防止から、4段階公式リアルタイム為替換算、デュアルスタック IPv6＆`AAAA`/`BOTH` DDNS 同期、SWAS 月次通信量パック自動停止、ECS ライフサイクル拡張、国際版複数アカウントの月額予算リレー、4ステップ無損失 EIP 交換、隠れ課金＆高単価トラフィック罠監査まで、洗練されたマルチテーマ UI で一元管理できます。
 
 <table>
   <tr>
@@ -75,10 +75,29 @@
 > - **直接 Fork ブランチ**：本プロジェクトは **[`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller) の `main` ブランチから直接 Fork**（`wang4386/CDT-Monitor` をベースに発展）— 作者 [`@Kori1c`](https://github.com/Kori1c) および貢献者 [`@xixi-zhao`](https://github.com/xixi-zhao)。単一バイナリ Go + SQLite 構成、多系統検証モデル、高精度請求書整合、ワンクリック晶砂プライバシーマスクを継承しています。
 > - **マルチノード編排の統合**：さらに **[`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management) の `main` ブランチ**の中核機能を深く統合 — 原作者 [`@BeacherZ`](https://github.com/BeacherZ) および貢献者 [`@PyGuy2`](https://github.com/PyGuy2)（共有帯域パッケージ自動再加入付き4ステップ無損失 EIP 交換、日次/月次シフト表＆空き時間停止、単機キープアライブ時間帯、明示的マルチドメイン DNS 紐付け、純 POSIX プローブ、独立 Bark 通知）。
 > - **コミュニティテーマ貢献**：PR #2 にて第 12 テーマ **Shadcn UI（Neutral Zinc）** のデザインを提供いただいた [`@AiLi1337`](https://github.com/AiLi1337) に感謝いたします。
-> - **公式 OpenAPI 仕様準拠**：v4 の新規クラウド機能はすべて **[Alibaba Cloud 公式 OpenAPI Explorer](https://next.api.aliyun.com/) および [`alibabacloud-go`](https://github.com/alibabacloud-go) SDK**（`CDT 2021-08-13`、`SWAS-OPEN 2020-06-01`、`Ecs 2014-05-26`、`BssOpenApi 2017-12-14`、`Vpc 2016-04-28`、`Cms 2019-01-01`、`Ram 2015-05-01`、`Alidns 2015-01-09`）の中国版・国際版双方の公式仕様に基づき検証しています。
+> - [Alibaba Cloud OpenAPI](https://next.api.aliyun.com/) と[公式 SDK](https://github.com/alibabacloud-go) を照合しました。RAM 操作 89 件のうち 79 件は認可表、4 件は CDT イベントとポリシー、6 件は互換用です。テストは模擬応答を使います。
 > - **統合リファクタリング＆セキュリティ強化**：[`@clawpai`](https://github.com/clawpai)（詳細は末尾の[ソースコード帰属とオープンソース謝辞](#ソースコード帰属とオープンソース謝辞)をご参照ください）。3名の上流原作者（**青柠 `@wang4386`**、**`@Kori1c`**、**`@BeacherZ`**）および全コミュニティ貢献者に心より感謝申し上げます。本プロジェクトは引き続き [MIT License](LICENSE) の下で公開されます。
 
 ---
+
+### 概要、監視画面とトラブルシューティング
+
+![デモデータによる匿名監視画面](image/16-watch-wall.webp)
+
+[取得元と保護ラインの詳細を展開した例](image/17-traffic-sources.webp)
+
+- 概要で保護状態を展開すると、取得元別の値、対象プール数、最終取得時刻を確認できます。インスタンスごとに有効な CMS とプローブの大きい方を合計し、プール単位で CDT と比較します。200 GB の 95% が保護ラインで使用量が 146 GB の場合、残容量は 54 GB、保護ラインまでは 44 GB です。
+- プール比較と読み取り専用監視画面を利用できます。メーターには保護ラインまでの余裕が最小、または超過量が最大の有効なプールを表示します。グラフは選択範囲のインスタンス履歴です。24 時間、7 日、30 日を切り替えます。切替、帯域制限、通信量による停止要求の記録は保存中の状態に基づく最大 24 件、グラフ上は最大 5 件で、完全な監査ログではありません。
+- 監視画面は管理者ログインが必要で、匿名の番号を表示します。Esc または終了ボタンで戻れます。スマートフォンでは詳細上部のハンドルを下げて閉じられます。モーション軽減、アプリ内の動きの設定、マスク機能も利用できます。画像はデモデータです。
+- 権限を追加する前に請求日、サイト、リソース状態、データ取得時刻を確認します。CDT 開通要求は状態の再確認後に開通済みと表示します。診断キャッシュは認証情報別で、通常 15 分、エラーと確認待ちは 1 分です。手動更新ではキャッシュを使用せず、前月の内訳も表示しません。
+- セキュリティグループの遮断は専用利用を確認し、[全ネットワークインターフェースを照合](https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-describenetworkinterfaces)します。一覧が不完全な場合、主インターフェースが見つからない場合、グループ外の接続がある場合は実行しません。詳細には IPv4 と検出した IPv6 の確認結果を個別に表示します。復元対象は新規作成した ID、説明、内容が一致するルールだけです。旧版で記録がない場合、他のルール、手動変更、片方の失敗がある場合はコンソールで確認してください。確認待ちでは完全な遮断を保証できません。
+- SWAS の自動停止は同一巡回での完全な一覧と当月の有効な通信量が必要です。欠測時は履歴を保持し、保護が遅れる場合があります。完全な一覧で 1 回欠落すると非表示、連続 2 回でアーカイブします。元のリージョンを再同期すると設定を復元できます。`ecs_controller_swas_sample_current` でデータの有効性を確認できます。
+
+#### Telegram の通知専用設定とポーリングの確認
+
+- 通知だけを使う場合は「消息通知 → Telegram 机器人」の通知を有効にしたまま「接收 Telegram 控机指令」をオフにして保存します。既存の設定では操作機能が有効のままです。再開時は 1 秒待ってから `/status` を送信して新しいボタンを取得してください。停止中の指示と古いボタンは処理しません。グループでは許可するユーザー ID の指定が必要です。
+- 接続を再利用し、[getUpdates](https://core.telegram.org/bots/api#getupdates) の待ち時間を 15 秒に設定します。単発の EOF や TLS ハンドシェイクのタイムアウトでは同じ位置から間隔を空けて再試行します。一時的な障害が 3 回続いたら警告し、継続中は 5 分に最大 1 回、復旧時は 1 回記録します。実行前に受信位置を保存します。処理中にプロセスが停止した場合は、再操作前にクラウドの状態を確認してください。
+- タイムアウトが続く場合はサーバーからの通信、プロキシ証明書、リバースプロキシの読み取りタイムアウトを確認します。送信テストで確認できるのは通知だけです。401/403/404 はトークンと転送先、409 は別のポーリング処理や Webhook を確認してください。429 では [retry_after](https://core.telegram.org/bots/api#responseparameters) に従います。ログを共有するときはトークンとプロキシ認証情報を伏せてください。
 
 ## 実機スクリーンショット & 12テーマスタジオ
 
@@ -101,7 +120,7 @@
 
 <p align="center">
   <img src="image/08-theme-studio-gallery.webp" alt="12種類の独立テーマスタジオ一覧" width="96%" />
-  <br /><sub><b>12種類の独立テーマビジュアルスタジオ</b> · クラシック暖色（うまる）、スイスミニマル、軌道 HUD、純バウハウス、リキッドグラス、オーロラプリズム、サイバーネオン、アトリエゴールド、翠竹和紙、深海潮汐、桜霧和紙、Shadcn UI をリロードなしで即時切替</sub>
+  <br /><sub>トップバーで切り替え、設定で全 12 種類のイラストを確認できます。</sub>
 </p>
 
 ### 2. 新規追加3テーマ ＆ 主要機能プレビュー
@@ -109,18 +128,18 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="image/09-theme-botanical-light.webp" alt="新テーマ：翠竹林風 Nordic Sage ライト" />
-      <br /><sub><b>新テーマ：翠竹林風（Nordic Sage · ライト）</b> · 京都の翠竹と宣紙の質感、翡翠の葉脈とシダーの温もり</sub>
+      <img src="image/09-theme-botanical-light.webp" alt="竹林と白鶴" />
+      <br /><sub><b>竹林と白鶴</b> · 竹と朱い太陽、白鶴の細密画</sub>
     </td>
     <td width="50%" align="center">
-      <img src="image/10-theme-oceanic-dark.webp" alt="新テーマ：深海潮汐 Abyssal Tide ダーク" />
-      <br /><sub><b>新テーマ：深海潮汐（Abyssal Tide · ダーク）</b> · マリアナ海溝ブルー、ソナー波紋と高視認シアンチャート</sub>
+      <img src="image/10-theme-oceanic-dark.webp" alt="深海のクジラ" />
+      <br /><sub><b>深海のクジラ</b> · 光が差し込む海中を泳ぐザトウクジラの親子</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="image/11-theme-sakura-light.webp" alt="新テーマ：桜霧和紙 Washi Sakura ライト" />
-      <br /><sub><b>新テーマ：桜霧和紙（Washi Sakura · ライト）</b> · 越前和紙の温調、夜桜金箔漆器のヒーローと高コントラスト配色</sub>
+      <img src="image/11-theme-sakura-light.webp" alt="春の富士" />
+      <br /><sub><b>春の富士</b> · 富士山、鳥居、桜を描いた木版画</sub>
     </td>
     <td width="50%" align="center">
       <img src="image/12-budget-relay-rotation.webp" alt="複数アカウント月額予算リレー＆ヘルスプローブ" />
@@ -181,31 +200,31 @@
 - **4社 DNS の `A` / `AAAA` / `BOTH` 同期＆DoH `AAAA` 伝播検証**：**Cloudflare・Alibaba Cloud DNS・Tencent Cloud DNSPod・Huawei Cloud DNS** の全社で `A`（IPv4）・`AAAA`（IPv6）・`BOTH`（公衆 IPv4/IPv6 を自動仕分けし `TXT`/`CNAME` 等を保持したまま同時同期）に対応。内蔵の **AliDNS + Cloudflare DoH 伝播検証**も `A`・`AAAA` 両方をサポート。
 
 ### 2. CDT サービス自己診断・リージョン別内訳・高課金罠監査 ＆ SWAS 軽量応用サーバー統合管理
-- **CDT 開通状態自己診断＆ワンクリック開通**：公式 `CDT 2021-08-13` の `GetCdtServiceStatus`（およびクロスボーダー `GetCdtCbServiceStatus`）で開通状態を検査・キャッシュ（`cdt_status_cache`）し、未開通アカウントはパネル内から `OpenCdtService` でワンクリック開通可能（Dry-Run モード完全遵守）。
+- CDT は開通済み、未開通、確認待ちを区別します。状態と地域別通信量の取得時刻は別々に記録し、越境サービスの不明状態も表示します。
 - **リージョン別 / プロダクト別 CDT 通信量ブレークダウン**：`ListCdtInternetTraffic` の `TrafficDetails`・`ProductTrafficDetails` を GiB 単位でリージョン別（中国本土 / 海外区分付き）に降順表示し、急増リージョンを即座に特定。
 - **未開通 CDT ＆ `PayByBandwidth` 高単価トラフィック罠監査**：「クラウド隠れ課金ヘルスチェック」および Telegram `/orphans` に読み取り専用の罠診断を統合 — **CDT 未開通アカウント上の `PayByTraffic` 稼働インスタンス**（200 GB / 20 GB 無料枠対象外で通常従量高単価課金）および **`PayByBandwidth`（`≥ 5 Mbps`）固定帯域稼働インスタンス**（CDT 無料枠非適用＆高額時間課金）を自動警告。
-- **Alibaba Cloud SWAS（軽量応用サーバー）統合サブビュー**：インスタンス画面に SWAS サブビューを統合し、マルチリージョン自動検出（`ListRegions` / `ListInstances`）、`ListInstancesTrafficPackages` による月次通信量パック監視（使用済/合計/残量/超過/使用率）＆**閾値超過時自動停止ガード**（SWAS 未登録時は追加 API 呼び出しゼロ、同期済インスタンス存在時のみ10分毎巡回・Dry-Run 遵守）、起動/停止/再起動および**ファイアウォール規則管理**（`ListFirewallRules` / `CreateFirewallRule` / `DeleteFirewallRule`）を提供。
+- SWAS は選択したリージョンまたは各アカウントの既定リージョンを `ListInstances` で同期します。月間使用量は `ListInstancesTrafficPackages` で取得し、管理中のリージョンを約 10 分ごとに検査します。起動、停止、再起動、ファイアウォール、閾値保護に対応します。
 
 ### 3. ECS ライフサイクル OpenAPI 拡張・対話型 RAM ポリシー生成器 ＆ 在庫/低価格能動レーダー
 - **ECS ライフサイクル OpenAPI 拡張**：
-  - **従量 ECS スペック変更（`ModifyInstanceSpec`）**：冪等 `ClientToken` 付きでインスタンスタイプおよび送信帯域上限（`0–200 Mbps`）を昇降格。
-  - **オンライン / オフライン ディスク拡張（`ResizeDisk`）**：システム/データディスクを `20–32768 GiB` の範囲でオンラインまたはオフライン拡張。
+  - [ModifyInstanceSpec](https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-modifyinstancespec) は 1 回に 1 項目だけ変更します。従量インスタンスのタイプ変更は停止中のみ、通常のパブリック帯域は実行中または停止中に 0–100 Mbps を指定できます。0 では接続が切れる場合があります。
+  - [ResizeDisk](https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-resizedisk) は用途、種類、性能レベルで検証します。標準システムディスクは最大 500 GiB、その他の一般的なシステムディスクは 2048 GiB、一部の ESSD データディスクは 65536 GiB です。2 TiB 超はパーティション形式を確認し、オフライン拡張後は再起動します。パーティションとファイルシステムの拡張は別作業です。
   - **SSH キーペア管理**：`DescribeKeyPairs`、`CreateKeyPair`（使い切り PEM `PrivateKeyBody` をダウンロード提供・**ログ非保存**）、`ImportKeyPair`、`AttachKeyPair`、`DetachKeyPair`。
   - **カスタムイメージ＆別リージョン複製**：`DescribeImages`、`CreateImage`、`CopyImage`（リージョン間コピー）、`DeleteImage`。
 - **対話型 RAM 最小権限 JSON 生成器 ＆ 180日 AK セキュリティ監査**：
-  - **9種の機能モジュール**（`readonly`・`control`・`billing`・`eip`・`create_ops`・`sg`・`swas`・`alidns`・`ram_audit`）をチェックするだけで最小権限 JSON（`"Version": "1"`）を即時生成。任意の **親アカウント UID ＆ リージョン制限** によりリージョン依存サービス（`ecs`/`vpc`/`swas`）を `acs:<service>:<region>:<uid>:*` へ厳格スコープ可能。
+  - 生成器、予算ウィザード、記載例は同じ権限一覧を使います。UID やリージョン指定後も全リソースが対象となる操作を表示します。
   - `ram:ListAccessKeys`（`Ram 2015-05-01`）による **AccessKey 経過日数監査**を内蔵し、**180日以上未ローテーションの古い AK** を自動警告。
-- **Spot ＆ 人気構成の在庫・低価格能動レーダー購読**：`DescribeAvailableResource`（`WithStock`/`Available` 在庫判定）と `DescribeSpotPriceHistory`（最新最安時間単価）を組み合わせた永続ウォッチ（`stock_watches`）を5分毎に評価し、在庫復活または目標時間単価以下に達した際にクールダウン制御付きで Telegram / Bark / SMTP / Webhook へ能動通知。
+- 在庫監視は約 5 分ごとです。複合条件では同じゾーン、タイプ、通貨の在庫と直近 6 時間以内の最新価格を照合します。価格のみの通知は在庫を保証しません。 [在庫 API](https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-describeavailableresource) がゾーン全体の情報しか返さない場合は未確認とし、対象タイプが購入可能な場合のみ入荷を通知します。
 
 ### 4. 費用・通信量ガード強化、Telegram インライン操作、一括インポート、匿名診断と Prometheus `/metrics`
 - **費用＆トラフィックガードの3大強化**：
   - **カスタム通信量リセット日（`1〜28` 日・UTC+8）**：通常の毎月1日（`YYYY-MM`）に加え、任意の課金サイクル開始日 `2〜28` 日（`YYYY-MM-DD`・2月安全対応）での集計切替に対応。
-  - **日次費用急増の自動帯域制限 / `StopCharging` ガード**：通貨別（`USD`/`CNY`）の日次上限または直近7日平均比の異常急増を検知した際、オプトインで **`notify_only`**・**`throttle_5m`（`5 Mbps` へ自動制限し元帯域を復元用保存）**・**`stop_charging`（節約停止＆自動保活一時停止）** を自動実行（同一親アカウント1日最大1回・Dry-Run 遵守）。
-  - **時間帯別帯域スケジュール**：インスタンスごとに低速帯域時間帯（例：夜間 `23:00–07:00` は `10 Mbps` で異常流出防御、日中は `200 Mbps` 復帰；日付跨ぎ対応）を設定可能。共有帯域パッケージは自動スキップし、**稼働中の緊急通信量/費用帯域制限を上書き昇速しない安全設計**。
+  - [インスタンス請求](https://help.aliyun.com/zh/user-center/developer-reference/api-bssopenapi-2017-12-14-describeinstancebill) は約 24 時間遅れる場合があります。UTC+8 当日の計上済み費用だけが制限・停止の対象です。過去分の補完やキャッシュ閲覧では操作しません。主体、日付、通貨、操作、インスタンス別に成功を記録します。演習は実行枠を消費しません。明確な失敗は再試行し、不明な場合は再確認します。
+  - 手動・時間帯帯域は共通の制限を使います。通常のパブリック IP は原則 100 Mbps、サブスクリプションかつ固定帯域課金では 200 です。単独 EIP は通信量課金で 200、固定帯域課金で 500 が上限です。共有帯域は別途管理します。低速時間帯に無効化すると原則現在値を維持し、復元は明示確認が必要です。緊急制限を優先します。
 - **Telegram インラインキーボード対話制御**：`/status`・`/fx` にクリック可能な更新＆操作ボタンを装備。**節約停止（`StopCharging`）**および**無損失 EIP 交換（旧 IP 保持）**は、操作ユーザーの `userID`・`chatID` に紐づく**期限付き使い切りトークンによる二段階確認**と Dry-Run 保護を強制。
 - **複数アカウント CSV / JSON 一括インポート**：CSV テキストまたは JSON `items` 配列から複数アカウントグループを一括登録（`batch_import_accounts`）。行単位の厳格検証・任意上書き・ダミーシークレット拒否に対応。
 - **厳格脱敏診断バンドル出力**：`ecs-controller-diagnostics.json`（`ecs-controller-diagnostics/v1`）を**厳格ホワイトリストの集計メタデータのみ**（バージョン/配備方式・Go ランタイム・リソース件数・プール集計・為替情報・エンジン設定・ログ分布と脱敏エラーコード）で出力。**AccessKey・Secret・IP・ドメイン・インスタンス ID・メール・トークンは一切含みません**。
-- **Prometheus `/metrics` エンドポイント**：`GET /metrics` が Prometheus テキスト形式（`0.0.4`）を出力。管理者セッションまたは **Bearer API Key（`widget` / `read` / `control` スコープ）** 認証必須（認証失敗連続時は `429` レート制限）で、全ラベルを厳格匿名化（`pool_index`・`overseas`・`index`）。インスタンス稼働数、USD/CNY レート、プール使用量/上限、SWAS 通信量パック、在庫レーダー有効数を Grafana 等へ安全に連携可能。
+- **Prometheus `/metrics` エンドポイント**：`GET /metrics` が Prometheus テキスト形式（`0.0.4`）を出力。管理者セッションまたは **Bearer API Key（`widget` / `read` / `control` スコープ）** 認証必須（認証失敗連続時は `429` レート制限）で、全ラベルを厳格匿名化（`version`, `status`, `pool_index`・`overseas`・`index`）。インスタンス稼働数、USD/CNY レート、プール使用量/上限、SWAS 通信量パック、在庫レーダー有効数を Grafana 等へ安全に連携可能。
 
 ### 5. 複合条件ローテーション（`composite` · OR / AND）・月額予算リレー＆4ステップウィザード
 Alibaba Cloud 国際版の少額月額コスト管理（`< $0.50 USD` 目安ライン）から、通信量・稼働日数・月額予算を組み合わせた柔軟な多アカウント運用まで対応（ウィザードは 5 種のテンプレートを内蔵）：
@@ -224,23 +243,24 @@ Alibaba Cloud 国際版の少額月額コスト管理（`< $0.50 USD` 目安ラ�
 - **Plan A 読み取り専用 GHCR 版検知＆配備別アップグレードガイド**：ゼロ特権単一コンテナ徹底（**`docker.sock` 非マウント・自動更新器なし**）。GHCR OCI ダイジェストを読み取り専用確認し赤ドットから[GHCR パッケージページ](https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs)へ直結、7種配備環境と永続ボリューム状態を判定して無損失更新コマンドを生成（オフライン環境では `ECS_DISABLE_RELEASE_CHECK=1`）。
 - **ローカル注釈・一括帯域変更・SG JIT・クーポン期限＆Cloud Assistant 白リスト**：クラウド書込権限不要のローカル別名・8色タグ・最大8タグ・運用メモ・**アカウント別ワンクリックグループ化・一括帯域変更（`modify_bandwidth`）・`ssh root@IP` コピー**、SG クイック許可＆`1–24h` JIT 自動失効＆5分毎自宅 DDNS、クーポン/リソースパック/PrePaid 期限＆`DescribeInstanceHistoryEvents` 事前警告、`DescribePrice` 見積、`/proc` テレメトリ、**デフォルト無効**の3テンプレート限定 Cloud Assistant を搭載。
 
-### 7. 統一ピクセル固定トップバー・12種類のテーマ・専用マスク模様・グローバルうまるアイコン
-全12テーマは**統一ピクセル固定トップバー骨格**を共有し（全12テーマ × 6タブ間の切替でもロゴ・ナビゲーション・ツールボタンの **0px ずれ**を保証）、テーマごとに独自のカラー設計・カード質感・タイポグラフィ・GPU 合成アニメーションを提供しつつ、デフォルトの**クラシック暖色（うまる）**はそのまま保持。非クラシック11テーマには**テーマ別軽量 SVG プライバシーマスク**（計 `< 16 KB`）を備え、全テーマ共通のロゴ＆多解像度 `/favicon.ico`（`9.5 KB`）は標準で第1うまるアイコン（元气小埋）を採用。全12テーマから16種のうまるアバター・カスタム画像・ローカル GIF をグローバル切替可能です：
+### 7. 12 種類のテーマと専用イラスト
 
-| # | テーマ名 | スタイル ID | デザインコンセプト |
-| :-: | :--- | :--- | :--- |
-| **01** | **クラシック暖色（デフォルト・うまる）** | `classic` | デフォルト第1テーマ · 暖かいアプリコット手帳調、うまるイラストと晶砂バッジ |
-| **02** | **スイスミニマル** | `minimal` | スイス建築グリッド、1px 細線と朱色の精密アクセント |
-| **03** | **軌道 HUD（テック）** | `tech` | 深宇宙ホログラムグリッド、四隅照準マークとパルス計器 |
-| **04** | **純バウハウス（フラット）** | `flat` | 影・グラデーションなしの幾何学カラーブロックと大胆な切欠き |
-| **05** | **リキッドグラス（Apple 風）** | `apple` | macOS 半透明すりガラス、スーパー楕円角丸と光学屈折 |
-| **06** | **オーロラプリズム** | `aurora` | 極光グラデーション境界、プリズム発色と柔らかな星明かり |
-| **07** | **サイバーネオン** | `cyber` | 斜めカット装甲パネル、2色ネオン発光と走査線テクスチャ |
-| **08** | **アトリエゴールド（黒金）** | `inkgold` | 黒曜石マットブラックに 18K シャンパンゴールドの高級時計意匠 |
-| **09** | **翠竹林風** | `botanical` | 京都の翠竹と宣紙の質感、翡翠の葉脈とシダーの穏やかな調和 |
-| **10** | **深海潮汐** | `oceanic` | マリアナ海溝インディゴ、ソナー波紋と生物発光シアン |
-| **11** | **桜霧和紙** | `sakura` | 越前和紙の温かみ、夜桜金箔漆器の主ビジュアルと鮮やかな桜色 |
-| **12** | **Shadcn UI（PR #2 · [`@AiLi1337`](https://github.com/AiLi1337)）** | `shadcn` | 定番 Shadcn/ui Neutral Zinc 無彩色パレット、1px 繊細ボーダー、Lucide ラインアイコンと二重リングフォーカス |
+トップバーまたは設定の外観とバックアップから切り替えます。ログインとダッシュボードでは選択中の 1983 × 793 画像、ギャラリーでは必要に応じて 720 × 288 のプレビューを読み込みます。クラシックは昼と夜の 2 枚です。保存済みテーマ、16 種のアバター、独自ロゴとマスク模様も引き続き使えます。
+
+| テーマ | ID | イラスト |
+| --- | --- | --- |
+| **ぬくもりの部屋** | `classic` | 昼のココアと夜のゲームを描いた暖色のアニメイラスト |
+| **陽光の構成** | `minimal` | 朱色の球と青いアーチを照らす日差し |
+| **軌道通信** | `tech` | 地球の縁を飛ぶ低軌道通信衛星 |
+| **青空郵便局** | `flat` | 夏雲と黄色い飛行機の航空ポスター |
+| **ガラスの雲** | `apple` | すりガラスの雲と虹色の屈折光 |
+| **オーロラの山荘** | `aurora` | 雪山と湖畔の山小屋を描いたガッシュ画 |
+| **ネオン街の夜** | `cyber` | 雨の街を走るクーペを描いたレトロなセル画 |
+| **金の錦鯉** | `inkgold` | 黒漆の水面に金箔で描いた二匹の鯉 |
+| **竹林と白鶴** | `botanical` | 竹と朱い太陽、白鶴の細密画 |
+| **深海のクジラ** | `oceanic` | 光が差し込む海中を泳ぐザトウクジラの親子 |
+| **春の富士** | `sakura` | 富士山、鳥居、桜を描いた木版画 |
+| **Shadcn UI** | `shadcn` | グラファイトのラックとエメラルドのプロセッサー |
 
 ---
 
@@ -251,12 +271,12 @@ Alibaba Cloud 国際版の少額月額コスト管理（`< $0.50 USD` 目安ラ�
 | **4段階リアルタイム為替＆通貨表示** | **CFETS → ECB → Frankfurter → ExchangeRate-API** 自動フォールバック、全画面 `USD`/`CNY` コード明示＆リアルタイム双方向換算、ワンクリック更新・手動レート固定。 |
 | **3系統トラフィック & 任意リセット日** | **CDT 公式請求** ＋ **CMS 混合窓（3600s + 60s）** ＋ **15秒純 POSIX プローブ + 6秒二重確認**；中国本土 20 GB（CNY）/ 非中国本土 200 GB（USD）自動分離、**カスタム通信量リセット日（1〜28日・UTC+8）**・共有帯域 `max(rx, tx)` 対応。 |
 | **CDT 自己診断・内訳 & 高課金罠監査** | `GetCdtServiceStatus` / `OpenCdtService` 開通診断＆ワンクリック有効化、`ListCdtInternetTraffic` リージョン・製品別 GiB 内訳、**未開通 CDT `PayByTraffic` ＆ `PayByBandwidth`（≥ 5 Mbps）高課金罠**の自動警告。 |
-| **SWAS 軽量応用サーバー統合管理** | インスタンス配下に SWAS サブビューを統合：マルチリージョン検出、月次通信量パック監視（`ListInstancesTrafficPackages`）＆**閾値自動停止ガード**（SWAS 存在時のみ10分巡回）、電源操作・ファイアウォール規則管理。 |
+| **SWAS** | 選択または既定地域の同期、当月の有効な使用量による保護、電源・ファイアウォール操作。 |
 | **多段階遮断・日次費用＆時間帯別帯域** | **停止＋通知**・**ソフト遮断**・**閾値前自動帯域制限（85% → 50 Mbps）**・**日次費用急増ガード（`notify_only` / `throttle_5m` / `stop_charging`）**・**時間帯別帯域スケジュール**（稼働中の緊急制限を絶対上書きしない安全仕様）。 |
 | **デュアルスタック IPv6 & DNS / DoH** | 主 ENI の **IPv6** 自動取得（`AdditionalAttributes.1=NETWORK_PRIMARY_ENI_IP`・マスク保護）；**Cloudflare / AliDNS / DNSPod / HuaweiDNS** すべてで **`A` / `AAAA` / `BOTH`** 同期＆**AliDNS + Cloudflare DoH（`A`/`AAAA`）検証**に対応。 |
 | **ECS ライフサイクル OpenAPI 運用** | **従量スペック変更（`ModifyInstanceSpec`）**・**ディスクオンライン/オフライン拡張（`ResizeDisk`）**・**SSH キーペア（`CreateKeyPair` 使い切り PEM / `ImportKeyPair` / `AttachKeyPair`）**・**カスタムイメージ＆別リージョン複製（`CreateImage` / `CopyImage`）**・改名・パスワード再設定・スナップショット・OS 再導入・Cloud Assistant（既定オフ）。 |
-| **RAM ポリシー生成器 & 180日 AK 監査** | **9モジュール対話型 RAM 最小権限 JSON 生成器**（親アカウント UID・リージョン指定による ARN 厳格化）および `ram:ListAccessKeys` 180日ローテーション監査。 |
-| **Spot・人気構成在庫/低価格能動レーダー** | `DescribeAvailableResource` ＋ `DescribeSpotPriceHistory` の永続購読を5分毎に自動評価し、在庫復活・目標価格到達を Telegram / Bark / SMTP / Webhook へ能動通知。 |
+| **RAM ポリシーと AK 監査** | 機能ごとに権限と範囲を選択し、`ram:ListAccessKeys` で経過 180 日以上のキーを検出します。 |
+| **在庫と価格** | 個別条件または同一ゾーンでの複合条件に対応。 |
 | **4ステップ無損失 EIP 交換** | 交換前に **12項目のクラウド属性**（共有帯域パッケージ等）とインスタンス所有権を厳格照合；自動再加入＆全 DNS 更新、旧 IP 一時保持ロールバック対応。 |
 | **シフト・複合 OR/AND・予算リレー** | **Shift**（日次/月次表・空き停止）・**Balance**（毎時均等化）・**Composite**（通信量/稼働時間/月額予算の OR / AND）・**Budget**（リレー/均等化・`RoundDownDiscount`・4ステップ既存無影響ウィザード）・日付跨ぎ**単機キープアライブ**。 |
 | **ヘルスプローブ & 隠れ課金安全整理** | **TCP/HTTP/HTTPS プローブ**（SSRF 防御・自動フェイルオーバー）および遊休 EIP・未マウントディスク・孤立スナップショット・`KeepCharging` 停止・トラフィック罠の一括診断＆安全整理。 |
@@ -265,7 +285,11 @@ Alibaba Cloud 国際版の少額月額コスト管理（`< $0.50 USD` 目安ラ�
 
 ---
 
-## クイックデプロイ & 無停止アップグレード
+## クイックデプロイ & アップグレード
+
+[公開イメージ](https://github.com/clawpai/CDT-ecs/pkgs/container/cdt-ecs)は Linux AMD64 と ARM64 に対応します。main のテストとビルドが成功すると `ghcr.io/clawpai/cdt-ecs:latest` と `sha-<コミットの先頭8文字>` が公開されます。バージョンを固定するには Compose と同じディレクトリの `.env` に `ECS_IMAGE=ghcr.io/clawpai/cdt-ecs:sha-<コミットの先頭8文字>` を設定します。山括弧を含めて実際の 8 文字に置き換え、[ビルド履歴](https://github.com/clawpai/CDT-ecs/actions)で公開を確認してください。ソースからのビルドには Go 1.26.12 以上が必要です。
+
+初期設定は信頼できるネットワークで行ってください。外部公開時は HTTPS リバースプロキシを利用し、43211 番ポートへの接続元を制限して `ECS_COOKIE_SECURE=1` を有効にします。初回ログには初期化トークンが含まれるため、公開しないでください。
 
 ### 方法 1：Docker Compose ワンコマンド導入（推奨・単一コンテナ）
 
@@ -274,7 +298,7 @@ mkdir -p ~/cdt-ecs && cd ~/cdt-ecs
 cat > docker-compose.yml <<'EOF'
 services:
   ecs-controller:
-    image: ghcr.io/clawpai/cdt-ecs:latest
+    image: ${ECS_IMAGE:-ghcr.io/clawpai/cdt-ecs:latest}
     container_name: ecs-controller
     restart: unless-stopped
     ports:
@@ -283,10 +307,10 @@ services:
       - controller_data:/var/lib/ecs-controller
     environment:
       TZ: Asia/Shanghai
-      ECS_IMAGE: ghcr.io/clawpai/cdt-ecs:latest
+      ECS_IMAGE: ${ECS_IMAGE:-ghcr.io/clawpai/cdt-ecs:latest}
       ECS_DATA_DIR: /var/lib/ecs-controller
       ECS_HTTP_ADDR: :8080
-      ECS_COOKIE_SECURE: "0"          # HTTPS リバースプロキシ配下では "1" を推奨
+      ECS_COOKIE_SECURE: "${ECS_COOKIE_SECURE:-0}"          # HTTPS リバースプロキシ配下では "1" を推奨
       ECS_MONITOR_INTERVAL: "60"      # バックグラウンド監視間隔（秒）
       ECS_DEPLOY_MODE: docker-compose # アップグレード案内の配備識別子（空欄で自動判定）
       ECS_DISABLE_RELEASE_CHECK: "0"  # "1" で読み取り専用 GHCR 更新確認を無効化
@@ -313,51 +337,82 @@ git clone https://github.com/clawpai/CDT-ecs.git
 cd CDT-ecs
 
 # 任意：環境変数テンプレートをコピーしてポート・イメージ・プロキシ設定を調整
-cp .env.example .env
+cp -n .env.example .env
 
 # GHCR のマルチアーキテクチャ済みイメージを取得して起動
 ./deploy.sh
 
 # または Go ソースからローカルビルドして起動
-./deploy.sh --build
+# ./deploy.sh --build
 ```
 
-### 無停止アップグレード・パスワード初期化・Prometheus 取得・完全アンインストール
+### データを保持して更新
+
+元の Compose ディレクトリで、プロジェクト名、設定ファイル、ボリュームと環境変数を維持して実行します。コンテナの交換中は一時的に停止します。
 
 ```bash
-# データ完全保持アップグレード（SQLite スキーマを自動マイグレーション、SWAS・レーダー・編排も保持）
-docker compose pull && docker compose up -d
+docker compose pull ecs-controller
+docker compose up -d --no-deps ecs-controller
+docker compose ps ecs-controller
+```
 
-# 管理者パスワードを忘れた場合のリセット（データは保持されます）
-docker exec -it -u ecs-controller ecs-controller ecs-controller reset-password
+### 稼働状況の確認
 
-# コンテナおよびデータボリューム（controller_data）を完全削除して初期化やり直し
-docker compose down -v
-# クローンディレクトリに旧 ./data/data.sqlite が残っている場合は再移行防止のため併せて削除：
-# rm -rf ./data/data.sqlite ./data/.secret_encryption.key
+初回の監視が完了するまで `/readyz` が 503 を返す場合があります。続く場合は監視ログを確認してください。
 
-# 死活・稼働準備・Prometheus /metrics 取得確認（widget / read スコープの API Key を使用）
+```bash
 curl -fsS http://127.0.0.1:43211/healthz
 curl -fsS http://127.0.0.1:43211/readyz
+```
+
+Prometheus では `widget` または `read` 権限のパネルキーを使います。
+
+```bash
 curl -fsS -H "Authorization: Bearer <API_KEY>" http://127.0.0.1:43211/metrics
 ```
+
+### ホストで管理者パスワードを再設定
+
+```bash
+docker exec -it -u ecs-controller ecs-controller ecs-controller reset-password
+```
+
+<details>
+<summary><b>ローカルデータをすべて削除する場合のみ</b></summary>
+
+次の操作でアカウント設定、鍵、履歴を含む名前付きボリュームが削除されます。更新時には実行しないでください。古いマウントに `data.sqlite` が残っている場合、起動時に再移行されることがあります。
+
+```bash
+docker compose down -v
+```
+
+</details>
 
 ---
 
 ## Alibaba Cloud RAM 最小権限ポリシー
 
-ルートアカウントの AccessKey は絶対に使用せず、[Alibaba Cloud RAM コンソール](https://ram.console.aliyun.com/) で専用の RAM ユーザーを作成し、最小権限ポリシーを付与してください。
+[RAM コンソール](https://ram.console.aliyun.com/) でプログラム用の専用 RAM ユーザーを作成します。**権限管理 → ポリシー → ポリシーの作成 → スクリプト編集** で下記の JSON を一つ貼り付け、実際に利用する AccessKey のユーザーに付与します。更新時は新バージョンがデフォルトかどうか、既存の権限が広すぎないかも確認してください。ルートキーは使わないでください。
 
-> **✨ v4 内蔵・対話型 RAM 最小権限ポリシー生成器（推奨）**
-> JSON を手組みする必要はありません！ログイン後 **「アカウントと費用 / セキュリティ監査 → RAM ポリシー生成器」** を開き、必要なモジュール（`readonly`・`control`・`billing`・`eip`・`create_ops`・`sg`・`swas`・`alidns`・`ram_audit`）にチェックを入れるだけで最小権限 JSON を即時生成。任意の **親アカウント UID・リージョン指定** で `ecs`/`vpc`/`swas` のリソース範囲を `acs:<service>:<region>:<uid>:*` に絞り込め、内蔵の `ram:ListAccessKeys` による **180日 AK 経過日数監査**もワンクリックで実行できます。
+**既存の例で権限不足になる場合**は、用途に合う例を再度コピーしてください。RPC 名と RAM の Action が異なる場合があります。残高照会の `Acccount` は公式表どおり c が 3 個です。中国サイトと国際サイトの対応は共通です。
 
-導入前に手動作成する場合は以下の静的テンプレートをご利用ください：
+| OpenAPI | RAM Action |
+| --- | --- |
+| `DescribeMetricList` / `DescribeMetricLast` | `cms:QueryMetricList` / `cms:QueryMetricLast` |
+| `QueryAccountBalance` / `QueryBillOverview` | `bss:DescribeAcccount` / `bss:DescribeBillList` |
+| `DescribeInstanceBill` / `DescribeSplitItemBill` | `bssapi:DescribeInstanceBill` / `bssapi:DescribeSplitItemBill` |
+| `QueryCashCoupons` / `QueryResourcePackageInstances` | `bss:DescribeCoupons` / `bss:DescribeInstances` |
 
-### プラン A：全機能対応カスタムポリシー JSON（推奨）
+### コピー用ポリシー
 
-<details open>
-<summary><b>クリックして開閉：プラン A JSON（監視・CDT 開通診断・自動停止・予算リレー・隠れ課金整理・EIP 交換・Spot・BSS 対応）</b></summary>
+まず監視のみで開始し、既存インスタンスの電源操作と請求照会には B を選択します。購入、解放、OS の再インストールには A を検討してください。**アカウントと費用 → RAM ポリシー生成器** のプリセットと下記の JSON は共通です。各例は全リソースに対する独立したポリシーです。組み合わせや範囲の指定には生成器を使います。
 
+![RAM ポリシー生成器とプラン B](image/15-ram-policy.webp)
+
+<details>
+<summary><b>プラン A · 購入、パスワード変更、解放、削除を含む ECS 運用。SWAS、DNS、AK 監査、CDT 開通、クラウドアシスタントは別途付与</b></summary>
+
+<!-- ram:A -->
 ```json
 {
   "Version": "1",
@@ -366,80 +421,75 @@ curl -fsS -H "Authorization: Bearer <API_KEY>" http://127.0.0.1:43211/metrics
       "Effect": "Allow",
       "Action": [
         "ecs:DescribeRegions",
-        "ecs:DescribeZones",
-        "ecs:DescribeImages",
-        "ecs:DescribeInstanceTypes",
-        "ecs:DescribeAvailableResource",
         "ecs:DescribeInstances",
         "ecs:DescribeDisks",
-        "ecs:DeleteDisk",
         "ecs:DescribeSnapshots",
-        "ecs:DeleteSnapshot",
-        "ecs:DescribeNetworkInterfaces",
-        "ecs:DescribeSecurityGroupAttribute",
-        "ecs:DescribeInstanceVncUrl",
+        "ecs:DescribeInstanceHistoryEvents",
+        "vpc:DescribeEipAddresses",
+        "vpc:DescribeCommonBandwidthPackages",
+        "cms:QueryMetricList",
+        "cms:QueryMetricLast",
+        "cdt:ListCdtInternetTraffic",
+        "cdt:GetCdtServiceStatus",
+        "cdt:GetCdtCbServiceStatus",
+        "sts:GetCallerIdentity",
         "ecs:StartInstance",
         "ecs:StopInstance",
         "ecs:RebootInstance",
+        "bss:DescribeAcccount",
+        "bss:DescribeBillList",
+        "bssapi:DescribeInstanceBill",
+        "bssapi:DescribeSplitItemBill",
+        "bss:DescribeCoupons",
+        "bss:DescribeInstances",
+        "ecs:DescribeZones",
+        "ecs:DescribeInstanceTypes",
+        "ecs:DescribeAvailableResource",
+        "ecs:DescribePrice",
+        "ecs:DescribeSpotPriceHistory",
         "ecs:ModifyInstanceNetworkSpec",
-        "ecs:AuthorizeSecurityGroup",
-        "ecs:AuthorizeSecurityGroupEgress",
-        "ecs:RevokeSecurityGroupEgress",
-        "ecs:CreateSecurityGroup",
-        "ecs:DeleteSecurityGroup",
-        "ecs:RunInstances",
-        "ecs:DeleteInstance"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "vpc:DescribeEipAddresses",
+        "vpc:ModifyEipAddressAttribute",
+        "ecs:DescribeInstanceVncUrl",
         "vpc:AllocateEipAddress",
         "vpc:AssociateEipAddress",
         "vpc:UnassociateEipAddress",
         "vpc:ReleaseEipAddress",
-        "vpc:ModifyEipAddressAttribute",
-        "vpc:DescribeCommonBandwidthPackages",
         "vpc:AddCommonBandwidthPackageIp",
         "vpc:RemoveCommonBandwidthPackageIp",
+        "ecs:DescribeSecurityGroupAttribute",
+        "ecs:DescribeNetworkInterfaces",
+        "ecs:AuthorizeSecurityGroup",
+        "ecs:AuthorizeSecurityGroupEgress",
+        "ecs:RevokeSecurityGroup",
+        "ecs:RevokeSecurityGroupEgress",
+        "ecs:DescribeImages",
+        "ecs:RunInstances",
+        "ecs:DeleteInstance",
         "vpc:DescribeVpcs",
         "vpc:DescribeVSwitches",
         "vpc:CreateVpc",
         "vpc:CreateVSwitch",
+        "vpc:DeleteVSwitch",
         "vpc:DeleteVpc",
-        "vpc:DeleteVSwitch"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "cms:DescribeMetricList",
-        "cms:QueryMetricList",
-        "cdt:ListCdtInternetTraffic",
-        "cdt:GetCdtService",
-        "cdt:GetCdtServiceStatus",
-        "cdt:GetCdtCbServiceStatus"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "bss:DescribeBillOverview",
-        "bss:DescribeCashDetail",
-        "bssapi:QueryAccountBalance",
-        "bssapi:QueryBillOverview",
-        "bssapi:DescribeInstanceBill",
-        "bssapi:DescribeSplitItemBill",
-        "bssapi:QueryInstanceBill",
-        "bssopenapi:QueryAccountBalance",
-        "bssopenapi:QueryBillOverview",
-        "bssopenapi:DescribeInstanceBill",
-        "bssopenapi:DescribeSplitItemBill",
-        "sts:GetCallerIdentity"
+        "ecs:CreateSecurityGroup",
+        "ecs:DeleteSecurityGroup",
+        "ecs:ModifyInstanceAttribute",
+        "ecs:ModifyInstanceSpec",
+        "ecs:ModifyInstanceAutoReleaseTime",
+        "ecs:ResizeDisk",
+        "ecs:CreateSnapshot",
+        "ecs:ResetDisk",
+        "ecs:ReplaceSystemDisk",
+        "ecs:DeleteDisk",
+        "ecs:DeleteSnapshot",
+        "ecs:DescribeKeyPairs",
+        "ecs:CreateKeyPair",
+        "ecs:ImportKeyPair",
+        "ecs:AttachKeyPair",
+        "ecs:DetachKeyPair",
+        "ecs:CreateImage",
+        "ecs:CopyImage",
+        "ecs:DeleteImage"
       ],
       "Resource": "*"
     }
@@ -450,8 +500,9 @@ curl -fsS -H "Authorization: Bearer <API_KEY>" http://127.0.0.1:43211/metrics
 </details>
 
 <details>
-<summary><b>プラン B：最小限ガードポリシー JSON（監視・起動停止・予算リレーのみ、インスタンス新規作成や EIP 購入を禁止）</b></summary>
+<summary><b>プラン B · 既存機の監視、起動・停止、再起動と請求。作成、削除、帯域変更、EIP 書き込みは対象外</b></summary>
 
+<!-- ram:B -->
 ```json
 {
   "Version": "1",
@@ -460,45 +511,57 @@ curl -fsS -H "Authorization: Bearer <API_KEY>" http://127.0.0.1:43211/metrics
       "Effect": "Allow",
       "Action": [
         "ecs:DescribeRegions",
-        "ecs:DescribeZones",
         "ecs:DescribeInstances",
         "ecs:DescribeDisks",
         "ecs:DescribeSnapshots",
-        "ecs:DescribeNetworkInterfaces",
-        "ecs:DescribeSecurityGroupAttribute",
+        "ecs:DescribeInstanceHistoryEvents",
+        "vpc:DescribeEipAddresses",
+        "vpc:DescribeCommonBandwidthPackages",
+        "cms:QueryMetricList",
+        "cms:QueryMetricLast",
+        "cdt:ListCdtInternetTraffic",
+        "cdt:GetCdtServiceStatus",
+        "cdt:GetCdtCbServiceStatus",
+        "sts:GetCallerIdentity",
         "ecs:StartInstance",
         "ecs:StopInstance",
-        "ecs:RebootInstance"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "vpc:DescribeEipAddresses",
-        "vpc:DescribeCommonBandwidthPackages"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Effect": "Allow",
-      "Action": [
-        "cms:DescribeMetricList",
-        "cms:QueryMetricList",
-        "cdt:ListCdtInternetTraffic",
-        "cdt:GetCdtService",
-        "cdt:GetCdtServiceStatus",
-        "bss:DescribeBillOverview",
-        "bss:DescribeCashDetail",
-        "bssapi:QueryAccountBalance",
-        "bssapi:QueryBillOverview",
+        "ecs:RebootInstance",
+        "bss:DescribeAcccount",
+        "bss:DescribeBillList",
         "bssapi:DescribeInstanceBill",
-        "bssapi:DescribeSplitItemBill",
-        "bssapi:QueryInstanceBill",
-        "bssopenapi:QueryAccountBalance",
-        "bssopenapi:QueryBillOverview",
-        "bssopenapi:DescribeInstanceBill",
-        "bssopenapi:DescribeSplitItemBill",
+        "bssapi:DescribeSplitItemBill"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+</details>
+
+<details>
+<summary><b>監視のみ · 請求、VNC、書き込みなし</b></summary>
+
+<!-- ram:readonly -->
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ecs:DescribeRegions",
+        "ecs:DescribeInstances",
+        "ecs:DescribeDisks",
+        "ecs:DescribeSnapshots",
+        "ecs:DescribeInstanceHistoryEvents",
+        "vpc:DescribeEipAddresses",
+        "vpc:DescribeCommonBandwidthPackages",
+        "cms:QueryMetricList",
+        "cms:QueryMetricLast",
+        "cdt:ListCdtInternetTraffic",
+        "cdt:GetCdtServiceStatus",
+        "cdt:GetCdtCbServiceStatus",
         "sts:GetCallerIdentity"
       ],
       "Resource": "*"
@@ -510,27 +573,215 @@ curl -fsS -H "Authorization: Bearer <API_KEY>" http://127.0.0.1:43211/metrics
 </details>
 
 <details>
-<summary><b>v3 &amp; v4 オプション拡張 RAM 権限（最小権限の原則に基づき必要な層のみ追加、または内蔵生成器を使用）</b></summary>
-<br />
+<summary><b>残高、請求、クーポン、リソースパッケージ</b></summary>
 
-- **第1層 · 読み取り専用インサイト・レーダー＆AK 監査**（クーポン/リソースパック、リアルタイム見積、Spot・在庫レーダー、保守イベント、CMS 最新メトリクス、180日 AK 経過日数監査）：
-  - `bssapi:QueryCashCoupons`、`bssopenapi:QueryCashCoupons`、`bssapi:QueryResourcePackageInstances`、`bssopenapi:QueryResourcePackageInstances`
-  - `ecs:DescribePrice`、`ecs:DescribeSpotPriceHistory`、`ecs:DescribeInstanceHistoryEvents`、`cms:DescribeMetricLast`
-  - `ram:ListAccessKeys`、`ram:GetUser`
-- **第2層 · セキュリティグループ JIT＆ECS ライフサイクル運用**（SG 取消、改名/パスワード/自動解放、スペック変更/ディスク拡張、SSH キーペア、カスタムイメージ/別リージョン複製、スナップショット復元/OS 再導入、CDT ワンクリック開通を使う場合のみ）：
-  - `ecs:DescribeSecurityGroups`、`ecs:RevokeSecurityGroup`、`ecs:ModifyInstanceAttribute`、`ecs:ModifyInstanceAutoReleaseTime`
-  - `ecs:ModifyInstanceSpec`、`ecs:ResizeDisk`、`ecs:CreateSnapshot`、`ecs:ResetDisk`、`ecs:ReplaceSystemDisk`
-  - `ecs:DescribeKeyPairs`、`ecs:CreateKeyPair`、`ecs:ImportKeyPair`、`ecs:AttachKeyPair`、`ecs:DetachKeyPair`
-  - `ecs:CreateImage`、`ecs:CopyImage`、`ecs:DeleteImage`、`cdt:OpenCdtService`
-- **第3層 · SWAS（軽量応用サーバー）モジュール**（SWAS インスタンス監視・流量パック自動停止・ファイアウォール規則を管理する場合のみ）：
-  - `swas-open:ListRegions`、`swas-open:ListInstances`、`swas-open:ListInstancesTrafficPackages`
-  - `swas-open:StartInstance`、`swas-open:StopInstance`、`swas-open:RebootInstance`
-  - `swas-open:ListFirewallRules`、`swas-open:CreateFirewallRule`、`swas-open:CreateFirewallRules`、`swas-open:DeleteFirewallRule`
-- **第4層 · Cloud Assistant 独立 Opt-In 権限（高権限注意・デフォルト無効のため通常は付与不要）**：
-  - `ecs:DescribeCloudAssistantStatus`、`ecs:RunCommand`、`ecs:DescribeInvocationResults`
-  - ⚠️ **セキュリティ注意**：`ecs:RunCommand` は高権限 API です。システム設定で Cloud Assistant を明示的に有効化する場合のみ付与してください（バックエンドは内蔵3テンプレートのみ許可し、任意のシェル実行は不可）。
+<!-- ram:billing,assets -->
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "bss:DescribeAcccount",
+        "bss:DescribeBillList",
+        "bssapi:DescribeInstanceBill",
+        "bssapi:DescribeSplitItemBill",
+        "bss:DescribeCoupons",
+        "bss:DescribeInstances"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
 
 </details>
+
+<details>
+<summary><b>予算ウィザード · 月次概要のみ。切替には電源操作も必要</b></summary>
+
+<!-- ram:budget -->
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "bss:DescribeBillList"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+</details>
+
+<details>
+<summary><b>SWAS · 同期、通信量、電源操作、ファイアウォール</b></summary>
+
+<!-- ram:swas,swas_control,swas_firewall -->
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "swas-open:ListInstances",
+        "swas-open:ListInstancesTrafficPackages",
+        "swas-open:StartInstance",
+        "swas-open:StopInstance",
+        "swas-open:RebootInstance",
+        "swas-open:ListFirewallRules",
+        "swas-open:CreateFirewallRule",
+        "swas-open:CreateFirewallRules",
+        "swas-open:DeleteFirewallRule"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+</details>
+
+<details>
+<summary><b>AliDNS · A / AAAA 同期、再有効化、古いレコードの削除</b></summary>
+
+<!-- ram:alidns -->
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "alidns:DescribeDomainRecords",
+        "alidns:AddDomainRecord",
+        "alidns:UpdateDomainRecord",
+        "alidns:SetDomainRecordStatus",
+        "alidns:DeleteDomainRecord"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+</details>
+
+<details>
+<summary><b>RAM · 現在または指定ユーザーのキーのメタデータ</b></summary>
+
+<!-- ram:ram_audit -->
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ram:ListAccessKeys"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+</details>
+
+<details>
+<summary><b>CDT 開通 · 課金サービスを変更</b></summary>
+
+以前に開通用の権限だけをコピーした場合は、以下のスクリプトに更新してください。読み取り 3 件と開通 1 件が含まれます。開通直前に状態を確認し、開通済み、状態不明、前回の確認待ちの場合は再送信を防ぎます。
+
+<!-- ram:cdt_open -->
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "cdt:GetCdtServiceStatus",
+        "cdt:GetCdtCbServiceStatus",
+        "cdt:ListCdtInternetTraffic",
+        "cdt:OpenCdtService"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+</details>
+
+<details>
+<summary><b>クラウドアシスタント · 強い権限のため初期状態では無効。キーを直接使う場合はパネルのテンプレート制限が及びません</b></summary>
+
+<!-- ram:assistant -->
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ecs:DescribeCloudAssistantStatus",
+        "ecs:RunCommand",
+        "ecs:DescribeInvocationResults"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+</details>
+
+### 機能とモジュール
+
+ECS の基本監視は `readonly` です。必要な機能だけを追加してください。ローカルの別名、設定、キャッシュの表示、プローブの手動導入、通知、バックアップ、診断の出力に追加の RAM 権限は不要です。DNS 権限は DNS 設定で使用するキーに付与します。他社 DNS と外部ストレージには各サービスの認証情報を使います。
+
+| モジュール | 機能 |
+| --- | --- |
+| `readonly` | 一覧、プール、CMS 推移とホスト指標、CDT 診断、孤立リソース検査、イベント |
+| `control` | 電源操作、稼働維持、停止、スケジュール、切替、TG と API 操作 |
+| `budget` / `billing` / `assets` | 月額リレー / 月次概要を含む請求 / クーポンとパッケージ。日額はインスタンス請求を使用 |
+| `pricing` / `bandwidth` / `vnc` | 価格と在庫 / 固定 IP と EIP の帯域 / Web VNC |
+| `eip` / `sg` | IP 交換、共有帯域、解除と復元 / セキュリティグループ遮断と JIT。停止には control も必要 |
+| `create_ops` / `attributes` | 作成、解放、Spot 再構築、ネットワーク作成と復元（EIP は eip 追加） / 名前、パスワード、構成変更、解放予約 |
+| `storage` / `cleanup` | ディスク拡張、スナップショット、復元、再導入 / 孤立ディスク、スナップショット、EIP の削除 |
+| `keypairs` / `images` | SSH キーペア / カスタムイメージとリージョン間コピー |
+| `swas` / `swas_control` / `swas_firewall` | 同期と通信量 / 電源 / ファイアウォール。自動停止には最初の二つが必要 |
+| `alidns` / `ram_audit` / `cdt_open` / `assistant` | DNS 同期 / 180 日キー監査 / CDT 開通 / クラウドアシスタント |
+
+**よく使う組み合わせ。** 監視のみ、B、A のアクション数はそれぞれ 13、20、70 件です。既存 ECS の日額による自動帯域制限には `readonly`、`billing`、`bandwidth` を選ぶか、B に `bandwidth` を追加します。自動停止には B に含まれる `control` が必要です。送信遮断には `sg`、EIP の関連付け解除には `eip` を追加してください。軽量サーバーの自動停止には `swas` と `swas_control` の両方が必要です。A と B にはいずれも含まれていません。[修正と検証の索引（中国語）](docs/audit-fixes.md)も参照してください。
+
+### 適用範囲とトラブルシューティング
+
+- 任意の親アカウント UID とリージョンで、リソース単位の認可に対応する ECS、VPC、SWAS 操作を `acs:<service>:<region>:<uid>:*` に制限できます。イメージの複製では両方のリージョンを指定します。セキュリティグループ作成と ECS の EIP 解除には両方の名前空間が関係します。AliDNS と RAM ユーザーは UID のみで絞ります。
+- **すべての操作がリージョン指定に対応するわけではありません。** CMS、請求、CDT、STS、SWAS 通信量、一部 ECS 照会、`RunInstances`、セキュリティグループの許可、`RunCommand` などは `*` のままです。コピー前に対象を確認してください。個別の認可情報が未公開の一部の検索 API は、同名の読み取り操作を残しています。[6,144 文字](https://help.aliyun.com/zh/ram/product-overview/limits)を超える場合は分割します。
+- 単体・一括検査の初期設定は監視のみの 4 項目（リージョンとインスタンス一覧、CMS、CDT 通信量、EIP）です。電源操作を加えると起動・停止の DryRun を含む 6 項目、プラン B は残高・概要・インスタンス請求・分割請求を加えた 10 項目、プラン A は VPC 作成と解放の DryRun を含む 12 項目です。未選択の操作にはアクセスしません。対象がない場合は未確認です。抽出検査の通過だけで全権限は確認できません。
+- 拒否時は `AccessDeniedDetail.AuthAction`、実際のユーザー、リソース、リージョン、明示的な拒否、組織の制御ポリシーを確認します。利用サイトとサービスの開通状況も確認してください。[分割請求](https://help.aliyun.com/zh/user-center/developer-reference/api-bssopenapi-2017-12-14-describesplititembill)は別途有効化が必要で、表示に遅延があります。予算ウィザードの確認対象は月次概要だけです。
+
+### パネルの API キー
+
+Alibaba Cloud AccessKey とは別に管理します。`Authorization: Bearer <API_KEY>` または `X-API-Key` を使い、失効後はアクセスできません。管理者セッションでも `/metrics` を閲覧できます。v1 には専用キーが必要です。管理操作はログイン必須で、変更時には CSRF 検証も行います。
+
+参照権限にはアカウントとインスタンスの詳細が含まれます。匿名化された概要は widget 専用です。パスにはインスタンス一覧のローカル数値 ID を使います。キー識別子を含む旧グループキーは一貫した匿名 ID に置き換えます。
+
+| スコープ | HTTP |
+| --- | --- |
+| `widget` | `GET /api/v1/widget/summary` · `GET /metrics` |
+| `read` | `GET /api/v1/summary` · `GET /api/v1/instances` · `GET /metrics` |
+| `control` → `read,control` | `read` + `POST /api/v1/instances/{id}/action` (`start`, `stop`, `reboot`) |
+
+Alibaba Cloud 公式資料 · [API ごとの Action・適用範囲・モジュール一覧](docs/ram-actions.md) · [CMS](https://help.aliyun.com/zh/cms/cloudmonitor-1-0/developer-reference/api-cms-2019-01-01-ram) · [BSS CN](https://help.aliyun.com/zh/user-center/developer-reference/api-bssopenapi-2017-12-14-ram) · [BSS Intl](https://www.alibabacloud.com/help/en/user-center/developer-reference/api-bssopenapi-2017-12-14-ram) · [ECS](https://help.aliyun.com/zh/ecs/developer-reference/api-ecs-2014-05-26-ram) · [VPC](https://help.aliyun.com/zh/vpc/developer-reference/api-vpc-2016-04-28-ram) · [EIP](https://help.aliyun.com/zh/eip/developer-reference/api-vpc-2016-04-28-ram-eips) · [CBWP](https://help.aliyun.com/zh/internet-shared-bandwidth/developer-reference/api-vpc-2016-04-28-ram-brandwidths) · [CDT](https://help.aliyun.com/zh/actiontrail/product-overview/audit-events-of-cdt) · [SWAS](https://help.aliyun.com/zh/simple-application-server/developer-reference/api-swas-open-2020-06-01-ram) · [AliDNS](https://help.aliyun.com/zh/dns/api-alidns-2015-01-09-ram) · [RAM](https://help.aliyun.com/zh/ram/developer-reference/api-ram-2015-05-01-listaccesskeys)
 
 ---
 
@@ -538,9 +789,9 @@ curl -fsS -H "Authorization: Bearer <API_KEY>" http://127.0.0.1:43211/metrics
 
 - **トラフィックプール独立保護ロジック（中国本土 20 GB vs 非中国本土 / 国際版 200 GB）＆カスタムリセット日**
   - ダッシュボードの合計使用量は俯瞰表示用であり、各プールは独立して `当該プール有効使用量 >= プール上限 × 遮断率` で判定されます（例：非中国本土 `200 GB × 95% = 190 GB`、中国本土 `20 GB × 95% = 19 GB`）。`sts:GetCallerIdentity` による同一親アカウント指紋（ハッシュ化保存のみ）に基づき、**中国本土 20 GB 無料 CDT プール（CNY 課金・`$0.50` 端数切捨てなし）** と **非中国本土 / 国際版 200 GB 無料 CDT プール（USD 課金）** を自動分離します。既定は毎月1日（UTC+8）リセットですが、設定からカスタムリセット日（`1〜28` 日）も指定可能です。
-  - **物理的ゼロ超過非保証の境界に関する免責**：有効使用量は `max(CDT 公式台帳, プール内重複除外 CMS 累計, オンライン 15 秒ローカルプローブ)` を採用し、閾値到達時は **6 秒間隔の二重確認** で一時スパイクを排除します。ただし Alibaba Cloud CDT にはネイティブの強制通信量上限がなくクラウド側計測にも遅延が存在するため、15 秒プローブや自動帯域制限を有効化しても**極端な高帯域バースト下での物理的ゼロ超過は保証できません**。`≤ 200 Mbps` 回線では `90%–95%`、`500–1000 Mbps` 高速回線では `85%–88%` ＋ **15 秒プローブ ＋ 閾値前自動帯域制限** の併用を推奨します。
+  - 取得や停止の遅延で超過する可能性があります。余裕を確保し、プローブとクラウド請求で確認してください。
 - **閾値前自動帯域制限・日次費用ガード・時間帯別帯域の優先順位**
-  - **閾値到達前の自動帯域制限**は既定オフ（`85% → 50 Mbps`）、**日次費用急増ガード**は既定 `notify_only`（オプトインで `throttle_5m` → `5 Mbps` または `stop_charging`）です。緊急の通信量・日次費用帯域制限が発動中の場合、**時間帯別帯域スケジュールが帯域を引き上げて上書きすることはありません**。すべての帯域制限は共有帯域パッケージ・固定帯域インスタンスを自動スキップし、翌月リセットまたはワンクリック手動復帰で元帯域に戻ります。
+  - 閾値前の制限は初期状態で無効です。日次費用は通知が既定で、5 Mbps 制限または節約停止を選べます。復元値が範囲外の場合や EIP 変更時は再確認してください。
 - **国際版 `$0.50 USD` 端数切捨て非保証に関する免責と予算リレー**
   - **重要な免責事項**：Alibaba Cloud の請求端数切捨て（`RoundDownDiscount`）はクラウド事業者の課金ルールにより動的に決定されます。**本コンソールはいかなるアカウントに対しても `$0.50 USD` やその他金額の端数切捨て適用を保証しません**。また**中国本土（CNY）アカウントには `$0.50` 端数切捨て制度はありません**。本機能の主目的は各アカウントの月額消費を設定上限内に抑えつつ複数アカウントを自動リレーすることにあります。`0.40–0.45 USD` 閾値、未計上分の保守的見積もり、`StopCharging` 節約停止、月末の隠れ課金ヘルスチェックとの併用を推奨します。
 - **15秒純 POSIX ローカルプローブと共有帯域計測モード**
@@ -584,6 +835,7 @@ curl -fsS -H "Authorization: Bearer <API_KEY>" http://127.0.0.1:43211/metrics
 
 ```bash
 # Go 静的解析および全8パッケージ競合検出テスト（v4 OpenAPI・為替・ストレージ・ワーカー・API セキュリティ含む）
+go generate ./internal/cloud  # RAM JSON → README.MD, README.en.md, README.ja.md
 go vet ./...
 go test -race -count=1 ./...
 
@@ -608,7 +860,7 @@ node tests/browser/privacy.cjs
 | [`Kori1c/ecs-controller`](https://github.com/Kori1c/ecs-controller)（`main`） | [`@Kori1c`](https://github.com/Kori1c)、[`@xixi-zhao`](https://github.com/xixi-zhao) | MIT | `wang4386/CDT-Monitor` を基盤に CMS + CDT 二重検証、ECS 作成ウィザード＆管理 EIP 交換、Passkey ログイン、小数6桁請求精度整合、ログアニメーション、ワンクリック晶砂プライバシーマスクへ発展 |
 | [`BeacherZ/CDT-Management`](https://github.com/BeacherZ/CDT-Management)（`main`） | [`@BeacherZ`](https://github.com/BeacherZ)、[`@PyGuy2`](https://github.com/PyGuy2) | MIT | 4ステップ無損失 EIP 交換（共有帯域パッケージ再加入・旧 IP ロールバック）、シフト表（`0–24h` / `1–31` 日 / 空き停止 / 起動停滞繰上げ）、毎時トラフィック均等化、単機キープアライブ時間帯、明示的マルチドメイン DNS、`vnStat` 分単位プローブ補正、独立 Bark 通知 |
 | コミュニティ PR #2 テーマ貢献 | [`@AiLi1337`](https://github.com/AiLi1337) | MIT | 第 12 テーマ **Shadcn UI（Neutral Zinc）** の無彩色パレット、1px ボーダー仕様、二重リングフォーカス設計を提供 |
-| [Alibaba Cloud 公式 OpenAPI Explorer](https://next.api.aliyun.com/) & [`alibabacloud-go`](https://github.com/alibabacloud-go) SDK | Alibaba Cloud | Apache-2.0 | 中国版・国際版双方で検証済みの公式 API 仕様・パラメータ契約参照：`CDT 2021-08-13`、`SWAS-OPEN 2020-06-01`、`Ecs 2014-05-26`、`BssOpenApi 2017-12-14`、`Vpc 2016-04-28`、`Cms 2019-01-01`、`Ram 2015-05-01`、`Alidns 2015-01-09` |
+| [OpenAPI Explorer](https://next.api.aliyun.com/) · [Alibaba Cloud Go SDK](https://github.com/alibabacloud-go) | Alibaba Cloud | Apache-2.0 | API 名、フィールド、型の参照資料。 |
 
 ### 2. 内蔵・利用サードパーティ製オープンソースライブラリ
 
