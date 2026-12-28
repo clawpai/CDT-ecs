@@ -226,7 +226,7 @@
       email_enabled: true, email: '', host: '', port: 465, username: '', password: '', secure: 'ssl',
       daily_enabled: false, daily_time: '00:00',
       telegram: {
-        enabled: false, token: '', chat_id: '', proxy_type: 'none', proxy_url: '',
+        enabled: false, control:true, token: '', chat_id: '', proxy_type: 'none', proxy_url: '',
         proxy_ip: '', proxy_port: '', proxy_user: '', proxy_pass: '',
         allowed_user_ids: '', confirm_ttl: 60
       },
@@ -480,7 +480,7 @@
       });
 
       // Charts state
-      const overviewCharts = reactive({ history_24h: [], history_30d: [], account_bars: [] });
+      const overviewCharts = reactive({ history_24h: [], history_30d: [], account_bars: [], events: [] });
       const dashboardChartRange = ref('24h');
       const trendChartEl = ref(null);
       const motion=ref(localStore.getItem('ecs_motion')!=='off' && localStore.getItem('ecs_fx_level')!=='off');
@@ -600,31 +600,9 @@
       const visiblePools=computed(()=>selectedPool.value?[selectedPool.value]:pools.value);
       const multiPool=computed(()=>visiblePools.value.length>1);
       const summary=computed(()=>window.ECSDashboard.summary(visiblePools.value));
-      const tweenedUsed=ref(null);
-      let usedRaf=0;
-      watch(()=>summary.value.valid ? summary.value.used : null, (target, prev) => {
-        if (usedRaf) { cancelAnimationFrame(usedRaf); usedRaf = 0; }
-        if (target == null || prev == null || !allowMotion.value || uiStyle.value === 'classic' || Math.abs(target - prev) < 0.01) {
-          tweenedUsed.value = target;
-          return;
-        }
-        const from = tweenedUsed.value ?? prev;
-        const start = performance.now();
-        const dur = 320;
-        const step = (now) => {
-          const p = Math.min(1, (now - start) / dur);
-          const ease = 1 - Math.pow(1 - p, 3);
-          tweenedUsed.value = from + (target - from) * ease;
-          if (p < 1) usedRaf = requestAnimationFrame(step);
-          else { tweenedUsed.value = target; usedRaf = 0; }
-        };
-        usedRaf = requestAnimationFrame(step);
-      }, { immediate: true });
-      const displayUsedGb=computed(()=>{
-        if (!summary.value.valid) return '—';
-        const v = (allowMotion.value && uiStyle.value !== 'classic' && tweenedUsed.value != null) ? tweenedUsed.value : summary.value.used;
-        return Number(v).toFixed(2);
-      });
+      // Safety-critical amounts always show the exact latest value.
+      const displayUsedGb=computed(()=>summary.value.valid && Number.isFinite(summary.value.used)
+        ? summary.value.used.toFixed(2) : '—');
       const protectionText=(list)=>window.ECSDashboard.protectionLabel(list,savedThreshold.value,savedAction.value,config.value.dry_run);
       const protectionLabel=computed(()=>protectionText(visiblePools.value));
       const poolProtection=p=>p?protectionText([p]):'';
@@ -1323,7 +1301,7 @@
       const formatBillingAmount = (value, currency = 'CNY') => BillingDisplay?.amount ? BillingDisplay.amount(value, currency) : formatCurrencyValue(value, currency);
       const statusText = (s) => ({ Running: '运行中', Stopped: '已停止', Starting: '启动中', Stopping: '停止中', Releasing: '释放中', Pending: '创建中' }[s] || (privacy.value ? '未知' : s) || '未知');
       const statusBadgeClass = (s) => ({ Running: 'tag-live', Stopped: 'tag-muted', Starting: 'tag-signal', Stopping: 'tag-warn', Releasing: 'tag-cutoff' }[s] || 'tag-muted');
-      const softBreakerLabel = (state) => ({ eip_unbound: 'EIP 已解绑', sg_blocked: '安全组已断网' }[state] || state);
+      const softBreakerLabel = (state) => ({ eip_unbound: 'EIP 已解绑', sg_blocked: '安全组出站拦截', sg_pending: '安全组部分完成或待复核' }[state] || state);
       const thresholdActionLabel = (a) => ({
         stop_and_notify: '自动停机',
         unbind_eip_and_notify: '解绑 EIP 软熔断',
@@ -1392,19 +1370,33 @@
         return `${m}分钟`;
       };
 
+      const copyPhase = ref('');
+      let copyTick = 0;
+      const copyPolicy = async (text) => {
+        const tick = ++copyTick;
+        copyPhase.value = 'pending';
+        const ok = await copyText(text, 'RAM 策略 JSON 已复制');
+        if (tick !== copyTick) return;
+        copyPhase.value = ok ? 'success' : 'failed';
+        setTimeout(() => { if (tick === copyTick) copyPhase.value = ''; },2200);
+      };
       const copyText = async (text, label = '已复制到剪贴板') => {
         if (privacy.value || !text) return;
         try {
           await navigator.clipboard.writeText(String(text));
           notifyToast(label, 'success', 2200);
+          return true;
         } catch (_) {
           const ta = document.createElement('textarea');
           ta.value = String(text);
           document.body.appendChild(ta);
           ta.select();
-          document.execCommand('copy');
-          ta.remove();
-          notifyToast(label, 'success', 2200);
+          let copied = false;
+          try { copied = document.execCommand('copy'); } catch (_) {}
+          finally { ta.remove(); }
+          if (copied) notifyToast(label, 'success', 2200);
+          else notifyToast('浏览器未允许复制，请手动选中内容复制', 'warning');
+          return copied;
         }
       };
 
@@ -1492,12 +1484,17 @@
         syncInterval.value = Number(res.sync_interval) || 600;
       };
 
+      const monitor = window.ECSOverview.setup({Vue:window.Vue, Charts,pools,visiblePools,poolIndex,nowTick,savedThreshold,syncInterval,
+        overviewCharts,trendPoints,dashboardChartRange,activeTab,loggedIn,allowMotion});
+      let overviewSeq=0;
       const fetchOverviewCharts = async () => {
+        const seq=++overviewSeq;
         try {
           const requested=poolKey.value;
           const res = await API.getJSON('get_overview_charts', {groupKey:requested});
-          if(requested!==poolKey.value)return;
+          if(seq!==overviewSeq || requested!==poolKey.value)return;
           if(!loggedIn.value)return;
+          overviewCharts.events = Array.isArray(res.events) ? res.events : [];
           overviewCharts.history_24h = res.history_24h || [];
           overviewCharts.history_30d = res.history_30d || [];
           overviewCharts.account_bars = res.account_bars || [];
@@ -1509,7 +1506,7 @@
       const renderDashboardCharts = () => {
         if (activeTab.value !== 'dashboard') return;
         if (trendChartEl.value) {
-          Charts.renderTrafficTrend(trendChartEl.value,trendPoints.value,dashboardChartRange.value,isDark.value,uiStyle.value);
+          Charts.renderTrafficTrend(trendChartEl.value,trendPoints.value,dashboardChartRange.value,isDark.value,uiStyle.value,monitor.pins.value);
         }
       };
 
@@ -1705,10 +1702,10 @@
           sessionStore.removeItem('ecs_active_tab');
           sessionStore.removeItem('ecs_settings_sub_tab');
         } catch (_) {}
-        newKeyForm.createdRawKey='';tasks.open=false;tasks.items=[];
+        keyCreateSeq++;newKeyForm.busy=false;newKeyForm.createdRawKey='';tasks.open=false;tasks.items=[];
         backupState.exportPassword='';backupCurrentPassword.value='';backupState.restorePassword='';backupState.restoreFile=null;
         sim.result=null;poolKey.value='';activity.value=[];readError.value='';
-        Object.assign(overviewCharts,{history_24h:[],history_30d:[],account_bars:[]});
+        overviewSeq++;Object.assign(overviewCharts,{history_24h:[],history_30d:[],account_bars:[],events:[]});
         activeTab.value='dashboard';settingsSubTab.value='protection';
         stopPolling();
         logController.stop();
@@ -2594,6 +2591,7 @@
         bwModal.busy = true;
         try {
           const targetBw = Number(bwModal.bandwidth);
+          if (!Number.isInteger(targetBw) || targetBw < 1 || targetBw > (bwModal.batchIds.length ? 500 : (bwModal.inst?.bandwidthLimit || 100))) return notifyToast('带宽超出当前实例限制', 'warning');
           if (bwModal.batchIds.length > 0) {
             const out = await API.postJSON('batch_instance_action', { ids: bwModal.batchIds, op: 'modify_bandwidth', bandwidth: targetBw });
             applyBatchActionOutcome(out, `已批量调整带宽为 ${targetBw} Mbps`);
@@ -3114,6 +3112,7 @@
           id: 0, name: '', note: '', mode: 'shift', enabled: false, shiftHours: 6, balanceDiffGb: 10,
           shiftScheduleType: 'timetable', // 'timetable' | 'month' | 'hours'
           windowAllDay: true, windowStart: '08:00', windowEnd: '24:00',
+          runWindowEnabled: false, runWindowStart: '10:00', runWindowEnd: '02:30',
           evalIntervalHours: 1, failoverEnabled: true,
           budgetLimit: 0.42, budgetCurrency: 'USD', budgetStrategy: 'relay', budgetDiff: 0.05,
           budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetExhaustedAction: 'stop_all', budgetRefreshMinutes: 15,
@@ -3415,6 +3414,9 @@
             windowAllDay: !ws && !we,
             windowStart: ws || '08:00',
             windowEnd: we || '24:00',
+            runWindowEnabled: !!(rg.runWindowEnabled || rg.plan?.runWindowEnabled),
+            runWindowStart: rg.runWindowStart || rg.plan?.runWindowStart || '10:00',
+            runWindowEnd: rg.runWindowEnd || rg.plan?.runWindowEnd || '02:30',
             evalIntervalHours: rg.evalIntervalHours ?? rg.plan?.evalIntervalHours ?? 0,
             failoverEnabled: rg.plan?.failoverEnabled !== false,
             budgetLimit: Number(rg.plan?.budgetLimit) || defaultBudget,
@@ -3463,6 +3465,7 @@
             id: 0, name: '', note: '', mode: presetMode || 'shift', enabled: true, shiftHours: 12, balanceDiffGb: 5,
             shiftScheduleType: 'timetable',
             windowAllDay: true, windowStart: '08:00', windowEnd: '24:00',
+            runWindowEnabled: false, runWindowStart: '10:00', runWindowEnd: '02:30',
             evalIntervalHours: 1, failoverEnabled: true,
             budgetLimit: defaultBudget, budgetCurrency: '', budgetStrategy: 'relay', budgetDiff: 0.05,
             budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetExhaustedAction: 'stop_all', budgetRefreshMinutes: 15,
@@ -3530,6 +3533,18 @@
           notifyToast('复合条件轮换需至少启用 1 项有效触发条件（流量红线 / 连续值班时长 / 月费红线）', 'warning');
           return;
         }
+        if (rotationModal.form.mode === 'shift' && rotationModal.form.shiftScheduleType === 'hours' && rotationModal.form.runWindowEnabled) {
+          const rws = (rotationModal.form.runWindowStart || '').trim();
+          const rwe = (rotationModal.form.runWindowEnd || '').trim();
+          if (!/^\d{1,2}:\d{2}$/.test(rws) || !/^\d{1,2}:\d{2}$/.test(rwe)) {
+            notifyToast('运行窗口时间格式应为 HH:MM', 'warning');
+            return;
+          }
+          if (rws === rwe) {
+            notifyToast('运行窗口开始与结束不能相同；如需全天运行请关闭运行窗口', 'warning');
+            return;
+          }
+        }
         rotationModal.busy = true;
         try {
           const isMonth = rotationModal.form.mode === 'shift' && rotationModal.form.shiftScheduleType === 'month';
@@ -3541,6 +3556,9 @@
             cycle: isMonth ? 'month' : 'day',
             windowStart: isMonth && !rotationModal.form.windowAllDay ? rotationModal.form.windowStart : '',
             windowEnd: isMonth && !rotationModal.form.windowAllDay ? rotationModal.form.windowEnd : '',
+            runWindowEnabled: rotationModal.form.mode === 'shift' && rotationModal.form.shiftScheduleType === 'hours' && !!rotationModal.form.runWindowEnabled,
+            runWindowStart: (rotationModal.form.runWindowStart || '').trim(),
+            runWindowEnd: (rotationModal.form.runWindowEnd || '').trim(),
             evalIntervalHours: (rotationModal.form.mode === 'balance' || (rotationModal.form.mode === 'budget' && rotationModal.form.budgetStrategy === 'equalize')) ? (Number(rotationModal.form.evalIntervalHours) || 0) : 0,
             failoverEnabled: rotationModal.form.failoverEnabled !== false,
             budgetLimit: rotationModal.form.mode === 'budget' ? (Number(rotationModal.form.budgetLimit) || 0) : 0,
@@ -3586,6 +3604,9 @@
             cycle: planPayload.cycle,
             windowStart: planPayload.windowStart,
             windowEnd: planPayload.windowEnd,
+            runWindowEnabled: planPayload.runWindowEnabled,
+            runWindowStart: planPayload.runWindowStart,
+            runWindowEnd: planPayload.runWindowEnd,
             evalIntervalHours: planPayload.evalIntervalHours,
             enabled: rotationModal.form.enabled,
             shiftHours: Number(rotationModal.form.shiftHours) || 6,
@@ -3849,7 +3870,7 @@
           if (checkBss) {
             const okCnt = (res.data?.bssChecks || []).filter((c) => c.ok).length;
             const totalCnt = (res.data?.bssChecks || []).length;
-            notifyToast(`BSS 账单权限检测完成：${okCnt}/${totalCnt} 个账号通过`, okCnt === totalCnt ? 'success' : 'warning');
+            notifyToast(`月度概览权限检测完成：${okCnt}/${totalCnt} 个账号通过`, okCnt === totalCnt ? 'success' : 'warning');
           }
         } catch (err) {
           if (seq === wizardPreflightSeq && wizardModal.open) {
@@ -4002,16 +4023,17 @@
           wizardModal.step = 4;
         }
       };
-      const copyBssRamPolicy = () => {
-        const policy = JSON.stringify({
-          Version: '1',
-          Statement: [{
-            Effect: 'Allow',
-            Action: ['bssopenapi:QueryAccountBalance', 'bssopenapi:QueryBillOverview', 'bssopenapi:DescribeInstanceBill', 'bssopenapi:DescribeSplitItemBill'],
-            Resource: '*'
-          }]
-        }, null, 2);
-        copyText(policy, '最小只读 BSS 账单 RAM 权限策略 JSON 已复制');
+      const copyBssRamPolicy = async () => {
+        try {
+          const res = await API.postJSON('generate_ram_policy', { modules: ['budget'] });
+          if (!loggedIn.value || !wizardModal.open) return;
+          if (!res.policyJson || res.modules?.length !== 1 || res.modules[0] !== 'budget') {
+            throw new Error('未获取到月度概览策略，请刷新后重试');
+          }
+          await copyText(res.policyJson, '预算接力的月度概览只读策略已复制');
+        } catch (err) {
+          if (loggedIn.value) notifyToast(err.message, 'error');
+        }
       };
       const submitRotationWizard = async (simulateOnly = false) => {
         const f = wizardModal.form;
@@ -4599,7 +4621,7 @@
 
       // --- Account Group Modal & RAM Test & Billing Details ---
       const accountModal = reactive({
-        open: false, editIndex: -1, editGroupKey: '', busy: false, testing: false, testResult: null,
+        goal: 'readonly', open: false, editIndex: -1, editGroupKey: '', busy: false, testing: false, testResult: null,
         form: {
           AccessKeyId: '', AccessKeySecret: '', regionId: 'cn-hongkong', maxTraffic: 200,
           remark: '', colorTag: '', note: '', siteType: 'china', groupKey: '',
@@ -4687,6 +4709,12 @@
         accountModal.form.scheduleWeekdays = list.join(',');
       };
 
+      watch(() => [accountModal.form.AccessKeyId, accountModal.form.AccessKeySecret,
+        accountModal.form.regionId, accountModal.form.siteType, accountModal.goal], () => {
+        accountTestSeq++;
+        accountModal.testing = false;
+        accountModal.testResult = null;
+      }, { flush: 'sync' });
       const runAccountPermissionTest = async () => {
         if (!loggedIn.value || !accountModal.open) return;
         const seq = ++accountTestSeq;
@@ -4695,7 +4723,7 @@
         accountModal.testing = true;
         accountModal.testResult = null;
         try {
-          const res = await API.postJSON('test_account', { account: { ...accountModal.form } });
+          const res = await API.postJSON('test_account', { goal: accountModal.goal, account: { ...accountModal.form } });
           if (seq !== accountTestSeq || !loggedIn.value || !accountModal.open || accountModal.form.AccessKeyId !== targetAk || accountModal.form.regionId !== targetRegion) return;
           accountModal.testResult = res;
           notifyToast(res.message || '检查完成', res.status==='ok'?'success':res.status==='error'?'error':'warning');
@@ -4950,12 +4978,18 @@
       };
 
       // --- API Keys ---
-      const newKeyForm = reactive({ name: '', scopes: 'read', busy: false, createdRawKey: '' });
+      let keyCreateSeq = 0;
+      const newKeyForm = reactive({ name: '', scopes: 'read', busy: false, createdRawKey: '', createdId: null });
+      watch(() => newKeyForm.scopes, () => { newKeyForm.createdRawKey = ''; }, { flush: 'sync' });
       const createAPIKey = async () => {
         if (!newKeyForm.name.trim()) { notifyToast('请输入密钥名称', 'warning'); return; }
+        const seq = ++keyCreateSeq;
+        newKeyForm.createdRawKey = '';
         newKeyForm.busy = true;
         try {
           const res = await API.postJSON('create_api_key', { name: newKeyForm.name.trim(), scopes: newKeyForm.scopes });
+          if (seq !== keyCreateSeq || !loggedIn.value) return;
+          newKeyForm.createdId = res.data?.id;
           newKeyForm.createdRawKey = res.key;
           newKeyForm.name = '';
           notifyToast('API 密钥已创建，请立即妥善保存', 'success');
@@ -4963,7 +4997,7 @@
         } catch (err) {
           notifyToast(err.message, 'error');
         } finally {
-          newKeyForm.busy = false;
+          if (seq === keyCreateSeq) newKeyForm.busy = false;
         }
       };
       const revokeAPIKey = async (k) => {
@@ -4971,6 +5005,7 @@
         if (!res.ok) return;
         try {
           await API.postJSON('revoke_api_key', { id: k.id });
+          if (newKeyForm.createdId === k.id) newKeyForm.createdRawKey = '';
           notifyToast('密钥已吊销', 'success');
           await fetchAPIKeys();
         } catch (err) {
@@ -5501,7 +5536,7 @@
         }
       };
 
-      const batchAudit = reactive({ open: false, running: false, passed: 0, total: 0, results: [] });
+      const batchAudit = reactive({ goal:'readonly', open: false, running: false, passed: 0, total: 0, results: [] });
       watch(() => batchAudit.open, (v) => {
         if (!v) {
           batchAuditSeq++;
@@ -5515,7 +5550,7 @@
         batchAudit.running = true;
         batchAudit.results = [];
         try {
-          const res = await API.postJSON('batch_test_accounts', {});
+          const res = await API.postJSON('batch_test_accounts', {goal:batchAudit.goal});
           if (seq !== batchAuditSeq || !loggedIn.value || !batchAudit.open) return;
           batchAudit.passed = res.passed || 0;
           batchAudit.total = res.total || 0;
@@ -5731,7 +5766,10 @@
         if (sub === 'security') await Promise.allSettled([fetchSessions(), fetchPasskeys()]);
       });
 
-      watch(poolKey,()=>{ if(loggedIn.value)fetchOverviewCharts().catch(e=>{readError.value=e.message}) });
+      watch(monitor.eventPins,()=>nextTick(renderDashboardCharts));
+      watch(poolKey,()=>{
+        Object.assign(overviewCharts,{history_24h:[],history_30d:[],events:[]});
+        if(loggedIn.value)fetchOverviewCharts().catch(e=>{readError.value=e.message}) });
       watch(dashboardChartRange, () => nextTick(() => renderDashboardCharts()));
       for(const el of [trendChartEl,drawerChartEl])watch(el,(next,prev)=>{if(prev&&prev!==next)Charts.dispose(prev)});
       watch([booting, loggedIn, initialDataLoaded, trendChartEl], () => {
@@ -5881,7 +5919,7 @@
 
       onBeforeUnmount(() => {
         clearInterval(clockTickTimer);
-        if (usedRaf) { cancelAnimationFrame(usedRaf); usedRaf = 0; }
+
         stopEipPoll();
         reducedMedia.removeEventListener?.("change",reducedChanged);
         stopPolling();
@@ -5895,15 +5933,16 @@
       });
 
       const currentOrigin = window.location.origin;
+      watch(() => v4.ramPolicyModal.policyJson, () => { copyTick++; copyPhase.value = ''; });
       const prometheusScrapeConfig = computed(() => v4.buildPrometheusScrapeConfig(currentOrigin, newKeyForm.createdRawKey || ''));
       const {
         RAM_POLICY_MODULES, SWAS_FIREWALL_PROTOCOLS, DNS_RECORD_TYPES,
         orphanKindMeta, canCleanupOrphanItem, swasUsagePercent, formatSwasSpec,
         cdtDiag, loadCDTDiagnostics, openCDTServiceForOwner,
         instancesSubView, setInstancesSubView, swasState, swasGuardDraft, swasAccountOptions,
-        loadSWASInstances, syncSWASInstancesNow, controlSWASInstance, saveSWASGuard,
+        loadSWASInstances, syncSWASInstancesNow, controlSWASInstance, saveSWASGuard, resetSwasDraft,
         swasFwModal, openSWASFirewallModal, closeSWASFirewallModal, loadSWASFirewallRules, addSWASFirewallRule, deleteSWASFirewallRule,
-        opsV4, clearCreatedPrivateKey, loadOpsDisks, onSelectResizeDisk, submitModifyInstanceSpec, submitResizeInstanceDisk,
+        opsV4, clearCreatedPrivateKey, loadOpsDisks, onSelectResizeDisk, submitModifyInstanceSpec, selectedDisk, submitResizeInstanceDisk,
         loadOpsKeyPairs, createKeyPairNow, downloadCreatedPrivateKey, importKeyPairNow, attachKeyPairNow, detachKeyPairNow,
         loadOpsSelfImages, createCustomImageNow, toggleCopyCustomImage, submitCopyCustomImage, deleteCustomImageNow,
         saveAccountV4PolicyNow,
@@ -5915,7 +5954,7 @@
       } = v4;
 
       return {
-        ...extra,
+        ...extra, ...monitor, selectPool:monitor.selectPool, copyPhase,copyPolicy,
         setHour:(hour,id)=>{const p=rotationModal.form.plan;if(p.hours.length!==24)p.hours=Array(24).fill(0);p.hours[hour]=Number(id)},
         // constants
         REGIONS, OS_OPTIONS, INSTANCE_TYPES, WEEKDAYS, WEBHOOK_PRESETS, COLOR_TAGS, QUICK_TAG_PRESETS, currentOrigin,
@@ -5988,9 +6027,9 @@
         orphanKindMeta, canCleanupOrphanItem, swasUsagePercent, formatSwasSpec,
         cdtDiag, loadCDTDiagnostics, openCDTServiceForOwner,
         instancesSubView, setInstancesSubView, swasState, swasGuardDraft, swasAccountOptions,
-        loadSWASInstances, syncSWASInstancesNow, controlSWASInstance, saveSWASGuard,
+        loadSWASInstances, syncSWASInstancesNow, controlSWASInstance, saveSWASGuard, resetSwasDraft,
         swasFwModal, openSWASFirewallModal, closeSWASFirewallModal, loadSWASFirewallRules, addSWASFirewallRule, deleteSWASFirewallRule,
-        opsV4, clearCreatedPrivateKey, loadOpsDisks, onSelectResizeDisk, submitModifyInstanceSpec, submitResizeInstanceDisk,
+        opsV4, clearCreatedPrivateKey, loadOpsDisks, onSelectResizeDisk, submitModifyInstanceSpec, selectedDisk, submitResizeInstanceDisk,
         loadOpsKeyPairs, createKeyPairNow, downloadCreatedPrivateKey, importKeyPairNow, attachKeyPairNow, detachKeyPairNow,
         loadOpsSelfImages, createCustomImageNow, toggleCopyCustomImage, submitCopyCustomImage, deleteCustomImageNow,
         saveAccountV4PolicyNow,
@@ -6005,6 +6044,7 @@
 
   app.component('sticker',window.ECSSticker);
   app.directive('layer', dialogLayer);
+  app.directive('swipe-handle', window.ECSOverview.swipe);
   if (window.ECSThemes?.NavIconComponent) {
     app.component('theme-scene', window.ECSThemes.Scene);
     app.component('theme-nav-icon', window.ECSThemes.NavIconComponent);

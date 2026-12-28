@@ -36,6 +36,23 @@ func hasShiftTimetable(rg app.RotationGroup) bool {
 	return false
 }
 
+// hasRunWindow reports whether the daily running window governs this group:
+// fixed-cycle shift groups only (timetable/monthly groups keep their own
+// schedule semantics, including the monthly daily window).
+func hasRunWindow(rg app.RotationGroup) bool {
+	return rg.Mode == "shift" && rg.Plan.RunWindowEnabled && !hasShiftTimetable(rg)
+}
+
+func runWindowState(rg app.RotationGroup, now time.Time) app.RunWindowState {
+	var members []app.RotationMember
+	for _, m := range rg.Members {
+		if !m.Disabled {
+			members = append(members, m)
+		}
+	}
+	return app.EvaluateRunWindow(rg.Plan, members, now)
+}
+
 func shiftFailoverAllowed(rg app.RotationGroup) bool {
 	if rg.Plan.FailoverEnabled == nil {
 		return true

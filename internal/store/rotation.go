@@ -126,6 +126,17 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 	if g.WindowEnd != "" && g.Plan.WindowEnd == "" {
 		g.Plan.WindowEnd = g.WindowEnd
 	}
+	// Plan is authoritative for the toggle (so disabling works); the top-level
+	// mirror only enables when the plan carries no window fields at all.
+	if g.RunWindowEnabled && !g.Plan.RunWindowEnabled && g.Plan.RunWindowStart == "" && g.Plan.RunWindowEnd == "" {
+		g.Plan.RunWindowEnabled = true
+	}
+	if g.RunWindowStart != "" && g.Plan.RunWindowStart == "" {
+		g.Plan.RunWindowStart = g.RunWindowStart
+	}
+	if g.RunWindowEnd != "" && g.Plan.RunWindowEnd == "" {
+		g.Plan.RunWindowEnd = g.RunWindowEnd
+	}
 	if g.EvalIntervalHours > 0 && g.Plan.EvalIntervalHours == 0 {
 		g.Plan.EvalIntervalHours = g.EvalIntervalHours
 	}
@@ -367,6 +378,101 @@ func (s *Store) SaveRotationGroup(g app.RotationGroup) (*app.RotationGroup, erro
 		}
 	}
 
+	// Daily running window: only for fixed 24h-cycle shift groups.
+	p.RunWindowStart = strings.TrimSpace(p.RunWindowStart)
+	p.RunWindowEnd = strings.TrimSpace(p.RunWindowEnd)
+	if err := app.ValidateRunWindow(p.RunWindowEnabled, p.RunWindowStart, p.RunWindowEnd); err != nil {
+		return nil, err
+	}
+	if p.RunWindowEnabled {
+		if g.Mode != "shift" || (p.Cycle != "" && p.Cycle != "day") {
+			return nil, fmt.Errorf("运行窗口仅支持固定周期联合换班（按日周期）")
+		}
+		if g.ShiftHours != 24 {
+			return nil, fmt.Errorf("开启运行窗口时轮班周期需为 24 小时（每天窗口开始时换班）")
+		}
+		for _, m := range g.Members {
+			if !m.Disabled && (m.StartTime != "" || m.EndTime != "") {
+				return nil, fmt.Errorf("运行窗口与成员时刻表不能同时使用，请改用固定小时周期轮换")
+			}
+		}
+		for _, id := range p.Hours {
+			if id != 0 {
+				return nil, fmt.Errorf("运行窗口与 24 小时指定节点排班不能同时使用")
+			}
+		}
+		// Enabled members in duty order (priority, then payload order).
+		type dutyMember struct {
+			member   app.RotationMember
+			priority int
+			idx      int
+		}
+		var duty []dutyMember
+		for idx, m := range g.Members {
+			if m.Disabled || m.AccountID <= 0 {
+				continue
+			}
+			pri := m.Priority
+			if pri == 0 {
+				pri = idx + 1
+			}
+			duty = append(duty, dutyMember{m, pri, idx})
+		}
+		for i := 1; i < len(duty); i++ {
+			for j := i; j > 0 && (duty[j].priority < duty[j-1].priority ||
+				(duty[j].priority == duty[j-1].priority && duty[j].idx < duty[j-1].idx)); j-- {
+				duty[j], duty[j-1] = duty[j-1], duty[j]
+			}
+		}
+		enabledMembers := make([]app.RotationMember, 0, len(duty))
+		isEnabledMember := map[int64]bool{}
+		for _, d := range duty {
+			enabledMembers = append(enabledMembers, d.member)
+			isEnabledMember[d.member.AccountID] = true
+		}
+		// Inherit the persisted anchor/active member when the payload omits
+		// them, and detect an off->on transition for re-anchoring.
+		existingActive := g.ActiveAccountID
+		wasEnabled := false
+		if g.ID > 0 {
+			var existingPlan string
+			var existingActiveID int64
+			if err := s.DB.QueryRow(`SELECT COALESCE(plan,'{}'),active_account_id FROM rotation_groups WHERE id=?`, g.ID).
+				Scan(&existingPlan, &existingActiveID); err == nil {
+				var ep app.RotationPlan
+				if json.Unmarshal([]byte(existingPlan), &ep) == nil {
+					wasEnabled = ep.RunWindowEnabled
+					if p.RunWindowAnchorDate == "" && p.RunWindowAnchorAccountID == 0 {
+						p.RunWindowAnchorDate = ep.RunWindowAnchorDate
+						p.RunWindowAnchorAccountID = ep.RunWindowAnchorAccountID
+					}
+				}
+				if existingActive == 0 {
+					existingActive = existingActiveID
+				}
+			}
+		}
+		anchorValid := wasEnabled && isEnabledMember[p.RunWindowAnchorAccountID]
+		if anchorValid {
+			if _, err := time.ParseInLocation("2006-01-02", p.RunWindowAnchorDate, app.BeijingLocation); err != nil {
+				anchorValid = false
+			}
+		}
+		if !anchorValid {
+			// (Re-)anchor on the current/next window, keeping the currently
+			// active member on duty so enabling never causes a surprise swap.
+			st := app.EvaluateRunWindow(p, enabledMembers, time.Now())
+			p.RunWindowAnchorDate = st.WindowDate
+			p.RunWindowAnchorAccountID = 0
+			if isEnabledMember[existingActive] {
+				p.RunWindowAnchorAccountID = existingActive
+			} else if len(enabledMembers) > 0 {
+				p.RunWindowAnchorAccountID = enabledMembers[0].AccountID
+			}
+		}
+		g.Plan = p
+	}
+
 	plan, _ := json.Marshal(p)
 	g.DomainRecord = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(g.DomainRecord)), ".")
 	if g.Enabled {
@@ -520,6 +626,9 @@ func (s *Store) ListRotationGroups() ([]app.RotationGroup, error) {
 		}
 		g.WindowStart = g.Plan.WindowStart
 		g.WindowEnd = g.Plan.WindowEnd
+		g.RunWindowEnabled = g.Plan.RunWindowEnabled
+		g.RunWindowStart = g.Plan.RunWindowStart
+		g.RunWindowEnd = g.Plan.RunWindowEnd
 		g.EvalIntervalHours = g.Plan.EvalIntervalHours
 		g.Members = []app.RotationMember{}
 		g.BoundDomains = []string{}
@@ -597,6 +706,19 @@ func (s *Store) ListRotationGroups() ([]app.RotationGroup, error) {
 			groups[i].Members = append(groups[i].Members, m)
 		}
 		mrows.Close()
+		if groups[i].RunWindowEnabled {
+			var enabledMembers []app.RotationMember
+			for _, m := range groups[i].Members {
+				if !m.Disabled {
+					enabledMembers = append(enabledMembers, m)
+				}
+			}
+			st := app.EvaluateRunWindow(groups[i].Plan, enabledMembers, time.Now())
+			groups[i].RunWindowInside = st.Inside
+			if !st.NextBoundary.IsZero() {
+				groups[i].RunWindowNextAt = st.NextBoundary.Unix()
+			}
+		}
 	}
 	return groups, nil
 }

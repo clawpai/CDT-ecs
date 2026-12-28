@@ -118,7 +118,7 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 	}
 	sim := w.DryRun() || rg.Plan.Simulate
-	if !sim {
+	if !sim && !(hasRunWindow(rg) && !runWindowState(rg, now).Inside) {
 		if msg, handled, err := w.resumeCut(ctx, rg, accMap, now, shutdownMode); handled {
 			return msg, err
 		}
@@ -246,6 +246,31 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 	}
 
+	// Daily running window (fixed 24h cycle): outside the window every member
+	// stops and nothing pulls it back up; duty resumes at the next window
+	// start with that date's duty member.
+	var rwState app.RunWindowState
+	if !forceNext && hasRunWindow(rg) {
+		rwState = runWindowState(rg, now)
+		if rwState.Enabled && !rwState.Inside {
+			reason := fmt.Sprintf("运行窗口外（%s–%s），全组停机待命", rwState.Start, rwState.End)
+			nextSwitchAt = rwState.NextBoundary.Unix()
+			slotKey = "runwin_off:" + rwState.WindowDate
+			if sim {
+				return w.simulateGroup(rg, reason)
+			}
+			if err := w.stopGroupIdleMembers(ctx, rg, allMembers, now, shutdownMode, reason); err != nil {
+				return "", err
+			}
+			_ = w.Store.SetSetting(cutKey(rg.ID), "")
+			_ = w.Store.UpdateRotationRuntimeMeta(rg.ID, nextSwitchAt, 0, "window_off")
+			if rg.ActiveAccountID != 0 || rg.LastSwitchNote != reason {
+				_ = w.Store.UpdateRotationActive(rg.ID, 0, reason, now)
+			}
+			return reason, nil
+		}
+	}
+
 	if len(eligible) == 0 {
 		if sim {
 			return w.simulateGroup(rg, "没有可用实例")
@@ -360,6 +385,59 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 				}
 				if target.ID != rg.ActiveAccountID {
 					switchReason = "排班成员不可用或卡死超时，自动接替至 " + accountLabel(target)
+				}
+			}
+		} else if !forceNext && hasRunWindow(rg) && rwState.Enabled && rwState.Inside {
+			// Inside the running window: duty is fixed by window date + anchor,
+			// so the window start opens that day's duty member directly.
+			nextSwitchAt = rwState.NextBoundary.Unix()
+			slotKey = fmt.Sprintf("runwin:%s:%d", rwState.WindowDate, rwState.DutyAccountID)
+			stalled := w.loadStallState(rg.ID, slotKey).StalledIDs
+			foundDuty := false
+			for _, a := range eligible {
+				if a.ID == rwState.DutyAccountID && !stalled[a.ID] {
+					target = a
+					foundDuty = true
+					break
+				}
+			}
+			if foundDuty {
+				if target.ID != rg.ActiveAccountID {
+					switchReason = fmt.Sprintf("运行窗口 %s–%s 值班切换至 %s", rwState.Start, rwState.End, accountLabel(target))
+				}
+			} else if !shiftFailoverAllowed(rg) {
+				note := "今日值班成员不可用，且已关闭自动顺延接替"
+				_ = w.Store.UpdateRotationRuntimeMeta(rg.ID, nextSwitchAt, 0, "normal")
+				return note, nil
+			} else {
+				// Fail over in duty order after today's duty member.
+				var order []int64
+				dutyPos := 0
+				for _, m := range rg.Members {
+					if m.Disabled {
+						continue
+					}
+					if m.AccountID == rwState.DutyAccountID {
+						dutyPos = len(order)
+					}
+					order = append(order, m.AccountID)
+				}
+				picked := false
+				for step := 1; step <= len(order) && !picked; step++ {
+					candID := order[(dutyPos+step)%len(order)]
+					for _, a := range eligible {
+						if a.ID == candID && !stalled[a.ID] {
+							target = a
+							picked = true
+							break
+						}
+					}
+				}
+				if !picked {
+					target = eligible[0]
+				}
+				if target.ID != rg.ActiveAccountID {
+					switchReason = "今日值班成员不可用或卡死超时，自动接替至 " + accountLabel(target)
 				}
 			}
 		} else {
@@ -682,7 +760,7 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		}
 	}
 
-	if rg.Mode == "shift" && !forceNext && !hasShiftTimetable(rg) && len(rg.Plan.Hours) == 24 {
+	if rg.Mode == "shift" && !forceNext && !hasShiftTimetable(rg) && !hasRunWindow(rg) && len(rg.Plan.Hours) == 24 {
 		b := app.BillingNow(now)
 		nextSwitchAt = b.Truncate(time.Hour).Add(time.Hour).Unix()
 		pinned := rg.Plan.Hours[b.Hour()]
@@ -714,7 +792,7 @@ func (w *Worker) reconcileOneRotationWithOptions(ctx context.Context, rg app.Rot
 		switchReason = ""
 	}
 	warmID := int64(0)
-	if !forceNext && target.ID == rg.ActiveAccountID && rg.Mode == "shift" && !hasShiftTimetable(rg) && rg.Plan.Warm > 0 && currentIdx >= 0 && len(eligible) > 1 {
+	if !forceNext && target.ID == rg.ActiveAccountID && rg.Mode == "shift" && !hasShiftTimetable(rg) && !hasRunWindow(rg) && rg.Plan.Warm > 0 && currentIdx >= 0 && len(eligible) > 1 {
 		next := eligible[(currentIdx+1)%len(eligible)]
 		due := rg.LastSwitchAt + int64(rg.ShiftHours)*3600
 		if len(rg.Plan.Hours) == 24 {

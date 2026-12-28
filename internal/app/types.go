@@ -445,27 +445,34 @@ type RotationPoolSummary struct {
 }
 
 type RotationPlan struct {
-	Port                  int                  `json:"port"`
-	Grace                 int                  `json:"grace"`
-	Warm                  int                  `json:"warm"`
-	Cooldown              int                  `json:"cooldown"`
-	Hours                 []int64              `json:"hours"`
-	Simulate              bool                 `json:"simulate"`
-	Cycle                 string               `json:"cycle,omitempty"`                 // "day" | "month"
-	WindowStart           string               `json:"windowStart,omitempty"`           // "HH:MM"
-	WindowEnd             string               `json:"windowEnd,omitempty"`             // "HH:MM" (supports 24:00 & cross-midnight)
-	EvalIntervalHours     int                  `json:"evalIntervalHours,omitempty"`
-	FailoverEnabled       *bool                `json:"failoverEnabled,omitempty"`
-	BudgetLimit           float64              `json:"budgetLimit,omitempty"`           // per-account monthly switching threshold
-	BudgetCurrency        string               `json:"budgetCurrency,omitempty"`        // "" (auto) | "USD" | "CNY"
-	BudgetStrategy        string               `json:"budgetStrategy,omitempty"`        // "relay" (default) | "equalize"
-	BudgetDiff            float64              `json:"budgetDiff,omitempty"`            // min gap for equalize
-	BudgetIncludeUnposted *bool                `json:"budgetIncludeUnposted,omitempty"` // default true for budget mode
-	BudgetBasis           string               `json:"budgetBasis,omitempty"`           // "pretax" (default) | "outstanding"
-	BudgetExhaustedAction string               `json:"budgetExhaustedAction,omitempty"` // "stop_all" (default) | "keep_lowest"
-	BudgetRefreshMinutes  int                  `json:"budgetRefreshMinutes,omitempty"`  // default 15
-	HealthCheck           *RotationHealthCheck `json:"healthCheck,omitempty"`
-	Note                  string               `json:"note,omitempty"`
+	Port        int     `json:"port"`
+	Grace       int     `json:"grace"`
+	Warm        int     `json:"warm"`
+	Cooldown    int     `json:"cooldown"`
+	Hours       []int64 `json:"hours"`
+	Simulate    bool    `json:"simulate"`
+	Cycle       string  `json:"cycle,omitempty"`       // "day" | "month"
+	WindowStart string  `json:"windowStart,omitempty"` // "HH:MM"
+	WindowEnd   string  `json:"windowEnd,omitempty"`   // "HH:MM" (supports 24:00 & cross-midnight)
+	// Daily running window for fixed 24h-cycle shift groups (default off;
+	// absent in old plans = disabled, existing behavior unchanged).
+	RunWindowEnabled         bool                 `json:"runWindowEnabled,omitempty"`
+	RunWindowStart           string               `json:"runWindowStart,omitempty"`           // "HH:MM"
+	RunWindowEnd             string               `json:"runWindowEnd,omitempty"`             // "HH:MM" (supports 24:00 & cross-midnight)
+	RunWindowAnchorDate      string               `json:"runWindowAnchorDate,omitempty"`      // Beijing date the anchor duty window starts
+	RunWindowAnchorAccountID int64                `json:"runWindowAnchorAccountId,omitempty"` // duty member on the anchor date
+	EvalIntervalHours        int                  `json:"evalIntervalHours,omitempty"`
+	FailoverEnabled          *bool                `json:"failoverEnabled,omitempty"`
+	BudgetLimit              float64              `json:"budgetLimit,omitempty"`           // per-account monthly switching threshold
+	BudgetCurrency           string               `json:"budgetCurrency,omitempty"`        // "" (auto) | "USD" | "CNY"
+	BudgetStrategy           string               `json:"budgetStrategy,omitempty"`        // "relay" (default) | "equalize"
+	BudgetDiff               float64              `json:"budgetDiff,omitempty"`            // min gap for equalize
+	BudgetIncludeUnposted    *bool                `json:"budgetIncludeUnposted,omitempty"` // default true for budget mode
+	BudgetBasis              string               `json:"budgetBasis,omitempty"`           // "pretax" (default) | "outstanding"
+	BudgetExhaustedAction    string               `json:"budgetExhaustedAction,omitempty"` // "stop_all" (default) | "keep_lowest"
+	BudgetRefreshMinutes     int                  `json:"budgetRefreshMinutes,omitempty"`  // default 15
+	HealthCheck              *RotationHealthCheck `json:"healthCheck,omitempty"`
+	Note                     string               `json:"note,omitempty"`
 	// Composite OR/AND trigger mode ("composite"):
 	TriggerLogic             string  `json:"triggerLogic,omitempty"`             // "or" (default) | "and"
 	TriggerTrafficGB         float64 `json:"triggerTrafficGb,omitempty"`         // monthly pool traffic redline (GB)
@@ -485,6 +492,11 @@ type RotationGroup struct {
 	Cycle             string                `json:"cycle,omitempty"`
 	WindowStart       string                `json:"windowStart,omitempty"`
 	WindowEnd         string                `json:"windowEnd,omitempty"`
+	RunWindowEnabled  bool                  `json:"runWindowEnabled,omitempty"`
+	RunWindowStart    string                `json:"runWindowStart,omitempty"`
+	RunWindowEnd      string                `json:"runWindowEnd,omitempty"`
+	RunWindowInside   bool                  `json:"runWindowInside,omitempty"` // evaluated at list time
+	RunWindowNextAt   int64                 `json:"runWindowNextAt,omitempty"` // next window start/end (unix)
 	EvalIntervalHours int                   `json:"evalIntervalHours,omitempty"`
 	DomainRecord      string                `json:"domainRecord"`
 	DNSMode           string                `json:"dnsMode"` // "single_active" | "round_robin"
