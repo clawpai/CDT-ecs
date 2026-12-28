@@ -930,10 +930,11 @@
                     <span v-else-if="rg.mode==='runtime'">运行时长相差 {{rg.shiftHours}} 小时时优先切换至运行较少的节点</span>
                     <span v-else-if="rg.mode === 'shift' && (rg.cycle||rg.plan?.cycle)==='month'">按月 1–31 日排班<template v-if="rg.windowStart||rg.windowEnd"> · 每日窗口 {{rg.windowStart||'00:00'}}–{{rg.windowEnd||'24:00'}}</template></span>
                     <span v-else-if="rg.mode === 'shift' && (rg.members||[]).some(m=>m.startTime||m.endTime)">按 24 小时时刻表自动值守换班</span>
-                    <span v-else-if="rg.mode === 'shift'">每 {{ rg.shiftHours }} 小时自动换班并停休备机</span>
+                    <span v-else-if="rg.mode === 'shift'">每 {{ rg.shiftHours }} 小时自动换班并停休备机<template v-if="rg.runWindowEnabled || rg.plan?.runWindowEnabled"> · 运行窗口 {{ rg.runWindowStart || rg.plan?.runWindowStart }}–{{ rg.runWindowEnd || rg.plan?.runWindowEnd }}（{{ rg.runWindowInside ? '窗口内值班中' : '窗口外全组停机' }}）</template></span>
                     <span v-else-if="rg.mode === 'balance'">账号剩余流量领先 ≥ {{ rg.balanceDiffGb }} GB 切向余量更多节点<template v-if="rg.evalIntervalHours"> · 每 {{rg.evalIntervalHours}}h 整点评估</template></span>
                     <span v-else>按优先级维持主机在线，主机故障或超限自动切换</span>
-                    <span v-if="rg.enabled && rg.nextSwitchAt && formatCountdown(rg.nextSwitchAt)" class="mono" style="color:var(--accent)">距下次切换 {{ formatCountdown(rg.nextSwitchAt) }}</span>
+                    <span v-if="rg.enabled && (rg.runWindowEnabled || rg.plan?.runWindowEnabled) && (rg.runWindowNextAt || rg.nextSwitchAt) && formatCountdown(rg.runWindowNextAt || rg.nextSwitchAt)" class="mono" style="color:var(--accent)">{{ rg.runWindowInside ? '距窗口结束停机' : '距下次开机' }} {{ formatCountdown(rg.runWindowNextAt || rg.nextSwitchAt) }}</span>
+                    <span v-else-if="rg.enabled && rg.nextSwitchAt && formatCountdown(rg.nextSwitchAt)" class="mono" style="color:var(--accent)">距下次切换 {{ formatCountdown(rg.nextSwitchAt) }}</span>
                     <span v-else-if="rg.enabled && (rg.mode==='balance'||rg.mode==='budget'||rg.mode==='composite') && rg.nextEvalAt && formatCountdown(rg.nextEvalAt)" class="mono" style="color:var(--accent)">距下次评估 {{ formatCountdown(rg.nextEvalAt) }}</span>
                   </div>
                   <div v-if="rotationTimelineSegments(rg).length" class="timeline-bar" title="排班时间占比预览">
@@ -3458,6 +3459,19 @@ curl -X POST -H "Authorization: Bearer {{ newKeyForm.createdRawKey || 'ecsk_你�
             <span>至</span>
             <input class="input mono" style="max-width:130px" v-model.trim="rotationModal.form.windowEnd" placeholder="24:00">
           </div>
+        </div>
+
+        <div v-if="rotationModal.form.mode==='shift' && rotationModal.form.shiftScheduleType==='hours'" class="sub-glass stack">
+          <div class="row-between">
+            <span class="fw-600 text-sm">每日运行窗口（北京时间，支持跨零点）</span>
+            <label class="switch"><input type="checkbox" v-model="rotationModal.form.runWindowEnabled" @change="rotationModal.form.runWindowEnabled && (rotationModal.form.shiftHours = 24)"><span class="switch-track"></span><span>启用运行窗口</span></label>
+          </div>
+          <div class="row" :style="rotationModal.form.runWindowEnabled ? '' : 'opacity:.55'">
+            <input class="input mono" style="max-width:130px" v-model.trim="rotationModal.form.runWindowStart" placeholder="10:00" :disabled="!rotationModal.form.runWindowEnabled" aria-label="运行窗口开始时间">
+            <span>至</span>
+            <input class="input mono" style="max-width:130px" v-model.trim="rotationModal.form.runWindowEnd" placeholder="02:30" :disabled="!rotationModal.form.runWindowEnabled" aria-label="运行窗口结束时间">
+          </div>
+          <small class="text-muted">开启后轮班周期固定 24 小时：每天窗口开始时换班并只开当天值班机，窗口外全组停机待命、不保活。开启前请先停用各账号组自身的定时开关机，避免与运行窗口打架。</small>
         </div>
 
         <div class="sub-glass stack" style="gap:8px">

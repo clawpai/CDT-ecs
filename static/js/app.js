@@ -3112,6 +3112,7 @@
           id: 0, name: '', note: '', mode: 'shift', enabled: false, shiftHours: 6, balanceDiffGb: 10,
           shiftScheduleType: 'timetable', // 'timetable' | 'month' | 'hours'
           windowAllDay: true, windowStart: '08:00', windowEnd: '24:00',
+          runWindowEnabled: false, runWindowStart: '10:00', runWindowEnd: '02:30',
           evalIntervalHours: 1, failoverEnabled: true,
           budgetLimit: 0.42, budgetCurrency: 'USD', budgetStrategy: 'relay', budgetDiff: 0.05,
           budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetExhaustedAction: 'stop_all', budgetRefreshMinutes: 15,
@@ -3413,6 +3414,9 @@
             windowAllDay: !ws && !we,
             windowStart: ws || '08:00',
             windowEnd: we || '24:00',
+            runWindowEnabled: !!(rg.runWindowEnabled || rg.plan?.runWindowEnabled),
+            runWindowStart: rg.runWindowStart || rg.plan?.runWindowStart || '10:00',
+            runWindowEnd: rg.runWindowEnd || rg.plan?.runWindowEnd || '02:30',
             evalIntervalHours: rg.evalIntervalHours ?? rg.plan?.evalIntervalHours ?? 0,
             failoverEnabled: rg.plan?.failoverEnabled !== false,
             budgetLimit: Number(rg.plan?.budgetLimit) || defaultBudget,
@@ -3461,6 +3465,7 @@
             id: 0, name: '', note: '', mode: presetMode || 'shift', enabled: true, shiftHours: 12, balanceDiffGb: 5,
             shiftScheduleType: 'timetable',
             windowAllDay: true, windowStart: '08:00', windowEnd: '24:00',
+            runWindowEnabled: false, runWindowStart: '10:00', runWindowEnd: '02:30',
             evalIntervalHours: 1, failoverEnabled: true,
             budgetLimit: defaultBudget, budgetCurrency: '', budgetStrategy: 'relay', budgetDiff: 0.05,
             budgetIncludeUnposted: true, budgetBasis: 'pretax', budgetExhaustedAction: 'stop_all', budgetRefreshMinutes: 15,
@@ -3528,6 +3533,18 @@
           notifyToast('复合条件轮换需至少启用 1 项有效触发条件（流量红线 / 连续值班时长 / 月费红线）', 'warning');
           return;
         }
+        if (rotationModal.form.mode === 'shift' && rotationModal.form.shiftScheduleType === 'hours' && rotationModal.form.runWindowEnabled) {
+          const rws = (rotationModal.form.runWindowStart || '').trim();
+          const rwe = (rotationModal.form.runWindowEnd || '').trim();
+          if (!/^\d{1,2}:\d{2}$/.test(rws) || !/^\d{1,2}:\d{2}$/.test(rwe)) {
+            notifyToast('运行窗口时间格式应为 HH:MM', 'warning');
+            return;
+          }
+          if (rws === rwe) {
+            notifyToast('运行窗口开始与结束不能相同；如需全天运行请关闭运行窗口', 'warning');
+            return;
+          }
+        }
         rotationModal.busy = true;
         try {
           const isMonth = rotationModal.form.mode === 'shift' && rotationModal.form.shiftScheduleType === 'month';
@@ -3539,6 +3556,9 @@
             cycle: isMonth ? 'month' : 'day',
             windowStart: isMonth && !rotationModal.form.windowAllDay ? rotationModal.form.windowStart : '',
             windowEnd: isMonth && !rotationModal.form.windowAllDay ? rotationModal.form.windowEnd : '',
+            runWindowEnabled: rotationModal.form.mode === 'shift' && rotationModal.form.shiftScheduleType === 'hours' && !!rotationModal.form.runWindowEnabled,
+            runWindowStart: (rotationModal.form.runWindowStart || '').trim(),
+            runWindowEnd: (rotationModal.form.runWindowEnd || '').trim(),
             evalIntervalHours: (rotationModal.form.mode === 'balance' || (rotationModal.form.mode === 'budget' && rotationModal.form.budgetStrategy === 'equalize')) ? (Number(rotationModal.form.evalIntervalHours) || 0) : 0,
             failoverEnabled: rotationModal.form.failoverEnabled !== false,
             budgetLimit: rotationModal.form.mode === 'budget' ? (Number(rotationModal.form.budgetLimit) || 0) : 0,
@@ -3584,6 +3604,9 @@
             cycle: planPayload.cycle,
             windowStart: planPayload.windowStart,
             windowEnd: planPayload.windowEnd,
+            runWindowEnabled: planPayload.runWindowEnabled,
+            runWindowStart: planPayload.runWindowStart,
+            runWindowEnd: planPayload.runWindowEnd,
             evalIntervalHours: planPayload.evalIntervalHours,
             enabled: rotationModal.form.enabled,
             shiftHours: Number(rotationModal.form.shiftHours) || 6,
